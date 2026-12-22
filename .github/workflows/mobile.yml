@@ -76,19 +76,31 @@ jobs:
       - run: python3 scripts/prepare-android.py
       - name: Build
         run: npm run tauri -- android build --apk --target ${{ matrix.target }} ${{ matrix.features }} --ci
-      # 试用签名：每次打包现生成，只用来试装。正式签名要用固定的那一把
-      - name: Sign with a throwaway key
+      # 仓库里存了正式密钥就用它，没有就现做一把临时的，只能试装。见 docs/android-signing.md
+      - name: Sign
+        env:
+          KEY_PFX: ${{ matrix.target == 'aarch64' && secrets.ANDROID_KEY_PFX || '' }}
+          KEY_PASSWORD: ${{ matrix.target == 'aarch64' && secrets.ANDROID_KEY_PASSWORD || '' }}
         run: |
+          umask 077
           v=$(node -p "require('./src-tauri/tauri.conf.json').version")
           unsigned=$(find src-tauri/gen/android/app/build/outputs/apk -name '*-unsigned.apk' | head -n 1)
           : "${unsigned:?no apk}"
-          ks="$RUNNER_TEMP/test.keystore"
-          keytool -genkeypair -keystore "$ks" -storepass android -keypass android -alias test -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=yizhuo test" 2>/dev/null
+          ks="$RUNNER_TEMP/key.p12"
+          trap 'rm -f "$ks"' EXIT
+          if [ -n "$KEY_PFX" ] && [ -n "$KEY_PASSWORD" ]; then
+            printf %s "$KEY_PFX" | base64 --decode > "$ks"; suffix=""
+          else
+            KEY_PASSWORD=android; suffix="_test"
+            keytool -genkeypair -keystore "$ks" -storetype PKCS12 -storepass android -alias test -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=yizhuo test" 2>/dev/null
+          fi
+          export KEY_PASSWORD
           mkdir out
           bt="$ANDROID_HOME/build-tools/$BUILD_TOOLS"
           "$bt/zipalign" -P 16 -f 4 "$unsigned" "$RUNNER_TEMP/a.apk"
-          "$bt/apksigner" sign --ks "$ks" --ks-pass pass:android --out "out/yizhuo_${v}_android_${{ matrix.target }}_test.apk" "$RUNNER_TEMP/a.apk"
-          rm -f out/*.idsig "$ks"
+          "$bt/apksigner" sign --ks "$ks" --ks-type PKCS12 --ks-pass env:KEY_PASSWORD --out "out/yizhuo_${v}_android_${{ matrix.target }}$suffix.apk" "$RUNNER_TEMP/a.apk"
+          rm -f out/*.idsig
+          "$bt/apksigner" verify --print-certs out/*.apk
           "$bt/aapt2" dump badging out/*.apk | grep -E "^package|sdkVersion|targetSdk|uses-permission|application-label:|native-code"
           unzip -l out/*.apk | grep "\.so$"
           (cd out && sha256sum *.apk && ls -l)
