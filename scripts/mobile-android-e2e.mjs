@@ -87,7 +87,7 @@ try {
   await connect(isApp);
   console.log("ua", await js("navigator.userAgent"), "platform", await js("document.documentElement.dataset.platform"));
   if (!(await js("Boolean(document.querySelector('.lm-header'))"))) fail("首页没出来");
-  console.log("首页", await text());
+  console.log("首页", await text(), "状态栏", await js("getComputedStyle(document.documentElement).getPropertyValue('--lm-top')"));
   shot("b01-home-empty");
   await click("#mobile-quick-menu-btn"); shot("b02-plus");
   await click("#mobile-quick-backdrop");
@@ -104,12 +104,13 @@ try {
     shot(`c-${p}-1-add`);
     if (p === "muse") {
       const at = await js(`(()=>{const r=document.querySelector('#modal-alias-input').getBoundingClientRect();return [(r.left+r.width/2)*devicePixelRatio,(r.top+r.height/2)*devicePixelRatio].map(Math.round).join(' ')})()`);
+      const before = await js("innerHeight");
       sh(`input tap ${at}`);
       await sleep(3000);
       shot("c-muse-1b-keyboard");
       const room = await js("(()=>{const r=document.querySelector('#modal-confirm-btn').getBoundingClientRect();const v=visualViewport;return [Math.round(r.bottom),Math.round(v.offsetTop+v.height),innerHeight,document.documentElement.className].join(' ')})()");
       console.log("键盘", sh("dumpsys input_method | grep -m1 -o 'mInputShown=[a-z]*'"), "按钮底部、可见高度", room);
-      if (Number(room.split(" ")[0]) > Number(room.split(" ")[1])) fail("键盘挡住了「创建并打开」");
+      if ((await js("innerHeight")) > before - 150 || Number(room.split(" ")[0]) > Number(room.split(" ")[1])) fail("键盘挡住了「创建并打开」");
     }
     if (await js("Boolean(document.querySelector('#modal-confirm-btn'))")) await click("#modal-confirm-btn");
     await sleep(3000); shot(`c-${p}-2-soon`);

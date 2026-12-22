@@ -32078,6 +32078,15 @@ async function bootstrap(): Promise<void> {
   await withBootTimeout(syncNativeLanguage(), 2000, "syncNativeLanguage").catch(() => {});
   syncViewModeFromSnapshot(snapshot);
   if (isMobilePlatform(snapshot.platform)) {
+    // 安卓：状态栏高度由 MainActivity 告诉页面（scripts/prepare-android.py）
+    const w = window as unknown as { YizhuoInsets?: { top(): number }; __yizhuoInsets?: () => void };
+    w.__yizhuoInsets = () => {
+      const top = w.YizhuoInsets?.top();
+      if (typeof top === "number" && top > 0) {
+        document.documentElement.style.setProperty("--lm-top", `${Math.round(top)}px`);
+      }
+    };
+    w.__yizhuoInsets();
     const syncIosViewport = () => {
       const vv = window.visualViewport;
       if (!vv) return;

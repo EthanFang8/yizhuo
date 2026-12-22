@@ -18,6 +18,67 @@ if "allowBackup" not in xml:
     xml = xml.replace("<application", '<application\n        android:allowBackup="false"', 1)
 manifest.write_text(xml, encoding="utf-8")
 
+# 键盘和底部导航条不挡页面；状态栏有多高告诉页面，让它自己留位置
+main = next((APP / "src/main/java").rglob("MainActivity.kt"))
+package = re.search(r"^package .*$", main.read_text(encoding="utf-8"), re.M).group(0)
+main.write_text(
+    package
+    + """
+
+import android.content.res.Configuration
+import android.graphics.Color
+import android.os.Bundle
+import android.view.View
+import android.webkit.JavascriptInterface
+import android.webkit.WebView
+import androidx.activity.enableEdgeToEdge
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+
+class MainActivity : TauriActivity() {
+  @Volatile private var topDp = 0f
+  private var page: WebView? = null
+
+  inner class Insets {
+    @JavascriptInterface fun top(): Float = topDp
+  }
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    enableEdgeToEdge()
+    super.onCreate(savedInstanceState)
+    val content = findViewById<View>(android.R.id.content)
+    paint(content, resources.configuration)
+    ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
+      val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+      val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime())
+      view.setPadding(bars.left, 0, bars.right, maxOf(bars.bottom, keyboard.bottom))
+      topDp = bars.top / resources.displayMetrics.density
+      page?.evaluateJavascript("window.__yizhuoInsets && window.__yizhuoInsets()", null)
+      WindowInsetsCompat.CONSUMED
+    }
+  }
+
+  override fun onWebViewCreate(webView: WebView) {
+    super.onWebViewCreate(webView)
+    page = webView
+    webView.addJavascriptInterface(Insets(), "YizhuoInsets")
+  }
+
+  override fun onConfigurationChanged(newConfig: Configuration) {
+    super.onConfigurationChanged(newConfig)
+    paint(findViewById(android.R.id.content), newConfig)
+  }
+
+  // 导航条后面那一小条的颜色，和页面底部接上
+  private fun paint(view: View, config: Configuration) {
+    val dark = config.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+    view.setBackgroundColor(Color.parseColor(if (dark) "#0A1222" else "#EBF6FF"))
+  }
+}
+""",
+    encoding="utf-8",
+)
+
 gradle = APP / "build.gradle.kts"
 text = gradle.read_text(encoding="utf-8")
 text = re.sub(r"\bcompileSdk\s*=\s*\d+", "compileSdk = 36", text)

@@ -142,3 +142,7 @@
   top: var(--ios-vv-top, 0px); bottom: auto; height: var(--ios-vv-height, 100%);
 }
 :root.ios-kb-open .lite-mobile .inline-modal:not(.direct-fullscreen-overlay) .modal-card { max-height: 100%; }
+
+/* 安卓的状态栏高度 */
+:root[data-platform="android"] .lite-mobile { padding-top: calc(var(--lm-top, 32px) + 4px); }
+:root[data-platform="android"] .lite-mobile .direct-fullscreen-overlay .wx-mob-chat-header { padding-top: calc(var(--lm-top, 32px) + 6px); }
