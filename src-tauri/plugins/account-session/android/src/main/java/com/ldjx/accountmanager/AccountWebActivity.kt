@@ -1311,9 +1311,10 @@ class AccountWebActivity : AppCompatActivity() {
     private fun buildNativeHierarchy() {
         val dark = isDarkUi()
         val rootBg = Color.parseColor(if (dark) "#0F141F" else "#F7F7F7")
-        val topBarBg = Color.parseColor(if (dark) "#151B28" else "#EDEDED")
+        val topBarBg = Color.parseColor(if (dark) "#0F162A" else "#EAEFFF")
         val titleColor = Color.parseColor(if (dark) "#F1F5F9" else "#191919")
         val btnTextColor = Color.parseColor(if (dark) "#E2E8F0" else "#191919")
+        val btnBg = Color.parseColor(if (dark) "#1E293B" else "#FFFFFF")
         val popupBg = Color.parseColor(if (dark) "#0F141F" else "#FFFFFF")
         val popupHeaderBg = Color.parseColor(if (dark) "#151B28" else "#F2F5FA")
         val primaryTextColor = Color.parseColor(if (dark) "#F1F5F9" else "#111827")
@@ -1352,12 +1353,11 @@ class AccountWebActivity : AppCompatActivity() {
             textSize = 13f
             isAllCaps = false
             setTextColor(btnTextColor)
-            if (dark) {
-                background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#1E293B"))
-                    cornerRadius = dp(8).toFloat()
-                }
+            background = GradientDrawable().apply {
+                setColor(btnBg)
+                cornerRadius = dp(12).toFloat()
             }
+            stateListAnimator = null
             setOnClickListener {
                 if (popupWebView != null) {
                     destroyPopupWebView()
@@ -1384,12 +1384,11 @@ class AccountWebActivity : AppCompatActivity() {
             textSize = 13f
             isAllCaps = false
             setTextColor(btnTextColor)
-            if (dark) {
-                background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#1E293B"))
-                    cornerRadius = dp(8).toFloat()
-                }
+            background = GradientDrawable().apply {
+                setColor(btnBg)
+                cornerRadius = dp(12).toFloat()
             }
+            stateListAnimator = null
             setOnClickListener {
                 val target = popupWebView ?: mainWebView
                 if (target != null) {

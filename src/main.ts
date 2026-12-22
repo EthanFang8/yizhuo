@@ -29583,6 +29583,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       currentModal.error = undefined;
       currentModal.saving = true;
       render();
+      const uuidsBefore = new Set((snapshot?.accounts ?? []).map((a) => a.uuid));
       let saved = false;
       try {
         const rawCookies = (currentModal.cookieDraft ?? "").trim();
@@ -29637,7 +29638,18 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         }
       }
       if (saved && modal === currentModal) {
-        await setModal({ kind: "none" });
+        // 手机上加完 ChatGPT、小豆，直接把登录窗口打开
+        const added =
+          currentModal.kind === "add" && isMobilePlatform(snapshot?.platform)
+            ? snapshot?.accounts.find(
+                (a) => a.providerId === currentModal.providerId && !uuidsBefore.has(a.uuid)
+              )
+            : undefined;
+        await setModal(
+          added && usesNativeDirectStage(added)
+            ? { kind: "cue-auth", providerId: added.providerId, uuid: added.uuid }
+            : { kind: "none" }
+        );
       }
     } else if (currentModal.kind === "settings") {
       if (currentModal.saving || currentModal.pickingDownloadDirectory) return;

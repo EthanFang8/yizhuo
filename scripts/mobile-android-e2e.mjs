@@ -10,6 +10,7 @@ mkdirSync("shots", { recursive: true });
 let bad = 0;
 const fail = (m) => { bad++; console.log(`::error title=android::${m}`); };
 const shot = (name) => {
+  spawnSync("sleep", ["1.2"]);
   writeFileSync("/tmp/s.png", adb("exec-out", "screencap", "-p"));
   spawnSync("convert", ["/tmp/s.png", "-resize", "50%", "-quality", "62", `shots/${name}.jpg`]);
 };
@@ -108,6 +109,7 @@ try {
     const l = await fetch("http://127.0.0.1:9444/json").then((r) => r.json()).catch(() => []);
     console.log(p, "页面", l.map((x) => { try { return new URL(x.url).host; } catch { return "?"; } }).join(", "));
     console.log(p, "主界面", await text());
+    if (p !== "muse" && !(await js("Boolean(document.querySelector('.modal-card'))"))) fail(`${p} 的登录窗口没自己打开`);
     if (p === "dot" && (await js("Boolean(document.querySelector('#dot-browser-login-btn'))"))) {
       await click("#dot-browser-login-btn");
       await sleep(15000);
