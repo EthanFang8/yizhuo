@@ -1,3 +1,4 @@
+localStorage.setItem("maam_language","zh-CN");
 // 只给 mobile-screens.mjs 用：在普通浏览器里假装手机后端，里面都是编的数据。
 window.__calls=[];
 const P=(id,name,s)=>({id,name,shortName:s,enabled:true,statusText:"已启用",entryUrl:"https://x",homepageUrl:"https://x",callbackOrigins:[],verifiedMethods:[]});
@@ -45,7 +46,7 @@ const inv=async(c,a={})=>{window.__calls.push(c);
  if(c==="export_diagnostic_bundle")throw "写入本地诊断日志失败: disk full";
  if(c==="download_and_install_update")throw "更新包 SHA-256 校验失败，请重试";
  if(c==="switch_account"){S.activeAccount=k(a.providerId,a.uuid);S.activeGroupId=null;S.selectedProviderId=a.providerId}
- if(c==="select_group"||c==="set_active_group"||c==="switch_group_chat"){S.activeGroupId=a.groupId;S.activeAccount=null}
+ if(c==="select_group_chat"||c==="select_group"||c==="set_active_group"||c==="switch_group_chat"){S.activeGroupId=a.groupId;S.activeAccount=null}
  if(/^get_(sponsors|special_thanks|my_wins|current_lottery)$/.test(c))return null;
  if(c==="get_claude_status")return location.hash==="#claude-ok"?{installed:true,loggedIn:true,metered:false,problem:null}:location.hash==="#claude-in"?{installed:true,loggedIn:false,metered:false,problem:null}:{installed:false,loggedIn:false,metered:false,problem:null};
  if(c==="get_im_channel_statuses"||/_(list|statuses|devices|adapters)$/.test(c))return [];

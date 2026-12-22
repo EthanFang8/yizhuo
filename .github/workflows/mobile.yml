@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: [claude/mobile-0r7vg0]
-    paths-ignore: ["**.md", "NOTICE"]
+    paths-ignore: ["**.md", "NOTICE", "scripts/mobile-screens.mjs", "scripts/mobile-mock.js", ".github/workflows/mobile-screens.yml"]
 
 permissions:
   contents: read
@@ -19,25 +19,6 @@ env:
   BUILD_TOOLS: 36.0.0
 
 jobs:
-  ui:
-    name: Screens
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: npm run build
-      - run: sudo apt-get install -y fonts-noto-cjk >/dev/null
-      - run: node scripts/mobile-screens.mjs
-      - if: always()
-        run: for f in shots/*.jpg; do echo "IMGSTART:$f"; base64 -w 4000 "$f" | sed "s/^/IMG:/"; done
-
   android:
     name: Android ${{ matrix.target }}
     runs-on: ubuntu-24.04
@@ -149,3 +130,45 @@ jobs:
         run: node scripts/mobile-android-e2e.mjs
       - if: always()
         run: for f in shots/*.jpg; do echo "IMGSTART:$f"; base64 -w 4000 "$f" | sed "s/^/IMG:/"; done
+
+  ios:
+    name: iOS
+    runs-on: macos-15
+    timeout-minutes: 80
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ./src-tauri -> target
+          cache-on-failure: true
+      - run: for p in xcodegen libimobiledevice cocoapods; do brew list "$p" >/dev/null 2>&1 || brew install -q "$p"; done
+      - run: npm ci
+      - name: Simulator app
+        run: IOS_SIM=1 bash scripts/build-ios-ipa.sh
+      - name: Open it in the simulator
+        run: bash scripts/mobile-ios-try.sh
+      - if: always()
+        run: for f in shots/*.jpg; do echo "IMGSTART:$f"; base64 -i "$f" | fold -w 4000 | sed "s/^/IMG:/"; echo; done
+      - name: Unsigned IPA for real iPhones
+        run: |
+          rm -rf src-tauri/gen/apple/Externals
+          bash scripts/build-ios-ipa.sh
+          mkdir out && cp src-tauri/target/iphoneos/*.ipa out/
+          (cd out && shasum -a 256 *.ipa && ls -l)
+          plutil -p src-tauri/target/iphoneos/Build/*.app/Info.plist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ios-unsigned
+          path: out/*.ipa
+          if-no-files-found: error

@@ -115,3 +115,15 @@
 :root:not([data-theme="dark"]) .lite-mobile .modal-card { background: rgba(250, 251, 255, 0.98); }
 :root[data-theme="dark"] .lite-mobile .modal-card { background: rgba(28, 32, 44, 0.98); }
 .lite-mobile .modal-footer .btn { min-height: 44px; }
+.lite-mobile .modal-footer { flex-wrap: wrap; }
+.lite-mobile .settings-tab-btn { min-height: 38px; }
+.lite-mobile .appearance-seg-btn, .lite-mobile .notify-preset-btn, .lite-mobile .mini-test-btn { min-height: 36px; }
+.lite-mobile .settings-mobile-head .modal-close-x { width: 40px; height: 40px; }
+
+/* 选人进群 */
+.lite-mobile .group-member-wrap.lite-need-login { flex-direction: row; align-items: center; width: 100%; }
+.lite-mobile .lite-need-login .mini-btn { min-height: 38px; padding: 0 14px; }
+.lite-mobile .group-member-option { min-height: 46px; }
+
+/* 一个成员的主聊天 */
+.lite-mobile .cue-direct-actions .wx-hdr-btn, .lite-mobile .cue-direct-actions .btn { min-height: 36px; }
