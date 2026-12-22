@@ -1,14 +1,22 @@
 # 一桌
 
-把你的 AI 账号拉进一个群里聊的 Windows 软件。支持 Muse、ChatGPT（Dot）和小豆，每个账号单独登录。
+把你的 AI 账号拉进一个群里聊的软件，有 Windows 版和 Mac 测试版。支持 Muse、ChatGPT（Dot）和小豆，每个账号单独登录。
 
 一桌由开源软件[叠号](https://github.com/ldjx7/multi-agent-account-manager)（作者 ldjx7，Apache-2.0）精简而来。登录、消息通道和群聊的底层都来自叠号，一桌主要做减法：只留群聊、成员和审批。
 
 ## 下载安装
 
-到 [Releases](https://github.com/EthanFang8/yizhuo/releases) 下载最新的 `yizhuo_…_x64-setup.exe`，双击安装。目前只有 Windows 版，还在试用阶段。
+到 [Releases](https://github.com/EthanFang8/yizhuo/releases) 下载最新版，还在试用阶段。
 
-安装包没有代码签名，Windows 可能会弹出提醒。从 0.1.4 起，有新版时右上角会出现按钮，点了才更新。
+- **Windows**：下载 `yizhuo_…_x64-setup.exe`，双击安装。安装包没有代码签名，Windows 可能会弹出提醒。
+- **Mac（测试版）**：下载 `yizhuo_…_mac.dmg`，打开后把「一桌」拖进「应用程序」。需要 macOS 14 或更新，Intel 和苹果芯片都能用。
+
+Mac 第一次打开会被系统拦下，因为一桌没有购买苹果的开发者签名。放行一次就好：
+
+1. 双击「一桌」，系统说无法验证时点「完成」。
+2. 打开「系统设置 → 隐私与安全性」，拉到最下面，点「仍要打开」，输入开机密码。
+
+从 0.1.4 起，有新版时右上角会出现按钮，点了才更新。
 
 ## 能做什么
 
@@ -19,7 +27,7 @@
 ## 使用前要知道
 
 - **账号有风险**：Muse 没有公开的接口，这里走的是非官方方式。平台改动可能让它失效，账号也可能因此受限，请先用不重要的账号试。
-- **登录信息存在你自己的电脑上**：没有额外加密，不要把数据文件夹 `%APPDATA%\com.ethanfang.yizhuo` 发给别人。
+- **登录信息存在你自己的电脑上**：没有额外加密，不要把数据文件夹发给别人（Windows 在 `%APPDATA%\com.ethanfang.yizhuo`，Mac 在 `~/Library/Application Support/com.ethanfang.yizhuo`）。
 - **不收集数据**：一桌没有自己的服务器，也不连叠号的服务器，只会到 GitHub 上查有没有新版。你发的消息会直接发给对应的 AI 平台。
 - **没有从属关系**：这是个人项目，和各家 AI 平台、叠号作者都没有从属关系。
 
@@ -39,13 +47,16 @@
 
 去掉的是界面入口，原来的代码大多还在仓库里，这样方便继续合并叠号的更新。
 
-## 自己打包（Windows）
+## 自己打包
 
-需要 Node.js 22、Rust 和 Visual Studio C++ 生成工具。
+需要 Node.js 22 和 Rust。Windows 还要 Visual Studio C++ 生成工具，Mac 还要 Xcode 命令行工具。
 
 ```bash
 npm ci
+# Windows
 npm run tauri -- build --target x86_64-pc-windows-msvc --bundles nsis
+# Mac（Intel 和苹果芯片通用）
+npm run tauri -- build --target universal-apple-darwin --bundles app
 ```
 
 ## 许可证
