@@ -171,6 +171,8 @@ impl SessionManager {
       "API"
     } else if provider_id.is_cli() {
       "CLI"
+    } else if provider_id.is_grokbot() {
+      "Grokbot"
     } else {
       "AI"
     }
@@ -1203,6 +1205,11 @@ impl SessionManager {
       {
         return Err("已经加过 Claude 了".to_string());
       }
+      if record.kind == ExternalAgentKind::GrokBot
+        && locked.store.external_agents.iter().any(|e| e.kind == ExternalAgentKind::GrokBot)
+      {
+        return Err("已经加过 Grokbot 了".to_string());
+      }
       locked.store.external_agents.push(record);
     }
 
@@ -1753,15 +1760,21 @@ impl SessionManager {
         .group_chats
         .iter()
         .find(|g| g.id == group_id);
-      // 一桌：Claude 耗的是用户自己的额度，没 @ 它就不接话；群里只有它时除外
-      let only_claude = group.is_some_and(|g| g.members.iter().all(|m| m.provider_id.is_cli()));
+      // 一桌：Claude 和 Grokbot 耗的是用户自己的额度，没 @ 就不接话；群里只有它们时除外
+      let only_on_mention = |m: &AccountKey| m.provider_id.is_cli() || m.provider_id.is_grokbot();
+      let nobody_else = group.is_some_and(|g| g.members.iter().all(only_on_mention));
       let willing: Vec<(AccountKey, String)> = eligible_members
         .iter()
-        .filter(|(member, _)| only_claude || !member.provider_id.is_cli())
+        .filter(|(member, _)| nobody_else || !only_on_mention(member))
         .cloned()
         .collect();
       if willing.is_empty() {
-        return Err("没 @ 人时由别的账号先接，但它们现在都用不了。要问 Claude 就 @ 它".to_string());
+        let has_claude = group.is_some_and(|g| g.members.iter().any(|m| m.provider_id.is_cli()));
+        return Err(if has_claude {
+          "没 @ 人时由别的账号先接，但它们现在都用不了。要问 Claude 就 @ 它".to_string()
+        } else {
+          "没 @ 人时由别的账号先接，但它们现在都用不了。要问 Grokbot 就 @ 它".to_string()
+        });
       }
       let eligible_members = willing.as_slice();
       if let Some(group) = group.filter(|g| {
@@ -3811,6 +3824,7 @@ impl SessionManager {
       return Ok(match ext.kind {
         ExternalAgentKind::OpenaiApi => ResolvedMemberTransport::OpenAiApi { agent: ext },
         ExternalAgentKind::LocalCli => ResolvedMemberTransport::LocalCli { agent: ext },
+        ExternalAgentKind::GrokBot => ResolvedMemberTransport::GrokBot { agent: ext },
       });
     }
     Ok(ResolvedMemberTransport::WebView { key: key.clone() })
@@ -4207,12 +4221,16 @@ impl SessionManager {
       .map(|m| m.content.as_str())
       .collect();
     let workflow_section =
-      if Self::should_inject_studio_workflow_prompt(cur_user_text, &recent_group_users) {
+      if !member_key.provider_id.is_grokbot()
+        && Self::should_inject_studio_workflow_prompt(cur_user_text, &recent_group_users)
+      {
         Some(Self::build_studio_workflow_prompt().to_string())
       } else {
         None
       };
-    let note_section = if locked.store.settings.ai_note_access_enabled {
+    // 笔记目录和工作流说明只对本机能执行的成员有用，不发给 Grokbot
+    let is_grokbot = member_key.provider_id.is_grokbot();
+    let note_section = if locked.store.settings.ai_note_access_enabled && !is_grokbot {
       Some(note_agent::build_note_index_prompt(&locked.store.notes))
     } else {
       None

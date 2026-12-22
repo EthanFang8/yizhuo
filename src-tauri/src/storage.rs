@@ -1259,6 +1259,8 @@ pub struct GroupThreadBinding {
 pub enum ExternalAgentKind {
   OpenaiApi,
   LocalCli,
+  /// base_url 是 Grokbot 给的 webhook 网址，api_key 是它的密钥，command 是中转地址
+  GrokBot,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1340,6 +1342,7 @@ impl ExternalAgentRecord {
       provider_id: match self.kind {
         ExternalAgentKind::OpenaiApi => ProviderId::api(),
         ExternalAgentKind::LocalCli => ProviderId::cli(),
+        ExternalAgentKind::GrokBot => ProviderId::grokbot(),
       },
       uuid: self.id.clone(),
     }

@@ -39,6 +39,10 @@ impl ProviderId {
     Self("cli".to_string())
   }
 
+  pub fn grokbot() -> Self {
+    Self("grokbot".to_string())
+  }
+
   pub fn as_str(&self) -> &str {
     &self.0
   }
@@ -75,9 +79,13 @@ impl ProviderId {
     self.0 == "cli"
   }
 
+  pub fn is_grokbot(&self) -> bool {
+    self.0 == "grokbot"
+  }
+
   #[cfg_attr(not(desktop), allow(dead_code))]
   pub fn is_external(&self) -> bool {
-    self.is_api() || self.is_cli()
+    self.is_api() || self.is_cli() || self.is_grokbot()
   }
 
   pub fn is_builtin(&self) -> bool {

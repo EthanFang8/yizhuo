@@ -2640,3 +2640,81 @@
     drop(locked);
     let _ = std::fs::remove_dir_all(&temp_dir);
   }
+
+  #[tokio::test]
+  async fn grokbot_only_answers_when_mentioned_and_is_added_once() {
+    let temp_dir = std::env::temp_dir().join(format!("yizhuo-grokbot-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let mgr = SessionManager::new(temp_dir.clone());
+    let add = |url: &str, relay: &str| {
+      mgr.upsert_external_agent(
+        None,
+        ExternalAgentKind::GrokBot,
+        "Grokbot".to_string(),
+        url.to_string(),
+        "Authorization: Bearer k-1".to_string(),
+        String::new(),
+        relay.to_string(),
+        Vec::new(),
+        None,
+        None,
+        None,
+        None,
+      )
+    };
+    assert!(add("https://hooks.example.com/1", "").await.is_err());
+    assert!(add("http://hooks.example.com/1", "https://r.example.com/#c").await.is_err());
+    let snap = add("https://hooks.example.com/1", "https://r.example.com/#c").await.expect("add grokbot");
+    assert_eq!(snap.external_agents[0].api_key, "k-1");
+    assert!(add("https://hooks.example.com/2", "https://r.example.com/#c").await.is_err());
+
+    // 重开后还在
+    let reopened = SessionManager::new(temp_dir.clone());
+    let saved = reopened.get_snapshot().await.external_agents;
+    assert_eq!(saved, snap.external_agents);
+
+    let grokbot = (snap.external_agents[0].account_key(), "Grokbot".to_string());
+    let muse = (
+      AccountKey {
+        provider_id: ProviderId::muse(),
+        uuid: "00000000-0000-4000-8000-000000000702".to_string(),
+      },
+      "Muse1".to_string(),
+    );
+    let mut locked = mgr.inner.lock().await;
+    locked.store.group_chats.push(GroupChatRecord {
+      id: "g-grokbot".to_string(),
+      name: "群".to_string(),
+      members: vec![grokbot.0.clone(), muse.0.clone()],
+      created_at_ms: 1,
+      messages: Vec::new(),
+      shared_context: String::new(),
+      shared_skills: Vec::new(),
+      member_roles: Vec::new(),
+      workflow_mode: GroupWorkflowMode::A2aRelay,
+      max_relay_hops: 2,
+      commander: None,
+      thread_bindings: Vec::new(),
+      cross_member_context: true,
+      allow_relay_return: true,
+      max_revisits_per_member: 3,
+      task_cards: Vec::new(),
+      relay_templates: Vec::new(),
+      automation: Default::default(),
+    });
+    let ask = |locked: &mut InnerState, text: &str, eligible: &[(AccountKey, String)]| {
+      SessionManager::resolve_group_dispatch_targets_locked(
+        locked, "g-grokbot", text, eligible, None, None, 100,
+      )
+      .map(|list| list.into_iter().map(|(_, alias, _)| alias).collect::<Vec<_>>())
+    };
+    let both = [grokbot.clone(), muse.clone()];
+    assert_eq!(ask(&mut locked, "大家好", &both).unwrap(), vec!["Muse1"]);
+    assert_eq!(ask(&mut locked, "@Grokbot 你好", &both).unwrap(), vec!["Grokbot"]);
+    assert!(ask(&mut locked, "大家好", &both[..1]).is_err());
+    locked.store.group_chats[0].members = vec![grokbot.0.clone()];
+    assert_eq!(ask(&mut locked, "你好", &both[..1]).unwrap(), vec!["Grokbot"]);
+
+    drop(locked);
+    let _ = std::fs::remove_dir_all(&temp_dir);
+  }

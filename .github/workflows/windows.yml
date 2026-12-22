@@ -114,6 +114,18 @@ jobs:
           New-Item -ItemType Directory shots -Force | Out-Null
           $dir = Get-ChildItem "$env:LOCALAPPDATA","$env:ProgramFiles" -Directory | Where-Object { Test-Path (Join-Path $_.FullName "yizhuo.exe") } | Select-Object -First 1
           node scripts/claude-e2e.mjs (Join-Path $dir.FullName "yizhuo.exe")
+      # 要部署的那份中转在本机模拟，Grokbot 由测试冒充，不耗额度
+      - name: Grokbot in a real group
+        shell: pwsh
+        timeout-minutes: 10
+        env:
+          SHOT_DIR: shots
+        run: |
+          npm install -g wrangler@4
+          node relay/test/relay.test.mjs
+          if ($LASTEXITCODE) { exit 1 }
+          $dir = Get-ChildItem "$env:LOCALAPPDATA","$env:ProgramFiles" -Directory | Where-Object { Test-Path (Join-Path $_.FullName "yizhuo.exe") } | Select-Object -First 1
+          node scripts/grokbot-e2e.mjs (Join-Path $dir.FullName "yizhuo.exe")
       # 同一个安装包换成 99.0.0 的版本号当「新版」，在软件里点一次更新
       - name: Pack a pretend newer version
         shell: pwsh

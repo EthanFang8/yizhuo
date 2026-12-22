@@ -1,0 +1,13 @@
+{
+  "name": "yizhuo-relay",
+  "main": "src/index.js",
+  "compatibility_date": "2026-10-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  // 不留日志：日志里会有信箱编号
+  "observability": { "enabled": false },
+  "durable_objects": { "bindings": [{ "name": "BOXES", "class_name": "Box" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Box"] }],
+  // 同一个网络一分钟最多开 30 个信箱
+  "ratelimits": [{ "name": "OPEN_LIMIT", "namespace_id": "7301", "simple": { "limit": 30, "period": 60 } }]
+}

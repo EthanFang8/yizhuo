@@ -5,6 +5,7 @@ mod claude_code;
 mod desktop_tools;
 mod doc_extract;
 mod extensions;
+mod grokbot;
 mod group_orchestrator;
 mod group_transport;
 #[cfg(desktop)]
@@ -3486,6 +3487,28 @@ async fn get_claude_status(webview: tauri::Webview) -> Result<serde_json::Value,
   Err("手机上还不能加 Claude".to_string())
 }
 
+// 一桌：真的问一次 Grokbot，看网址、密钥和中转通不通。会用掉一次它的额度
+#[tauri::command]
+async fn test_grokbot(
+  webview: tauri::Webview,
+  webhook_url: String,
+  webhook_key: String,
+  relay: String,
+) -> Result<String, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以试 Grokbot".to_string());
+  }
+  grokbot::ask(
+    &webhook_url,
+    &webhook_key,
+    &relay,
+    "这是一桌的连接测试。请只回答两个字：通了",
+    grokbot::TEST_TIMEOUT,
+    &|| false,
+  )
+  .await
+}
+
 #[tauri::command]
 async fn delete_external_agent(
   app: AppHandle,
@@ -4457,6 +4480,7 @@ pub fn run() {
       append_group_shared_context,
       upsert_external_agent,
       get_claude_status,
+      test_grokbot,
       delete_external_agent,
       fetch_openai_models,
       check_desktop_control_permissions,
