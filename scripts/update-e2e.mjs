@@ -19,7 +19,7 @@ let mode = "down"; // down：连得上但查不到；bad：校验值不对；goo
 const hits = [];
 const server = createServer({ cert: readFileSync(certPath), key: readFileSync(keyPath) }, (req, res) => {
   hits.push(`${mode} ${req.url}`);
-  if (mode !== "down" && /\/(latest\/download|download\/self-use)\/latest\.json$/.test(req.url)) {
+  if (mode !== "down" && /\/(latest\/download|download\/self-use-latest)\/latest\.json$/.test(req.url)) {
     const body = structuredClone(manifest);
     body.platforms.windows.sha256 = mode === "bad" ? "0".repeat(64) : goodSha;
     res.setHeader("content-type", "application/json");

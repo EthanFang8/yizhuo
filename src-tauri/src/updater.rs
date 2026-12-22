@@ -15,7 +15,7 @@ const RELEASES_PAGE_URL: &str =
 const DOWNLOAD_PATH_PREFIX: &str = "/ethanfang8/yizhuo/releases/download/";
 // 自用版单独一条更新线，免得被公开版盖掉
 const SELF_USE_MANIFEST_URL: &str =
-  "https://github.com/EthanFang8/yizhuo/releases/download/self-use/latest.json";
+  "https://github.com/EthanFang8/yizhuo/releases/download/self-use-latest/latest.json";
 fn is_self_use() -> bool {
   option_env!("YIZHUO_CHANNEL") == Some("self-use")
 }
