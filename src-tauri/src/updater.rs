@@ -619,7 +619,7 @@ async fn download_to_updates_cache(
   let actual_hex = format!("{:x}", hasher.finalize());
   if actual_hex != want {
     let _ = std::fs::remove_file(&part_path);
-    return Err("下载的文件和发布页的校验值对不上，已经删掉，没有安装".to_string());
+    return Err("下载的文件不完整或被改过，已经删掉，没有安装".to_string());
   }
 
   if dest_path.exists() {

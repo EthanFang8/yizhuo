@@ -107,13 +107,10 @@ try {
   await sleep(4000);
   check(!(await ui.text(".lite-update-pill")) && !(await ui.js(`Boolean(document.querySelector(".inline-modal"))`)), "查不到更新时没有提示也没有弹窗");
 
-  // 放一个号和一个群进去，更新后要还在
+  // 放一个号进去，更新后要还在（没登录的号建不了群，群这里测不到）
   await ui.invoke("add_account", { providerId: "xiaodou", alias: "更新测试号" });
   let snap = await ui.invoke("get_manager_state");
-  const key = snap.accounts.map((a) => ({ providerId: a.providerId, uuid: a.uuid }));
-  await ui.invoke("create_group_chat", { name: "更新测试群", members: key }).catch((e) => console.log(`::notice title=update test::建群被拒 ${String(e.message).slice(0, 200)}`));
-  snap = await ui.invoke("get_manager_state");
-  const summary = (s) => JSON.stringify([s.accounts.map((a) => [a.uuid, a.alias]), s.groupChats.map((g) => [g.id, g.name])]);
+  const summary = (s) => JSON.stringify(s.accounts.map((a) => [a.uuid, a.alias]));
   const before = summary(snap);
 
   // 2. 手动检查，校验值不对的不装
@@ -129,7 +126,7 @@ try {
   await ui.shot("3-dialog");
   const pidBefore = pids().join();
   await ui.click("#update-install-btn");
-  await until(async () => (await ui.text(".update-error-box")).includes("校验值"), "校验不对的提示", 90);
+  await until(async () => (await ui.text(".update-error-box")).includes("没有安装"), "校验不对的提示", 90);
   await ui.shot("4-bad-checksum");
   await sleep(3000);
   check(pids().join() === pidBefore, "校验不对时没有安装，一桌照常开着");
@@ -147,7 +144,7 @@ try {
   await sleep(8000);
   check(pids().join() === pidAfter, `装好后自己重开（用了 ${Math.round((Date.now() - installedAt - 8000) / 1000)} 秒）`);
   const version = ps("(Get-ItemProperty 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/*','HKLM:/Software/Microsoft/Windows/CurrentVersion/Uninstall/*' -ErrorAction SilentlyContinue | Where-Object { $_.UninstallString -like '*Diehao*' -or $_.MainBinaryName -eq 'yizhuo.exe' }).DisplayVersion -join ','");
-  check(version === (process.env.EXPECT_VERSION ?? manifest.version), `系统里登记的版本是 ${version}`);
+  check(version === manifest.version, `系统里登记的版本是 ${version}`);
 
   // 4. 数据还在
   ps(`Stop-Process -Id ${pidAfter} -Force`);
@@ -156,7 +153,7 @@ try {
   ui = await connect();
   await until(() => ui.js(`Boolean(document.querySelector("#settings-btn"))`), "更新后的主界面");
   snap = await ui.invoke("get_manager_state");
-  check(summary(snap) === before && snap.accounts.length > 0, `号和群都还在（${snap.accounts.length} 个号，${snap.groupChats.length} 个群）`);
+  check(summary(snap) === before && snap.accounts.length > 0, `更新前加的号还在（${snap.accounts.length} 个）`);
   ui.close();
 } catch (err) {
   failed = err;
