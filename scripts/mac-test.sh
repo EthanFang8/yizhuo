@@ -34,11 +34,6 @@ codesign --verify --deep --strict "$app" || fail "签名不完整，会被系统
 spctl --status
 xattr -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;" "$app"
 note "系统拦截的判定：$(spctl -a -vv "$app" 2>&1 | tr '\n' ' ')"
-(open "$app" 2>&1 || true) | head -3 &
-sleep 12
-shot 0-first-open-blocked
-killall CoreServicesUIAgent 2>/dev/null
-pkill -x yizhuo; sleep 2
 xattr -dr com.apple.quarantine "$app"
 
 # 3. 打开，看界面
@@ -56,10 +51,8 @@ ui press 关闭 5 || ui press 完成 5 || osascript -e 'tell application "System
 sleep 1
 ui press 建群 5 && sleep 1 && shot 1c-plus-menu
 ui press 添加账号 10 && sleep 2 && shot 1d-add-account
-ui tree > "$shots/tree-add.txt"; cat "$shots/tree-add.txt" | tail -60
-osascript -e 'tell application "System Events" to key code 53'; sleep 1
-# 先把系统那个拦截提示关掉，免得挡住界面；再看 Muse 的登录页能不能在软件里打开
-pkill -x CoreServicesUIAgent; pkill -f 'open /Applications/一桌.app'
+ui tree > "$shots/tree-add.txt"; osascript -e 'tell application "System Events" to key code 53'; sleep 1
+# 看 Muse 的登录页能不能在软件里打开
 ui press "新增 Muse" 5 && ui press 创建并打开 10 && sleep 25 && shot 1e-muse-login
 
 # 4. 关窗后留在后台，再点图标能回来
@@ -75,3 +68,10 @@ if [ -f scripts/claude-e2e.mjs ]; then bash scripts/mac-claude-test.sh || fail "
 
 # 6. 在软件里更新
 bash scripts/mac-update-test.sh || fail "更新测试没通过"
+
+# 7. 最后才真的触发一次系统拦截：那个提示会抢键盘，放前面会挡住别的测试
+pkill -x yizhuo; sleep 2
+xattr -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;" "$app"
+open "$app" >/dev/null 2>&1 &
+sleep 12
+shot 10-first-open-blocked

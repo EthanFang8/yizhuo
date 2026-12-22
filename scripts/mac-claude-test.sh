@@ -7,13 +7,14 @@ shot() { sleep 1; screencapture -x "$shots/$1.png"; }
 bad() { echo "没通过：$*"; cat "$t/claude.log" 2>/dev/null; shot claude-failed; exit 1; }
 restart() { pkill -x yizhuo; sleep 3; open "$app"; ui text 设置 60 || bad "重开后没有主界面"; }
 
-if ! command -v claude >/dev/null; then
+if [ ! -e "$HOME/.local/bin/claude" ]; then
   ui press 加账号或建群 10 && ui press "加 Claude" 10 || bad "菜单里没有加 Claude"
   ui text 先装一下 60 || bad "没装时没有提示"
   ui text claude.ai/install.sh 5 || bad "没装时没写 Mac 的安装命令"
   shot 7-claude-not-installed
-  npm install -g @anthropic-ai/claude-code >/dev/null 2>&1 || bad "Claude Code 没装上"
-  ln -sf "$(command -v claude)" /usr/local/bin/claude 2>/dev/null
+  # 就用窗口里写给用户的那条官方命令装
+  curl -fsSL https://claude.ai/install.sh | bash || bad "Claude Code 没装上"
+  ls -la "$HOME/.local/bin/claude"; "$HOME/.local/bin/claude" auth status
   ui press 再检查一次 10; ui text 还没登录 90 || bad "装好没登录时没有提示"
   ui text 终端 5 || bad "没写在终端里登录"
   ui press 关闭 5
