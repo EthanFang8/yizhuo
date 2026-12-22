@@ -22,6 +22,7 @@ final class Tap: XCTestCase {
 
   override func setUp() {
     continueAfterFailure = true
+    app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
     app.launch()
     XCTAssertTrue(app.webViews.buttons.firstMatch.waitForExistence(timeout: 60))
     sleep(3)

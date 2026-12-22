@@ -78,6 +78,9 @@ const text = () => js("document.body.innerText.replace(/\\s+/g,' ').slice(0,400)
 const back = async () => { sh("input keyevent 4"); await sleep(2500); };
 try {
   await connect(isApp);
+  await js('localStorage.setItem("maam_language","zh-CN");setTimeout(()=>location.reload(),100);1');
+  await sleep(6000);
+  await connect(isApp);
   console.log("ua", await js("navigator.userAgent"), "platform", await js("document.documentElement.dataset.platform"));
   if (!(await js("Boolean(document.querySelector('.lm-header'))"))) fail("首页没出来");
   console.log("首页", await text());

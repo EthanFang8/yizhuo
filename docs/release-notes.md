@@ -1,12 +1,16 @@
 **这一版改了什么**
 
-- 群里可以加 Claude 了。点左上角的 `+`，选「加 Claude」，没装或没登录时会写着怎么做。
-- Claude 走你电脑上的 Claude Code，`@` 它才回答，每次用的是你自己的 Claude 额度。
-- 它在一桌里只聊天，看不到也动不了你电脑上的文件，只看得到你发进群里的图片和文档。
+- 加了繁体中文，用的是台湾习惯的说法。在「设置 → 常规 → 界面语言」里选；第一次打开、系统又是繁体的，直接就是繁体。
+- 英文界面补齐了，常见的报错和提示也有英文。
+
+**English**
+
+- Traditional Chinese is here. Choose it in Settings → General → Language.
+- Missing English text is filled in, including common errors and notices.
 
 **怎么装**
 
-1. 下载下面的 `yizhuo_0.1.5_x64-setup.exe`，双击安装。已经装了 0.1.4 的，点右上角的「有新版」就能更新，账号和聊天都会保留。
+1. 下载下面的 `yizhuo_0.1.6_x64-setup.exe`，双击安装。已经装了 0.1.4 或 0.1.5 的，点右上角的「有新版」就能更新，账号和聊天都会保留。
 2. 安装包没有代码签名，Windows 可能会弹出提醒。文件的校验值在 `SHA256.txt` 里。
 3. 打开后点左上角的 `+` 加账号，再建一个群。
 

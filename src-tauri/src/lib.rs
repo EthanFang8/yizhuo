@@ -29,6 +29,7 @@ mod singbox_sidecar;
 mod site_adapters;
 mod storage;
 mod sync_bundle;
+mod ui_text;
 mod updater;
 mod welfare;
 
@@ -1370,17 +1371,20 @@ async fn set_app_language(
   if webview.label() != "manager" {
     return Err("Only the account manager can change the app language".to_string());
   }
-  let english = match language.as_str() {
-    "en" => true,
-    "zh-CN" => false,
+  let (english, traditional) = match language.as_str() {
+    "en" => (true, false),
+    "zh-CN" => (false, false),
+    "zh-TW" => (false, true),
     _ => return Err("Unsupported app language".to_string()),
   };
-  app.state::<Arc<SessionManager>>().set_ui_language(english);
+  app.state::<Arc<SessionManager>>().set_ui_language(english, traditional);
 
   #[cfg(desktop)]
   {
     let (toggle, quit, tooltip) = if english {
-      ("Show / Hide Window", "Quit 一桌", "一桌 · Yizhuo")
+      ("Show / Hide Window", "Quit Yizhuo", "Yizhuo (一桌)")
+    } else if traditional {
+      ("顯示 / 隱藏視窗", "結束一桌", "一桌")
     } else {
       ("显示 / 隐藏窗口", "退出一桌", "一桌")
     };

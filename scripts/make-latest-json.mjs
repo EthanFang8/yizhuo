@@ -8,9 +8,16 @@ const [exe, version, tag, out] = process.argv.slice(2);
 if (!exe || !version || !tag || !out) throw new Error("缺少参数");
 
 const releaseNotes = readFileSync(new URL("../docs/release-notes.md", import.meta.url), "utf8");
-const section = releaseNotes.replace(/\r/g, "").match(/\*\*这一版改了什么\*\*\n+([\s\S]*?)(?=\n\*\*|$)/);
-if (!section) throw new Error("docs/release-notes.md 里没有「这一版改了什么」");
-const notes = section[1].replace(/\*\*|`/g, "").replace(/^- /gm, "• ").trim();
+const section = (title) => {
+  const found = releaseNotes.replace(/\r/g, "").match(new RegExp(`\\*\\*${title}\\*\\*\\n+([\\s\\S]*?)(?=\\n\\*\\*|$)`));
+  return found?.[1].replace(/\*\*|`/g, "").replace(/^- /gm, "• ").trim();
+};
+const chinese = section("这一版改了什么");
+if (!chinese) throw new Error("docs/release-notes.md 里没有「这一版改了什么」");
+const english = section("English");
+if (!english) throw new Error("docs/release-notes.md 里没有「English」");
+// 软件按「English」这一行分开，只显示用户那种语言；0.1.5 和更早的版本会两段都显示
+const notes = `${chinese}\n\nEnglish\n${english}`;
 
 const file = readFileSync(exe);
 const filename = basename(exe);

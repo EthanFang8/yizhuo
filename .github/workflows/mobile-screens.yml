@@ -28,6 +28,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: node scripts/check-i18n.mjs
       - run: npm run build
       - run: sudo apt-get install -y fonts-noto-cjk >/dev/null
       - run: node scripts/mobile-screens.mjs
