@@ -171,6 +171,7 @@ export const words: Readonly<Record<string, string>> = {
   "拖拽": "拖曳",
   "拖动": "拖曳",
   "快捷键": "快速鍵",
+  "按回车": "按 Enter",
   "回车": "Enter",
   "剪贴板": "剪貼簿",
   "粘贴": "貼上",
