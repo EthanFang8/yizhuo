@@ -35,7 +35,7 @@ for(const lang of LANGS){
  await open();await go("group-settings","#group-edit-members-btn");
  await open();await js(`(()=>{const e=document.querySelector('textarea');e.focus();e.value='@';e.setSelectionRange(1,1);e.dispatchEvent(new Event('input',{bubbles:true}))})()`);await grab("mention",true);
  for(const tab of ["general","appearance","notifications","network"]){await open();await go("settings-"+tab,"#settings-btn",`[data-settings-tab="${tab}"]`);await js("(()=>{const e=document.querySelector('.settings-tab-body');if(e)e.scrollTop=9999})()");await grab("settings-"+tab+"-2",true)}
- await open();await go("update",".lite-update-pill");await go("update-fail","#update-install-btn");
+ await open();await go("about-found","#settings-btn",'[data-settings-tab="network"]',"#about-check-update-btn");await go("update","#about-open-update-btn");await go("update-fail","#update-install-btn");
  await open();await go("group-empty",'[data-select-group-id="g2"]');
  for(const u of ["m1","m2","d1","x1","m3","d2"]){await open();await go("acc-"+u,`[data-switch-uuid="${u}"]`);await js(`document.querySelector('[data-switch-uuid="${u}"]')?.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:120,clientY:200}))`);await grab("accmenu-"+u,true)}
  // 其余按钮逐个点一遍，只收文字

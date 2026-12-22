@@ -2267,7 +2267,7 @@ function searchAllMessages(state: ManagerSnapshot, rawQuery: string, limit = 24)
     const ext = extMap.get(dc.accountUuid);
     const prov = provMap.get(pid);
     const title = acc?.alias || ext?.name || dc.accountUuid;
-    const badge = prov?.shortName || pid;
+    const badge = localizeProviderShortName(prov) || pid;
 
     for (let i = dc.messages.length - 1; i >= 0; i -= 1) {
       const m = dc.messages[i];
@@ -8205,7 +8205,7 @@ function resolveMemberMeta(
     isExternal: false,
     acc,
     alias: displayAlias,
-    providerShort: pInfo?.shortName ?? key.providerId.toUpperCase(),
+    providerShort: localizeProviderShortName(pInfo) || key.providerId.toUpperCase(),
     loggedOut,
     pageError: loggedOut ? null : findAccountPageError(state, key),
     warm: state.warmAccounts.some((w) => sameAccountKey(w, baseMemberKey(key))),
@@ -8225,7 +8225,7 @@ function resolveMemberCategory(
   const pInfo = state.providers.find((p) => p.id === key.providerId);
   return {
     id: pInfo?.id ?? key.providerId,
-    label: pInfo?.shortName ?? key.providerId.toUpperCase(),
+    label: localizeProviderShortName(pInfo) || key.providerId.toUpperCase(),
   };
 }
 
@@ -14054,7 +14054,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const items: Array<{ label: string; tag: string; action: string; payload?: string }> = [];
     for (const acc of state.accounts) {
       const prov = state.providers.find((p) => p.id === acc.providerId);
-      const label = `${acc.alias || acc.uuid} (${prov?.shortName || acc.providerId})`;
+      const label = `${acc.alias || acc.uuid} (${localizeProviderShortName(prov) || acc.providerId})`;
       if (!q || label.toLowerCase().includes(q)) {
         items.push({
           label,
