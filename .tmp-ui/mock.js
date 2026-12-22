@@ -38,12 +38,13 @@ const inv=async(c,a={})=>{window.__calls.push(c);
  if(c.startsWith("plugin:"))return null;
  if(c==="check_for_updates")return upd;
  if(c==="load_chat_history")return {messages:[],hasMore:false};
- if(c==="build_diagnostic_preview")return {lines:12,bytes:2048,preview:"log line",summary:"x",platform:"windows"};
+ if(c==="build_diagnostic_preview")return {reportServerConfigured:false,platform:"windows",appVersion:"0.1.5",osInfo:"Windows 11",logLines:12,byteSize:2048,meta:{},logsPreview:"log line"};
  if(c==="export_diagnostic_bundle")throw "写入本地诊断日志失败: disk full";
  if(c==="download_and_install_update")throw "更新包 SHA-256 校验失败，请重试";
  if(c==="switch_account"){S.activeAccount=k(a.providerId,a.uuid);S.activeGroupId=null;S.selectedProviderId=a.providerId}
  if(c==="select_group"||c==="set_active_group"||c==="switch_group_chat"){S.activeGroupId=a.groupId;S.activeAccount=null}
  if(/^get_(sponsors|special_thanks|my_wins|current_lottery)$/.test(c))return null;
+ if(c==="get_claude_status")return location.hash==="#claude-ok"?{installed:true,loggedIn:true,metered:false,problem:null}:location.hash==="#claude-in"?{installed:true,loggedIn:false,metered:false,problem:null}:{installed:false,loggedIn:false,metered:false,problem:null};
  if(c==="get_im_channel_statuses"||/_(list|statuses|devices|adapters)$/.test(c))return [];
  if(/status|preview|scan/.test(c)||c.startsWith("get_")&&c!=="get_manager_state")return null;
  return structuredClone(S)};

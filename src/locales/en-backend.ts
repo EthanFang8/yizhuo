@@ -77,6 +77,7 @@ export const backendEnglish: Readonly<Record<string, string>> = {
   "应用全局快捷键中断: {0}": "Couldn't set the shortcut: {0}",
 
   // 打开账号和登录
+  "无效的服务标识": "Unknown service",
   "打开系统浏览器失败: {0}": "Couldn't open your browser: {0}",
   "{0} 尚未开放应用内嵌": "{0} can't be opened inside the app yet",
   "该账号页面已关闭": "This account's page is closed",

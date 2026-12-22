@@ -38,12 +38,8 @@ for(const lang of LANGS){
  await open();await go("about-found","#settings-btn",'[data-settings-tab="network"]',"#about-check-update-btn");await go("update","#about-open-update-btn");await go("update-fail","#update-install-btn");
  await open();await go("group-empty",'[data-select-group-id="g2"]');
  for(const u of ["m1","m2","d1","x1","m3","d2"]){await open();await go("acc-"+u,`[data-switch-uuid="${u}"]`);await js(`document.querySelector('[data-switch-uuid="${u}"]')?.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:120,clientY:200}))`);await grab("accmenu-"+u,true)}
- // 其余按钮逐个点一遍，只收文字
- const roots=[["",[]],["",["#group-edit-members-btn"]],["",["#settings-btn"]],["",["#settings-btn",'[data-settings-tab="appearance"]']],["",["#settings-btn",'[data-settings-tab="notifications"]']],["",["#settings-btn",'[data-settings-tab="network"]']],["",['[data-switch-uuid="d1"]']],["",['[data-switch-uuid="x1"]']],["",['[data-switch-uuid="m1"]']],["",['[data-switch-uuid="d2"]']]];
- if(lang!=="zh-CN")for(const [h,path] of roots){const enter=async()=>{await open(h);for(const s of path){await click(s);await sleep(250)}};await enter();
-  const n=await js("document.querySelectorAll('button').length");
-  const keys=await js("[...document.querySelectorAll('button')].map(b=>b.offsetParent&&!b.disabled?(b.id||[...b.attributes].filter(a=>a.name.startsWith('data-')).map(a=>a.name).join()||b.className):'')");
-  const done=new Set();for(let i=0;i<n;i++){if(!keys[i]||done.has(keys[i]))continue;done.add(keys[i]);await enter();await js(`document.querySelectorAll('button')[${i}]?.click()`);await grab("crawl "+path.join(">")+" "+keys[i])}}
+ for(const h of ["#claude-no","#claude-in","#claude-ok"]){await open(h);await go("claude"+h.slice(7),"#desktop-quick-plus-btn",'[data-lite-open-claude]')}
+ await open();await go("diag","#settings-btn",'[data-settings-tab="network"]',"#modal-diag-preview-btn");
  for(const x of overs)console.log(lang,x);
 }
 const SIMP=new Set(JSON.parse(readFileSync(".tmp-ui/simp.json")));
