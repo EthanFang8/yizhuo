@@ -521,7 +521,7 @@ impl SessionManager {
         shared_context: String::new(),
         shared_skills: Vec::new(),
         member_roles: Vec::new(),
-        workflow_mode: GroupWorkflowMode::Parallel,
+        workflow_mode: GroupWorkflowMode::A2aRelay,
         max_relay_hops: 2,
         commander: None,
         thread_bindings: Vec::new(),

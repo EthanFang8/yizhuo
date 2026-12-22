@@ -1,0 +1,50 @@
+/* 一桌：在叠号原样式上做减法。只放覆盖规则，方便跟上游合并。 */
+.wx-desktop .wx-seam-toggle-slot.is-left { display: none; }
+
+/* 成员列表：一人一行 */
+.wx-desktop .lite-list-head { justify-content: space-between; }
+.wx-desktop .lite-list-title { font-size: 13px; font-weight: 600; opacity: 0.72; padding-left: 6px; }
+.wx-desktop .wx-chat-row { min-height: 0; padding-top: 7px; padding-bottom: 7px; align-items: center; }
+.wx-desktop .wx-chat-row .wx-chat-avatar { width: 32px; height: 32px; min-width: 32px; flex-basis: 32px; }
+.wx-desktop .wx-chat-row .wx-micro-badge,
+.wx-desktop .wx-chat-row .wx-presence-dot { display: none; }
+.wx-desktop .wx-chat-row .wx-chat-body { justify-content: center; }
+.wx-desktop .wx-chat-row .wx-chat-top { width: 100%; align-items: center; }
+.wx-desktop .wx-chat-row .wx-chat-name { flex: 1 1 auto; min-width: 0; font-size: 14px; }
+.lite-row-status { flex: 0 0 auto; margin-left: auto; font-size: 12px; white-space: nowrap; }
+.lite-row-status.muted { opacity: 0.55; }
+.lite-row-status.warn { color: #c2571a; }
+.lite-row-status.wait { color: #fff; background: #f0642f; border-radius: 999px; padding: 2px 9px; font-weight: 600; }
+
+/* 主聊天标题栏 */
+.lite-stage-sub { font-size: 13px; opacity: 0.6; }
+.wx-desktop .lite-back-btn { margin-right: 6px; font-weight: 600; }
+.wx-desktop .wx-stage-mode-pill { display: none; }
+
+/* 群聊 */
+.wx-desktop .group-messages .group-msg-provider,
+.wx-desktop .group-messages .wx-brand-tag,
+.wx-desktop .group-messages .group-stage-pill { display: none; }
+.wx-desktop .wx-toolbar-left { min-width: 0; flex: 1 1 auto; flex-wrap: nowrap; }
+.lite-target-hint { font-size: 12px; opacity: 0.62; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.wx-desktop .group-messages .group-provider-tag,
+.wx-desktop .group-messages .group-auto-pill { display: none; }
+.wx-desktop .group-bubble.user { color: #fff; }
+.wx-desktop .group-bubble.user .group-msg-targets,
+.wx-desktop .group-bubble.user .msg-mention { color: rgba(255, 255, 255, 0.9); }
+.wx-desktop .group-bubble.user .msg-mention { background: rgba(255, 255, 255, 0.2); }
+:root:not([data-theme="dark"]) .lite-row-status.wait { color: #fff; }
+:root[data-theme="dark"] .lite-row-status.warn { color: #ffb27a; }
+
+/* 弹窗和菜单压得实一点，底下的字不透上来 */
+:root:not([data-theme="dark"]) .wx-desktop .wx-plus-menu,
+:root:not([data-theme="dark"]) .wx-desktop .wx-target-popover,
+:root:not([data-theme="dark"]) .wx-desktop .modal-card { background: rgba(250, 251, 255, 0.965); }
+:root[data-theme="dark"] .wx-desktop .wx-plus-menu,
+:root[data-theme="dark"] .wx-desktop .wx-target-popover,
+:root[data-theme="dark"] .wx-desktop .modal-card { background: rgba(32, 36, 48, 0.965); }
+
+/* 右上角的详情按钮没了，标题栏不用再给它留位置 */
+.wx-desktop .wx-stage .group-chat-header,
+.wx-desktop .wx-stage .cue-direct-header { padding-right: 14px !important; }
+.wx-desktop .wx-group-hdr-ops { padding-right: 0; }

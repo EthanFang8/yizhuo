@@ -51,6 +51,7 @@ if (typeof window !== "undefined") {
   });
 }
 import "./styles.css";
+import "./lite.css";
 import {
   attachLiquidLens,
   animateModalMorphClose,
@@ -2161,7 +2162,7 @@ const ICON_PANEL_RIGHT_OPEN = `<svg width="15" height="15" viewBox="0 0 24 24" f
 const ICON_PANEL_RIGHT_CLOSE = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="15" y1="3" x2="15" y2="21"/><polyline points="10 9 13 12 10 15"/></svg>`;
 const ICON_CHEVRON_DOWN = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`;
 const ICON_CHEVRON_RIGHT = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>`;
-const PROJECT_GITHUB_URL = "https://github.com/ldjx7/multi-agent-account-manager";
+const PROJECT_GITHUB_URL = "https://github.com/EthanFang8/yizhuo";
 const ICON_GITHUB = `<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2z"/></svg>`;
 const ICON_WIN_MIN = `<svg width="10" height="10" viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.4"><line x1="2" y1="6" x2="10" y2="6"/></svg>`;
 const ICON_WIN_MAX = `<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2"><rect x="2.5" y="2.5" width="7" height="7" rx="0.8"/></svg>`;
@@ -2389,7 +2390,7 @@ let nativeLanguageUpdate = Promise.resolve();
 
 function syncNativeLanguage(): Promise<void> {
   const language = getLanguage();
-  document.title = t("叠号");
+  document.title = "一桌";
   nativeLanguageUpdate = nativeLanguageUpdate
     .then(() => invoke<void>("set_app_language", { language }))
     .catch(() => {});
@@ -2981,8 +2982,93 @@ function saveDesktopSidebarLayout(): void {
   }
 }
 
+// 一桌：没有左侧竖栏
 function getEffectiveRailWidth(): number {
-  return desktopSidebarLayout.railVisible ? 62 : 0;
+  return 0;
+}
+
+// 一桌：只留这三种账号
+const LITE_NO_UPDATES: boolean = true;
+const LITE_PROVIDER_IDS = new Set<string>(["muse", "dot", "xiaodou"]);
+function isLiteProviderId(id: string): boolean {
+  return LITE_PROVIDER_IDS.has(id);
+}
+
+type LiteRowStatus = { text: string; tone: "wait" | "warn" | "muted" | "" };
+
+function liteCountWaiting(group: GroupChatRecord): number {
+  return new Set(
+    group.messages
+      .filter((m) => m.status === "waiting_approval" && m.sender)
+      .map((m) => `${m.sender!.providerId}:${m.sender!.uuid}`)
+  ).size;
+}
+
+function liteAccountStatus(state: ManagerSnapshot, acc: AccountRecord): LiteRowStatus {
+  const waitingInGroup = state.groupChats.some((g) =>
+    g.messages.some((m) => m.status === "waiting_approval" && m.sender && sameAccountKey(m.sender, acc))
+  );
+  const waitingDirect = (state.cueDirectChats ?? []).some(
+    (c) =>
+      (c.providerId ?? "cue") === acc.providerId &&
+      c.accountUuid === acc.uuid &&
+      c.messages.some((m) => m.status === "waiting_approval")
+  );
+  if (waitingInGroup || waitingDirect) return { text: t("等审批"), tone: "wait" };
+  const presence = resolveAccountPresence(state, acc);
+  if (presence.state === "offline" || acc.authState !== "authenticated") {
+    return { text: t("要登录"), tone: "warn" };
+  }
+  const quota = buildSidebarQuotaSummary(acc, presence, resolveQuotaState(acc));
+  if (presence.state === "limited") return { text: t("额度用完"), tone: "warn" };
+  if (quota && typeof quota.barPct === "number") {
+    return { text: t("已用 {0}%", Math.round(quota.barPct)), tone: "muted" };
+  }
+  return { text: "", tone: "" };
+}
+
+function renderLiteBackToGroupBtn(state: ManagerSnapshot): string {
+  const g = resolveEffectiveActiveGroup(state);
+  if (!g) return "";
+  return `<button class="wx-hdr-btn lite-back-btn" data-select-group-id="${escapeHtml(g.id)}" type="button">← ${tHtml("回群聊")}</button>`;
+}
+
+// 一桌：群聊只用「接力」。没 @ 人时由排第一的成员先接，不会所有号一起耗额度。
+async function ensureLiteRelayMode(groupId: string): Promise<void> {
+  const g = snapshot?.groupChats.find((x) => x.id === groupId);
+  if (!g || g.workflowMode === "a2a_relay") return;
+  const next = await invoke<ManagerSnapshot>("update_group_workflow", {
+    groupId,
+    workflowMode: "a2a_relay",
+    maxRelayHops: g.maxRelayHops ?? 2,
+    commander: null,
+    crossMemberContext: g.crossMemberContext !== false,
+    allowRelayReturn: g.allowRelayReturn !== false,
+    maxRevisitsPerMember: null,
+  });
+  acceptSnapshot(next);
+}
+
+// 一桌：去过某个号的主聊天再回群里，就把它那条等审批的消息同步一次。
+const liteVisitedAccounts = new Set<string>();
+async function liteSyncApprovedReplies(groupId: string): Promise<void> {
+  if (liteVisitedAccounts.size === 0) return;
+  const g = snapshot?.groupChats.find((x) => x.id === groupId);
+  const pending = (g?.messages ?? []).filter(
+    (m) =>
+      m.status === "waiting_approval" &&
+      m.sender &&
+      liteVisitedAccounts.has(`${m.sender.providerId}:${m.sender.uuid}`)
+  );
+  liteVisitedAccounts.clear();
+  for (const m of pending) {
+    try {
+      const next = await invoke<ManagerSnapshot>("sync_group_message_reply", { groupId, msgId: m.id });
+      if (acceptSnapshot(next)) rerenderPreservingScroll();
+    } catch {
+      // 还没生成好就保持原样，用户可以再点一次
+    }
+  }
 }
 
 function getEffectiveListWidth(): number {
@@ -3458,9 +3544,9 @@ let groupStoppingId = "";
 type DesktopChatSortMode = "manual" | "recent";
 function loadDesktopChatSortMode(): DesktopChatSortMode {
   try {
-    return localStorage.getItem(DESKTOP_CHAT_SORT_MODE_KEY) === "manual" ? "manual" : "recent";
+    return localStorage.getItem(DESKTOP_CHAT_SORT_MODE_KEY) === "recent" ? "recent" : "manual";
   } catch {
-    return "recent";
+    return "manual";
   }
 }
 function saveDesktopChatSortMode(mode: DesktopChatSortMode): void {
@@ -5305,6 +5391,7 @@ let welfareRefreshSeq = 0;
 let welfareRefreshInFlight: Promise<void> | null = null;
 
 async function refreshWelfareData(force = false, silent = true): Promise<void> {
+  if (LITE_NO_UPDATES) return;
   if (welfareRefreshInFlight && !force) {
     return welfareRefreshInFlight;
   }
@@ -5674,7 +5761,7 @@ function renderProxyPoolIpSponsorPanel(): string {
 }
 
 function renderAppLogoSvg(className: string): string {
-  return `<svg class="${className}" viewBox="0 0 512 512" aria-label="${tHtml("叠号")}" role="img"><rect x="20" y="20" width="472" height="472" rx="112" fill="#1556E8"/><rect x="127" y="130" width="302" height="210" rx="36" fill="#65DED0"/><rect x="83" y="172" width="302" height="210" rx="36" fill="#F7FAFF"/><circle cx="234" cy="247" r="33" fill="#1556E8"/><path d="M 167 333 C 167 308 190 290 220 290 H 248 C 278 290 301 308 301 333 Q 301 342 292 342 H 176 Q 167 342 167 333 Z" fill="#1556E8"/></svg>`;
+  return `<svg class="${className}" viewBox="0 0 512 512" aria-label="${tHtml("一桌")}" role="img"><defs><linearGradient id="yz" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4aa3ff"/><stop offset="1" stop-color="#2f6bff"/></linearGradient></defs><rect x="20" y="20" width="472" height="472" rx="112" fill="url(#yz)"/><circle cx="256" cy="256" r="84" fill="#fff"/><circle cx="256.0" cy="106.0" r="34" fill="#fff"/><circle cx="385.9" cy="181.0" r="34" fill="#fff"/><circle cx="385.9" cy="331.0" r="34" fill="#ffd166"/><circle cx="256.0" cy="406.0" r="34" fill="#fff"/><circle cx="126.1" cy="331.0" r="34" fill="#fff"/><circle cx="126.1" cy="181.0" r="34" fill="#fff"/></svg>`;
 }
 
 function normalizeCloudProviderUi(provider?: CloudSyncProvider | null): "self_hosted" | "webdav" {
@@ -6009,93 +6096,15 @@ function renderDesktopSplitSocialListCol(
 }
 
 function renderDesktopTopCapsuleBar(state: ManagerSnapshot): string {
-  const isMac = state.platform === "macos";
-  const kbdText = isMac ? "⌘K" : "Ctrl K";
-  const syncInd = getCloudSyncIndicator(state);
-  const remoteCount = (state.remoteHosts ?? []).length;
   const winControls = renderWindowsCaptionControls(state.platform);
-
-  const extCtx = buildDesktopExtensionContext(state);
-  const rawSplitTab = findRawSplitExtensionTab();
-  const extTabs = getDesktopExtensionTabs().filter((tab) => tab.id !== rawSplitTab?.id);
-  const splitExtTab = findSplitExtensionTab();
-  const activeExtTab = findDesktopExtensionTab(desktopTab);
-  const splitSegActive = desktopTab === "chats";
-  const splitModeControlHtml = !splitExtTab || activeExtTab?.fullWidthStage || desktopSocialSwitchMode === "rail"
-    ? ""
-    : desktopTab === splitExtTab.id
-      ? `<button class="lg-topbar-chip" data-split-view-mode="both" title="${tHtml("回到左右分屏")}" type="button">${tHtml("分屏")}</button>`
-      : `
-        <div class="glass-seg-pill wx-split-mode-seg" role="group" aria-label="${tHtml("分屏布局")}">
-          <button class="glass-seg-btn ${splitSegActive && desktopSplitViewMode === "left" ? "active" : ""}" data-split-view-mode="left" title="${tHtml("仅看左侧 AI（收起右侧）")}" type="button">${tHtml("助手")}</button>
-          <button class="glass-seg-btn ${splitSegActive && desktopSplitViewMode === "both" ? "active" : ""}" data-split-view-mode="both" title="${tHtml("左右分屏并行")}" type="button">${tHtml("分屏")}</button>
-          <button class="glass-seg-btn ${splitSegActive && desktopSplitViewMode === "right" ? "active" : ""}" data-split-view-mode="right" title="${tHtml("仅看右侧内容（收起左侧）")}" type="button">${escapeHtml(t(splitExtTab.railLabel?.(extCtx) ?? splitExtTab.label(extCtx)))}</button>
-        </div>
-      `;
-  const extTabsHtml = extTabs
-    .map(
-      (tab) =>
-        `<button class="lg-topbar-chip ${desktopTab === tab.id ? "active" : ""}" data-desktop-tab="${escapeHtml(tab.id)}" type="button">${escapeHtml(t(tab.label(extCtx)))}</button>`
-    )
-    .join("");
-
   return `
     <header class="glass-topbar" data-wx-drag="1">
       <div class="glass-topbar-left" data-wx-drag="1">
         ${renderAppLogoSvg("glass-topbar-brand-img")}
-        <span class="glass-topbar-title">${tHtml("叠号")}</span>
-        <div class="lg-topbar-nav-chips">
-          <button class="lg-topbar-chip ${desktopTab === "contacts" ? "active" : ""}" data-desktop-tab="contacts" type="button">${tHtml("通讯录")}</button>
-          <button class="lg-topbar-chip ${desktopTab === "pools" ? "active" : ""}" data-desktop-tab="pools" type="button">${tHtml("代理池")}</button>
-          <button class="lg-topbar-chip ${desktopTab === "notes" ? "active" : ""}" data-desktop-tab="notes" type="button">${tHtml("笔记本")}</button>
-          ${extTabsHtml}
-          <button id="topbar-thanks-btn" class="lg-topbar-chip thanks-chip ${modal.kind === "thanks" ? "active" : ""}" title="${tHtml("特别感谢 · 赞赏支持名单")}" type="button">♥ ${tHtml("特别感谢")}</button>
-          ${renderSponsorsTopbarChip()}
-          ${renderWelfareTopbarChip()}
-          ${splitModeControlHtml}
-        </div>
+        <span class="glass-topbar-title">${tHtml("一桌")}</span>
       </div>
       <div class="glass-topbar-right">
-        ${(() => {
-          const cuEnabled = Boolean(state.settings.computerUse?.enabled);
-          if (!cuEnabled && remoteCount <= 0) return "";
-          const hostCount = remoteCount + (cuEnabled ? 1 : 0);
-          const tip = cuEnabled
-            ? remoteCount > 0
-              ? t("电脑控制已开启 · 共 {0} 台电脑在线（点击管理）", String(hostCount))
-              : t("电脑控制已开启（点击管理设置）")
-            : t("{0} 台远程电脑在线（点击管理）", String(remoteCount));
-          const activeClass = modal.kind === "settings" && modal.tab === "computer" ? "active" : "";
-          const badgeHtml =
-            hostCount > 1
-              ? `<span class="computer-control-count">${hostCount}</span>`
-              : `<span class="computer-control-dot" aria-hidden="true"></span>`;
-          return `<button id="topbar-computer-control-btn" class="glass-icon-pill computer-control-pill ${activeClass}" title="${escapeHtml(tip)}" type="button">${ICON_COMPUTER_CONTROL}${badgeHtml}</button>`;
-        })()}
-        <button id="topbar-refresh-btn" class="glass-icon-pill ${topbarRefreshing ? "spinning" : ""}" title="${tHtml("立即刷新云端配置（赞助商 / 福利活动 / 账号状态）")}" type="button" ${topbarRefreshing ? "disabled" : ""}>${ICON_REFRESH}</button>
-        <button id="glass-cmd-palette-btn" class="glass-cmd-pill" title="${tHtml("打开快速命令与搜索")}" type="button">
-          <span>${tHtml("命令")}</span>
-          <span class="glass-cmd-kbd">${kbdText}</span>
-        </button>
-        <div class="glass-seg-pill" data-lg-lens="theme-seg" role="group" aria-label="${tHtml("主题切换")}">
-          <button class="glass-seg-btn icon-pill ${themeMode === "light" ? "active" : ""}" data-appearance-theme="light" title="${tHtml("白天")}" type="button">${ICON_THEME_LIGHT}</button>
-          <button class="glass-seg-btn icon-pill ${themeMode === "dark" ? "active" : ""}" data-appearance-theme="dark" title="${tHtml("夜晚")}" type="button">${ICON_THEME_DARK}</button>
-          <button class="glass-seg-btn icon-pill ${themeMode === "system" ? "active" : ""}" data-appearance-theme="system" title="${tHtml("跟随系统")}" type="button">${ICON_THEME_SYSTEM}</button>
-        </div>
-        ${(() => {
-          const acct = state.cloudAccount;
-          const loggedIn = Boolean(acct?.loggedIn);
-          const acctName = acct?.username?.trim() || "";
-          const initial = acctName ? acctName[0].toUpperCase() : "U";
-          const isPro = isEffectiveAccountPro(state);
-          const showProUi = shouldShowProAccountUi(state);
-          if (!loggedIn) {
-            return `<button id="open-account-btn" class="glass-account-pill" title="${tHtml("登录或注册叠号账号")}" type="button"><span class="glass-account-icon">${ICON_ME}</span><span>${tHtml("登录")}</span></button>`;
-          }
-          return `<button id="open-account-btn" class="glass-account-pill is-logged-in" title="${tHtml("管理叠号账号：{0}", acctName)}" type="button"><span class="glass-account-avatar">${escapeHtml(initial)}</span><span class="glass-account-name">${escapeHtml(acctName)}</span>${showProUi && isPro ? `<span class="account-pro-badge">PRO</span>` : ""}</button>`;
-        })()}
-        <button id="sync-btn" class="glass-icon-pill ${syncInd?.dotClass === "online" ? "active" : ""}" title="${escapeHtml(syncInd ? syncInd.tooltip : t("多端加密同步"))}" type="button">${ICON_SYNC}</button>
-        ${updateState.result?.hasUpdate ? `<button id="check-update-btn" class="lg-topbar-chip active" title="${tHtml("发现新版本")}" type="button">${tHtml("更新")}</button>` : ""}
+        <button id="settings-btn" class="glass-icon-pill" title="${tHtml("设置")}" aria-label="${tHtml("设置")}" type="button">${ICON_SETTINGS}</button>
         ${winControls}
       </div>
     </header>
@@ -6108,37 +6117,35 @@ function renderDesktopPaneToggleGroup(): string {
 
 function renderDesktopQuickMenu(state: ManagerSnapshot): string {
   if (!desktopQuickMenuOpen) return "";
-  const enabledProviders = state.providers.filter((p) => p.enabled);
+  const providers = state.providers.filter((p) => p.enabled && isLiteProviderId(p.id));
   return `
     <div id="desktop-quick-backdrop" class="wx-plus-backdrop"></div>
     <div class="wx-plus-menu" role="menu">
-      <button class="wx-plus-item" data-desktop-quick-action="create-group" type="button">
-        <span class="wx-plus-icon">${ICON_GROUP}</span>
-        <span>${tHtml("发起多 AI 群聊")}</span>
-      </button>
-      <div class="wx-plus-divider"></div>
-      ${enabledProviders
-        .map((p) => {
-          const unsupported = isUnsupportedProvider(p);
-          return `
-        <button class="wx-plus-item ${unsupported ? "is-unsupported" : ""}" data-desktop-quick-add="${escapeHtml(p.id)}" ${unsupported ? `title="${tHtml("暂未支持")}" disabled aria-disabled="true"` : ""} type="button">
+      ${providers
+        .map(
+          (p) => `
+        <button class="wx-plus-item" data-desktop-quick-add="${escapeHtml(p.id)}" type="button">
           <span class="wx-plus-icon">${renderProviderLogo(p, "wx-plus-logo")}</span>
-          <span>${tHtml("新增 {0} 账号", escapeHtml(localizeProviderShortName(p)))}</span>
+          <span>${tHtml("加一个 {0} 账号", escapeHtml(liteProviderName(p)))}</span>
         </button>
-      `;
-        })
+      `
+        )
         .join("")}
       <div class="wx-plus-divider"></div>
-      <button class="wx-plus-item" data-desktop-quick-action="custom-provider" type="button">
-        <span class="wx-plus-icon">${ICON_PLUS}</span>
-        <span>${tHtml("添加自定义 AI 站点")}</span>
+      <button class="wx-plus-item" data-desktop-quick-action="create-group" type="button">
+        <span class="wx-plus-icon">${ICON_GROUP}</span>
+        <span>${tHtml("建一个群")}</span>
       </button>
-      <button class="wx-plus-item" data-desktop-quick-action="external" type="button">
-        <span class="wx-plus-icon">${ICON_CONTACTS}</span>
-        <span>${tHtml("管理 API / CLI 成员")}</span>
+      <button class="wx-plus-item" data-desktop-quick-action="sync" type="button">
+        <span class="wx-plus-icon">${ICON_SYNC}</span>
+        <span>${tHtml("从叠号搬账号过来")}</span>
       </button>
     </div>
   `;
+}
+
+function liteProviderName(p: ProviderInfo): string {
+  return p.id === "dot" ? "ChatGPT" : localizeProviderShortName(p);
 }
 
 type ChatFilterPill = {
@@ -6272,7 +6279,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
     directChatMap.set(`${dc.providerId ?? "cue"}:${dc.accountUuid}`, dc);
   }
   const q = query.trim().toLowerCase();
-  const effectiveFilter = resolveEffectiveChatFilter(buildChatPlatformFilterPills(state));
+  const effectiveFilter: string = "all";
 
   type ChatEntry = {
     id: string;
@@ -6333,12 +6340,11 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
           <div class="wx-chat-body">
             <div class="wx-chat-top">
               <span class="wx-chat-name">${escapeHtml(g.name)}</span>
-              <span class="wx-brand-tag group">${tHtml("群({0})", g.members.length)}</span>
-              <span class="wx-chat-time">${escapeHtml(formatShortTime(lastTs))}</span>
-            </div>
-            <div class="wx-chat-sub">
-              <span class="wx-chat-preview">${escapeHtml(rawPreview)}</span>
-              <button class="wx-pin-btn ${pinned ? "pinned" : ""}" data-desktop-pin-id="${escapeHtml(id)}" title="${pinned ? t("取消置顶") : t("置顶会话")}" type="button">${pinned ? t("已置顶") : t("置顶")}</button>
+              ${
+                liteCountWaiting(g) > 0
+                  ? `<span class="lite-row-status wait">${tHtml("{0} 个等审批", liteCountWaiting(g))}</span>`
+                  : `<span class="lite-row-status muted">${tHtml("{0} 人", g.members.length)}</span>`
+              }
             </div>
           </div>
         </div>
@@ -6350,7 +6356,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
   for (const acc of state.accounts) {
     if (effectiveFilter !== "all" && effectiveFilter !== acc.providerId) continue;
     const prov = providerMap.get(acc.providerId);
-    if (!prov || !prov.enabled) continue;
+    if (!prov || !prov.enabled || !isLiteProviderId(prov.id)) continue;
     const directChat = directChatMap.get(`${acc.providerId}:${acc.uuid}`);
     const lastDirect = directChat?.messages[directChat.messages.length - 1];
     const pageError = findAccountPageError(state, acc);
@@ -6412,24 +6418,18 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
           <div class="wx-chat-body">
             <div class="wx-chat-top">
               <span class="wx-chat-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
-              <span class="wx-brand-tag ${lightweight ? "proto" : "web"}">${escapeHtml(localizeProviderShortName(prov))}${lightweight ? t(" ⚡协议") : t(" · 网页")}</span>
-              ${timeText ? `<span class="wx-chat-time">${escapeHtml(timeText)}</span>` : ""}
+              ${(() => {
+                const st = liteAccountStatus(state, acc);
+                return st.text ? `<span class="lite-row-status ${st.tone}">${escapeHtml(st.text)}</span>` : "";
+              })()}
             </div>
-            <div class="wx-chat-sub">
-              <span class="wx-chat-preview ${presence.state === "limited" ? "limited" : isAlertSub ? "warn" : ""}">${escapeHtml(preview)}</span>
-              <span class="wx-chat-sub-ops">
-                <button class="wx-pin-btn ${pinned ? "pinned" : ""}" data-desktop-pin-id="${escapeHtml(id)}" title="${pinned ? t("取消置顶") : t("置顶会话")}" type="button">${pinned ? t("已置顶") : t("置顶")}</button>
-                <button class="wx-chat-del-btn ${presence.state === "offline" ? "always-show" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-remove-uuid="${escapeHtml(acc.uuid)}" title="${tHtml("移除该账号")}" type="button">${ICON_TRASH}</button>
-              </span>
-            </div>
-            ${renderSidebarQuotaStrip(acc, sidebarQuota)}
           </div>
         </div>
       `,
     });
   }
 
-  for (const ext of getDirectListExternalAgents(state)) {
+  for (const ext of getDirectListExternalAgents(state).slice(0, 0)) {
     if (effectiveFilter !== "all" && effectiveFilter !== "external") continue;
     const pid: ProviderId = ext.kind === "openai_api" ? "api" : "cli";
     if (
@@ -7007,25 +7007,15 @@ function renderDesktopMiddleColumn(state: ManagerSnapshot, provider: ProviderInf
 
   return `
     <section class="middle-column wx-middle-col">
-      <div class="wx-search-bar" data-wx-drag="1">
-        <div class="wx-search-box">
-          <span class="wx-search-icon">${ICON_SEARCH}</span>
-          <input id="desktop-search-input" class="wx-search-input" type="text" placeholder="${placeholder}" value="${escapeHtml(desktopSearchQuery)}" autocomplete="off" />
-          ${desktopSearchQuery ? `<button id="desktop-search-clear" class="wx-search-clear" title="${tHtml("清除搜索")}" type="button">×</button>` : ""}
-        </div>
-        ${
-          desktopTab === "chats"
-            ? `<button id="desktop-chat-sort-toggle-btn" class="wx-plus-btn wx-sort-toggle-btn ${desktopChatSortMode === "recent" ? "active" : ""}" data-chat-sort-toggle="1" title="${desktopChatSortMode === "recent" ? tHtml("当前：新消息置前（点击切回固定顺序）") : tHtml("当前：固定顺序，可拖动排序（点击切为新消息置前）")}" aria-label="${tHtml("消息列表排序")}" type="button">${ICON_SORT}</button>`
-            : ""
-        }
-        <button id="desktop-quick-plus-btn" class="wx-plus-btn ${desktopQuickMenuOpen ? "active" : ""}" title="${escapeHtml(plusTitle)}" type="button">${ICON_PLUS}</button>
+      <div class="wx-search-bar lite-list-head" data-wx-drag="1">
+        <span class="lite-list-title">${tHtml("成员")}</span>
+        <button id="desktop-quick-plus-btn" class="wx-plus-btn ${desktopQuickMenuOpen ? "active" : ""}" title="${tHtml("加账号或建群")}" aria-label="${tHtml("加账号或建群")}" type="button">${ICON_PLUS}</button>
       </div>
       ${renderDesktopQuickMenu(state)}
       ${renderConflictsHtml(state)}
       <div class="wx-list-scroll account-list">
         ${bodyHtml}
       </div>
-      ${renderDesktopSidebarSponsorZone()}
       <div id="wx-list-resizer" class="wx-col-resizer wx-list-resizer" title="${tHtml("拖拽缩放账号列表宽度（双击恢复默认，拖至最左收起）")}"></div>
     </section>
   `;
@@ -7425,29 +7415,14 @@ function renderDesktopStageArea(
       <main class="wx-stage wx-stage-webview">
         <header class="wx-stage-header" data-wx-drag="1">
           <div class="wx-stage-title-wrap" data-wx-drag="1">
-            ${renderDesktopPaneToggleGroup()}
+            ${renderLiteBackToGroupBtn(state)}
             <span class="wx-hdr-presence ${presence.state}" title="${escapeHtml(presence.label)}"></span>
             <span class="wx-stage-title">${escapeHtml(localizeAccountAlias(activeAcc.alias))}</span>
-            <span class="wx-brand-tag">${escapeHtml(localizeProviderShortName(prov))}</span>
-            ${modeHtml}
-            ${
-              presence.state === "limited"
-                ? `<button class="wx-limit-switch-btn" data-smart-switch-provider="${escapeHtml(activeAcc.providerId)}" type="button" title="${tHtml("当前账号已达限额，点击智能切到有余量的账号")}">${tHtml("已限额{0} · 智能切号", presence.resetText ? ` · ${escapeHtml(presence.resetText)}` : "")}</button>`
-                : activeAcc.quotaText
-                  ? `<span class="wx-stage-quota-pill ${quotaState.status}">${escapeHtml(tBackend(activeAcc.quotaText))}</span>`
-                  : ""
-            }
-            ${routeLabel ? `<span class="wx-stage-route-pill">${escapeHtml(routeLabel)}</span>` : ""}
+            <span class="lite-stage-sub">${tHtml("主聊天")}</span>
           </div>
           <div class="wx-stage-actions">
-            ${
-              presence.state === "offline"
-                ? `<button class="wx-hdr-btn icon-only danger" data-provider-id="${escapeHtml(activeAcc.providerId)}" data-remove-uuid="${escapeHtml(activeAcc.uuid)}" type="button" title="${tHtml("移除该账号")}">${ICON_TRASH}</button>`
-                : ""
-            }
+            <button class="wx-hdr-btn" data-provider-id="${escapeHtml(activeAcc.providerId)}" data-rename-uuid="${escapeHtml(activeAcc.uuid)}" type="button">${tHtml("账号设置")}</button>
             <button class="wx-hdr-btn icon-only" data-provider-id="${escapeHtml(activeAcc.providerId)}" data-reload-uuid="${escapeHtml(activeAcc.uuid)}" type="button" title="${tHtml("刷新网页")}">${ICON_REFRESH}</button>
-            <button id="desktop-drawer-toggle-btn" class="wx-hdr-btn icon-only ${drawerOpen ? "active" : ""}" type="button" title="${drawerOpen ? t("收起详情面板") : t("展开详情面板")}">${ICON_MORE_DOTS}</button>
-            ${renderDesktopLeftStageSplitBtn()}
             ${winControls}
           </div>
         </header>
@@ -7463,7 +7438,7 @@ function renderDesktopStageArea(
   const stageBodyHtml = isGroupsView ? renderGroupRightStage(state) : renderRightStage(state, provider);
   const splitCornerBtn = renderDesktopLeftStageSplitBtn();
   const drawerCornerBtn =
-    hasTarget && state.conflicts.length === 0
+    hasTarget && isMobilePlatform(state.platform)
       ? `<button id="desktop-drawer-toggle-btn" class="wx-drawer-corner-btn ${drawerOpen ? "active" : ""}" type="button" title="${drawerOpen ? t("收起详情面板") : t("展开详情面板")}">${ICON_MORE_DOTS}</button>`
       : "";
   const cornerActionsHtml =
@@ -9006,6 +8981,8 @@ function formatProgressSummary(evt: UpdateProgressEvent): string {
 }
 
 async function runCheckForUpdates(silent: boolean): Promise<void> {
+  // 一桌：不连叠号的更新源，否则会被更新回叠号
+  if (LITE_NO_UPDATES) return;
   if (updateState.checking || updateState.installing) return;
   updateState.checking = true;
   if (!silent) {
@@ -9051,6 +9028,7 @@ async function maybeAutoCheckForUpdates(): Promise<void> {
 }
 
 async function runDownloadAndInstall(): Promise<void> {
+  if (LITE_NO_UPDATES) return;
   const res = updateState.result;
   if (!res?.downloadUrl || updateState.checking || updateState.installing) return;
   updateState.installing = true;
@@ -9302,6 +9280,18 @@ async function callCommand(
   const isNavCmd =
     cmd === "switch_account" || cmd === "select_group_chat" || cmd === "select_provider";
   const isGroupSendCmd = cmd === "send_group_message";
+  if (isGroupSendCmd && typeof args.groupId === "string") {
+    try {
+      await ensureLiteRelayMode(args.groupId);
+    } catch (err) {
+      if (snapshot) snapshot = { ...snapshot, notice: String(err) };
+      render();
+      return false;
+    }
+  }
+  if (cmd === "switch_account" && args.providerId && args.uuid) {
+    liteVisitedAccounts.add(`${String(args.providerId)}:${String(args.uuid)}`);
+  }
   if (isNavCmd) {
     const myGen = ++navSwitchGen;
     saveScrollPosition();
@@ -10702,18 +10692,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const settingsTabs: Array<{ id: SettingsTab; label: string }> = [
       { id: "general", label: t("常规") },
       { id: "appearance", label: t("外观") },
-      { id: "automation", label: t("智能与保活") },
-      { id: "broadcast" as const, label: t("一键群发") },
       { id: "notifications", label: t("消息提醒") },
-      ...(!isMobile
-        ? [
-            { id: "computer" as const, label: t("电脑控制") },
-            { id: "mcp" as const, label: t("MCP 扩展") },
-            ...(hasProExtensions() ? [{ id: "gateway" as const, label: t("API 网关") }] : []),
-            { id: "integrations" as const, label: t("扩展与通道") },
-          ]
-        : []),
-      { id: "network" as const, label: t("网络与诊断") },
     ];
     const requestedTab = modal.tab;
     const activeTab: SettingsTab = settingsTabs.some((tb) => tb.id === requestedTab)
@@ -10739,97 +10718,6 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             <button class="appearance-seg-btn ${desktopChatSortMode === "recent" ? "active" : ""}" data-chat-sort-mode="recent" type="button">${tHtml("新消息置前")}</button>
           </div>
         </div>
-      </div>
-      <div class="appearance-section">
-        <div class="appearance-row-head">
-          <div>
-            <div class="appearance-title">${tHtml("翻译与 Agent 账号")}</div>
-            <div class="appearance-sub">${tHtml("社交指纹容器右键翻译时使用的引擎与目标语言；选协议翻译可指定 Muse（独立旁聊）、Hark、Cue、小豆、Dot 及 API/CLI 成员多号轮询。")}</div>
-          </div>
-        </div>
-        <label class="setting-row" for="modal-translation-engine">
-          <span class="setting-label">${tHtml("翻译引擎")}</span>
-          <select id="modal-translation-engine" class="modal-input setting-select" ${saving ? "disabled" : ""}>
-            <option value="free" ${modal.translationEngine === "free" ? "selected" : ""}>${tHtml("免费翻译（免配置）")}</option>
-            <option value="muse_side_chat" ${modal.translationEngine === "muse_side_chat" ? "selected" : ""}>${tHtml("AI 助手协议翻译（支持全部 Agent 账号）")}</option>
-            <option value="brain" ${modal.translationEngine === "brain" ? "selected" : ""}>${tHtml("本机内置大脑 / API")}</option>
-          </select>
-        </label>
-        <label class="setting-row" for="modal-translation-lang">
-          <span class="setting-label">${tHtml("接收消息默认译为")}</span>
-          <select id="modal-translation-lang" class="modal-input setting-select" ${saving ? "disabled" : ""}>
-            <option value="zh-CN" ${modal.translationTargetLang === "zh-CN" ? "selected" : ""}>简体中文 (zh-CN)</option>
-            <option value="en" ${modal.translationTargetLang === "en" ? "selected" : ""}>English (en)</option>
-            <option value="ja" ${modal.translationTargetLang === "ja" ? "selected" : ""}>日本語 (ja)</option>
-            <option value="ko" ${modal.translationTargetLang === "ko" ? "selected" : ""}>한국어 (ko)</option>
-            <option value="es" ${modal.translationTargetLang === "es" ? "selected" : ""}>Español (es)</option>
-          </select>
-        </label>
-        <label class="setting-row" for="modal-translation-secondary-lang">
-          <span class="setting-label">${tHtml("已是默认语言时互译为（含输入框）")}</span>
-          <select id="modal-translation-secondary-lang" class="modal-input setting-select" ${saving ? "disabled" : ""}>
-            <option value="en" ${modal.translationSecondaryLang === "en" ? "selected" : ""}>English (en)</option>
-            <option value="zh-CN" ${modal.translationSecondaryLang === "zh-CN" ? "selected" : ""}>简体中文 (zh-CN)</option>
-            <option value="ja" ${modal.translationSecondaryLang === "ja" ? "selected" : ""}>日本語 (ja)</option>
-            <option value="ko" ${modal.translationSecondaryLang === "ko" ? "selected" : ""}>한국어 (ko)</option>
-            <option value="es" ${modal.translationSecondaryLang === "es" ? "selected" : ""}>Español (es)</option>
-          </select>
-        </label>
-        ${(() => {
-          if (modal.translationEngine !== "muse_side_chat") return "";
-          const selectedUuids = modal.translationMuseUuids;
-          const protoProviders = new Set(["muse", "hark", "cue", "xiaodou", "dot", "gemini"]);
-          const providerTagMap: Record<string, string> = {
-            muse: "Muse",
-            hark: "Hark",
-            cue: "Cue",
-            xiaodou: t("小豆"),
-            dot: "Dot",
-            gemini: "Gemini",
-          };
-          const items: Array<{ id: string; tag: string; label: string }> = [];
-          for (const a of state.accounts) {
-            if (!protoProviders.has(a.providerId)) continue;
-            items.push({
-              id: a.uuid,
-              tag: providerTagMap[a.providerId] ?? a.providerId,
-              label: localizeAccountAlias(a.alias),
-            });
-          }
-          for (const ext of state.externalAgents ?? []) {
-            if (isMobile && ext.kind === "local_cli") continue;
-            items.push({
-              id: `ext:${ext.id}`,
-              tag: ext.kind === "local_cli" ? "CLI" : "API",
-              label: ext.name,
-            });
-          }
-          if (items.length === 0) {
-            return `<div class="modal-hint">${tHtml("当前尚未添加可用的 Agent 账号，请先在 AI 助手中登录 Muse / Hark / Cue / 小豆 / Dot 或配置 API 成员。")}</div>`;
-          }
-          return `
-            <div class="setting-field">
-              <div class="setting-field-head">
-                <span class="modal-desc">${tHtml("指定用于翻译的 Agent 账号（多选自动轮询，全不选则自动使用全部已登录 Agent 及 API 成员）")}</span>
-              </div>
-              <div class="preset-chips">
-                ${(() => {
-                  const selectedLower = new Set(selectedUuids.map((s) => s.toLowerCase()));
-                  return items
-                    .map((item) => {
-                      const checked = selectedLower.has(item.id.toLowerCase());
-                      return `<label class="preset-chip" style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;">
-                        <input type="checkbox" data-translation-muse-uuid="${escapeHtml(item.id)}" ${checked ? "checked" : ""} ${saving ? "disabled" : ""} />
-                        <span class="wx-brand-tag">${escapeHtml(item.tag)}</span>
-                        <span>${escapeHtml(item.label)}</span>
-                      </label>`;
-                    })
-                    .join("");
-                })()}
-              </div>
-            </div>
-          `;
-        })()}
       </div>
       ${!isMobile ? `
       <label class="setting-row" for="modal-tray-checkbox">
@@ -11802,11 +11690,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                     <span class="settings-nav-link-icon">${ICON_GITHUB}</span>
                     <span>GitHub</span>
                   </button>
-                  <button id="settings-update-btn" class="settings-nav-link" type="button">
-                    <span class="settings-nav-link-icon">${ICON_UPDATE}</span>
-                    <span>${tHtml("检查更新")}</span>
-                    ${updateState.result?.hasUpdate ? `<span class="settings-nav-badge">v${escapeHtml(updateState.result.latestVersion)}</span>` : ""}
-                  </button>
+                  
                 </div>
               </aside>
               <div class="settings-content-col">
@@ -12066,7 +11950,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const ineligibleCount = state.accounts.length + extAgents.length - eligibleCount;
 
     const providerGroupsHtml = state.providers
-      .filter((p) => p.enabled)
+      .filter((p) => p.enabled && isLiteProviderId(p.id))
       .map((p) => {
         const accs = state.accounts.filter((a) => {
           if (a.providerId !== p.id) return false;
@@ -12195,7 +12079,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       .filter(Boolean)
       .join("");
 
-    const pickerContent = `${providerGroupsHtml}${externalGroupHtml}`;
+    const pickerContent = providerGroupsHtml;
     const hintText = formatGroupPickerHint(
       eligibleCount,
       ineligibleCount,
@@ -12209,11 +12093,11 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           <div class="modal-title">${editing ? t("编辑「{0}」", escapeHtml(gModal.group!.name)) : t("创建群聊")}</div>
           <input id="modal-group-name-input" class="modal-input" maxlength="32" placeholder="${tHtml("群聊名称（如：产品头脑风暴）")}" aria-label="${tHtml("群聊名称")}" value="${escapeHtml(gModal.nameDraft)}" ${saving ? "disabled" : ""} />
           <div class="group-picker-head-row">
-            <div class="modal-desc">${tHtml("选择参与群聊的网页账号或 API / CLI 成员")}</div>
-            <button id="open-external-agents-from-group-btn" class="mini-btn primary-text" type="button" ${saving ? "disabled" : ""}>${tHtml("+ 管理 API/CLI")}</button>
+            <div class="modal-desc">${tHtml("勾选谁在群里。没 @ 人时，最先勾的那个先回答")}</div>
+            ${editing ? `<button id="lite-open-roles-btn" class="mini-btn primary-text" type="button" ${saving ? "disabled" : ""}>${tHtml("成员分工")}</button>` : ""}
           </div>
           <div class="group-member-picker">
-            ${pickerContent || `<div class="group-picker-empty">${tHtml("当前没有可用成员，可登录网页或点击右上角添加 API / CLI")}</div>`}
+            ${pickerContent || `<div class="group-picker-empty">${tHtml("还没有登录好的账号，先点左上角的 + 加账号")}</div>`}
           </div>
           <div id="modal-group-hint" class="modal-hint">${escapeHtml(hintText)}</div>
           ${gModal.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(gModal.error))}</div>` : ""}
@@ -12531,13 +12415,11 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           <div class="modal-title">${tHtml("共享上下文 & 技能 · {0}", escapeHtml(latestGroup.name))}</div>
           <div class="knowledge-tabs">
             <button class="knowledge-tab ${kModal.tab === "context" ? "active" : ""}" data-knowledge-tab="context" type="button" ${saving ? "disabled" : ""}>${tHtml("共享上下文")}</button>
-            <button class="knowledge-tab ${kModal.tab === "skills" ? "active" : ""}" data-knowledge-tab="skills" type="button" ${saving ? "disabled" : ""}>${tHtml("共享技能 ({0})", enabledCount)}</button>
             <button class="knowledge-tab ${kModal.tab === "roles" ? "active" : ""}" data-knowledge-tab="roles" type="button" ${saving ? "disabled" : ""}>${tHtml("分工 &amp; 笔记")}</button>
             ${hasProExtensions() ? `
               <button class="knowledge-tab ${kModal.tab === "templates" ? "active" : ""}" data-knowledge-tab="templates" type="button" ${saving ? "disabled" : ""}>${tHtml("接力模板 ({0})", (latestGroup.relayTemplates ?? []).length)}</button>
               <button class="knowledge-tab ${kModal.tab === "automation" ? "active" : ""}" data-knowledge-tab="automation" type="button" ${saving ? "disabled" : ""}>${tHtml("自动化")}</button>
             ` : ""}
-            <button class="knowledge-tab ${kModal.tab === "adapters" ? "active" : ""}" data-knowledge-tab="adapters" type="button" ${saving ? "disabled" : ""}>${tHtml("站点规则{0}", kModal.adaptersSnap?.hasOverrides ? " *" : "")}</button>
           </div>
           ${tabBody}
           ${kModal.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(kModal.error))}</div>` : ""}
@@ -15762,7 +15644,7 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
                         ${userMediaHtml}
                         ${msg.content.trim() ? `<div class="group-msg-text md-rendered">${renderMessageTextWithMentions(msg.content, [])}</div>` : ""}
                       </div>
-                      ${msg.content.trim() || userMedia.length > 0 ? `<div class="chat-msg-actions user">${msg.content.trim() ? `<button class="mini-link-btn" data-copy-direct-msg-id="${escapeHtml(msg.id)}" type="button">${tHtml("复制")}</button><button class="mini-link-btn" data-save-note-direct-id="${escapeHtml(msg.id)}" type="button">${tHtml("存笔记")}</button>` : ""}<button class="mini-link-btn" data-resend-direct-msg-id="${escapeHtml(msg.id)}" type="button" ${cueDirectSending ? "disabled" : ""}>${tHtml("重发")}</button></div>` : ""}
+                      ${msg.content.trim() || userMedia.length > 0 ? `<div class="chat-msg-actions user">${msg.content.trim() ? `<button class="mini-link-btn" data-copy-direct-msg-id="${escapeHtml(msg.id)}" type="button">${tHtml("复制")}</button>` : ""}<button class="mini-link-btn" data-resend-direct-msg-id="${escapeHtml(msg.id)}" type="button" ${cueDirectSending ? "disabled" : ""}>${tHtml("重发")}</button></div>` : ""}
                     </div>
                     ${renderUserAvatarHtml()}
                   </div>
@@ -15834,7 +15716,7 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
                 ? `<button class="mini-link-btn" data-direct-cancel-msg-id="${escapeHtml(msg.id)}" type="button">${tHtml("停止")}</button>`
                 : "";
               const copyBtnHtml = !isInFlight && msg.content.trim()
-                ? `<button class="mini-link-btn" data-copy-direct-msg-id="${escapeHtml(msg.id)}" type="button">${tHtml("复制")}</button><button class="mini-link-btn" data-save-note-direct-id="${escapeHtml(msg.id)}" type="button">${tHtml("存笔记")}</button>`
+                ? `<button class="mini-link-btn" data-copy-direct-msg-id="${escapeHtml(msg.id)}" type="button">${tHtml("复制")}</button>`
                 : "";
               const metaParts = [
                 !isMobile ? `<span class="group-msg-name">${escapeHtml(cfg.displayName)}</span>` : "",
@@ -15916,15 +15798,14 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
       ? `
       <div class="group-chat-header cue-direct-header wx-direct-header" data-wx-drag="1">
         <div class="cue-direct-identity wx-direct-ident" data-wx-drag="1">
-          ${renderDesktopPaneToggleGroup()}
+          ${renderLiteBackToGroupBtn(state)}
           ${cfg.presenceDotHtml ?? ""}
           <span class="cue-direct-name">${escapeHtml(cfg.displayName)}</span>
+          <span class="lite-stage-sub">${tHtml("主聊天")}</span>
           ${cfg.modeSegHtml ?? cfg.badgeHtml}
-          ${cfg.quotaPillHtml ?? ""}
         </div>
         <div class="group-header-actions cue-direct-actions">
-          <button id="direct-search-toggle-btn" class="btn ${directSearchOpen ? "primary" : ""}" type="button" title="${tHtml("搜索当前对话")}">${ICON_SEARCH}</button>
-          <button id="direct-export-md-btn" class="btn" type="button" title="${tHtml("导出为 Markdown")}" ${allMessages.length === 0 ? "disabled" : ""}>${ICON_EXPORT}</button>
+          <button class="btn" data-provider-id="${escapeHtml(cfg.providerId)}" data-rename-uuid="${escapeHtml(cfg.uuid)}" type="button">${tHtml("账号设置")}</button>
           ${hasTopics ? `<div class="direct-topics-wrap"><button id="direct-topics-toggle-btn" class="btn ${directTopicsOpen ? "primary" : ""}" type="button" title="${tHtml("切换历史话题")}">${ICON_HISTORY}<span>${tHtml("话题({0})", archivedTopics.length)}</span></button>${topicsPopoverHtml}</div>` : ""}
           <button id="cue-direct-new-topic-btn" class="btn" type="button" ${!canNewTopic || cueStageBusy ? "disabled" : ""}>${tHtml("新对话")}</button>
           ${cfg.extraHeaderActionsHtml}
@@ -15979,9 +15860,6 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
         <div id="direct-slash-menu" class="group-mention-menu slash-menu" hidden></div>
         <div class="group-input-row">
           <button id="direct-attach-btn" class="btn direct-attach-btn" type="button" title="${escapeHtml(attachTitle)}" ${cueDirectSending ? "disabled" : ""}>+</button>
-          <button id="direct-template-btn" class="btn direct-attach-btn" type="button" title="${tHtml("管理 / 插入 Prompt 模板（输入 / 也可呼出）")}">${ICON_TEMPLATE}</button>
-          <button id="direct-note-btn" class="btn direct-attach-btn" type="button" title="${tHtml("从笔记本引用内容")}">${ICON_NOTEBOOK_SM}</button>
-          ${!isMobile ? `<button class="btn direct-attach-btn" data-insert-workflow-prompt="direct" type="button" title="${tHtml("让当前 AI 生成可导入创意工作台的工作流")}">✨</button>` : ""}
           <div class="composer-input-box">
             ${attachTrayHtml}
             <textarea
@@ -16794,7 +16672,9 @@ async function openCreateGroupModal(state: ManagerSnapshot): Promise<void> {
   await setModal({
     kind: "group",
     nameDraft: t("群聊 {0}", state.groupChats.length + 1),
-    selectedMembers: [],
+    selectedMembers: state.accounts
+      .filter((a) => isLiteProviderId(a.providerId) && isAccountGroupEligible(state, a))
+      .map((a) => ({ providerId: a.providerId, uuid: a.uuid })),
   });
 }
 
@@ -17377,7 +17257,7 @@ function formatComposerHintText(
           : "";
   if (inline.hasMention) {
     if (inline.isAll) {
-      return t("检测到 @全体成员：将按排队限流向全员转发{0}", modeSuffix);
+      return t("所有成员都会回答，每个号都耗额度");
     }
     const inlineCats = new Set(
       inline.targets
@@ -17399,7 +17279,7 @@ function formatComposerHintText(
         .map((c) => t("{0}(自动选号)", c.label))
         .join("、"), modeSuffix);
     }
-    return t("检测到正文 @{0}：将仅转发给被提及成员{1}", inline.labels.join("、@"), modeSuffix);
+    return t("只发给 @{0}", inline.labels.join("、@"));
   }
   const hasExplicit = selectedTargets.length > 0;
   const hasAuto = selectedAutoChannels.length > 0;
@@ -17416,7 +17296,7 @@ function formatComposerHintText(
     if (workflowMode === "review" && parts.length >= 2) {
       return t("评审流顺序：{0}", formatReviewStageChain(parts));
     }
-    return t("仅向 {0} 发送{1}", parts.join("、"), modeSuffix);
+    return t("只发给 {0}", parts.join("、"));
   }
   if (workflowMode === "commander") {
     return t("指挥官模式：默认由指挥官拆解任务并并行派发给其他成员执行，完成后自动汇总验收（最多 {0} 轮）；可用 @ 手动直达指定成员", maxRelayHops);
@@ -17425,9 +17305,13 @@ function formatComposerHintText(
     return t("评审流模式：按成员顺序串行执行（初稿 → 交叉评审 → 综合定稿）；按顺序点选上方成员或在正文按顺序 @ 可自定义先后顺序");
   }
   if (workflowMode === "a2a_relay") {
-    return t("A2A 接力模式：成员回复正文包含 @成员 将自动触发下一跳（上限 {0} 跳）", maxRelayHops);
+    const first = members.find((m) => !snapshot || !resolveMemberMeta(snapshot, m.key).loggedOut);
+    return first
+      ? t("没 @ 人时由 {0} 先接，它可以再 @ 别人帮忙", first.alias)
+      : t("还没有登录好的成员");
   }
-  return t("向全体成员发送（输入 @ 可点名，Enter 发送，Shift+Enter 换行）");
+  const lead = members.find((m) => !snapshot || !resolveMemberMeta(snapshot, m.key).loggedOut);
+  return lead ? t("没 @ 人时由 {0} 先接，它可以再 @ 别人帮忙", lead.alias) : t("还没有登录好的成员");
 }
 
 function getLatestRoundCompletedReplies(
@@ -17602,7 +17486,7 @@ function renderGroupRoundStatusBarHtml(state: ManagerSnapshot, group: GroupChatR
         badge = t("输入中");
       } else if (m.status === "waiting_approval" || m.status === "needs_auth") {
         cls = "warn";
-        badge = t("待确认");
+        badge = m.status === "needs_auth" ? t("要登录") : t("等审批");
       } else if (m.status === "error") {
         const stopped = m.stageLabel === "已手动停止" || Boolean(m.error?.includes("停止"));
         cls = "err";
@@ -17644,7 +17528,6 @@ function renderGroupRoundStatusBarHtml(state: ManagerSnapshot, group: GroupChatR
         ${chipsHtml}
         ${overflow > 0 ? `<span class="group-round-more">+${overflow}</span>` : ""}
       </div>
-      ${quickStop ? `<div class="group-round-ops">${quickStop}</div>` : ""}
     </div>
   `;
 }
@@ -17670,7 +17553,7 @@ function renderGroupMessagesHtml(
     ? `
       <div class="group-empty-chat">
         <div class="group-empty-title">${tHtml("群聊已就绪")}</div>
-        <div class="group-empty-desc">${tHtml("可在下方切换「并行」「评审流」或「A2A 接力」协作模式；输入 @ 可模糊点名，网页成员将自动绑定独立专属会话。")}</div>
+        <div class="group-empty-desc">${tHtml("在下面打字就行。想让谁回答就输入 @ 选谁。")}</div>
       </div>
     `
     : page.visible === 0
@@ -17739,8 +17622,8 @@ function renderGroupMessagesHtml(
                         <button class="group-pin-icon-btn" data-resend-group-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("重发消息")}" aria-label="${tHtml("重发消息")}" type="button" ${groupSending ? "disabled" : ""}>${ICON_REFRESH}</button>
                         ${quoteUserBtnHtml}
                         <button class="group-pin-icon-btn" data-copy-group-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("复制消息")}" aria-label="${tHtml("复制消息")}" type="button">${ICON_COPY}</button>
-                        <button class="group-pin-icon-btn" data-save-note-group-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("存到笔记本")}" aria-label="${tHtml("存到笔记本")}" type="button">${ICON_NOTEBOOK_SM}</button>
-                        <button class="group-pin-icon-btn" data-pin-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("沉淀到共享上下文")}" aria-label="${tHtml("沉淀到共享上下文")}" type="button">${ICON_PIN}</button>
+                        
+                        
                       </div>
                     </div>
                   </div>
@@ -17782,7 +17665,7 @@ function renderGroupMessagesHtml(
                   : msg.status === "streaming"
                     ? `<span class="group-status-pill streaming">${waitingDispatch ? tHtml("等待派单") : tHtml("输入中…")}</span>`
                     : msg.status === "waiting_approval"
-                      ? `<span class="group-status-pill warn">${tHtml("待交互确认")}</span>`
+                      ? `<span class="group-status-pill warn">${tHtml("等审批")}</span>`
                       : msg.status === "needs_auth"
                         ? `<span class="group-status-pill warn">${tHtml("需重新登录")}</span>`
                         : msg.status === "error"
@@ -17830,13 +17713,13 @@ function renderGroupMessagesHtml(
               ? `<button class="group-pin-icon-btn ${isSyncing ? "is-spinning" : ""}" data-sync-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("同步最新回复（不重发）")}" aria-label="${tHtml("同步最新回复")}" type="button" ${isSyncing ? "disabled" : ""}>${ICON_REFRESH}</button>`
               : "";
             const pinBtnHtml = msg.content.trim()
-              ? `<button class="group-pin-icon-btn" data-pin-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("沉淀到共享上下文")}" aria-label="${tHtml("沉淀到共享上下文")}" type="button">${ICON_PIN}</button>`
+              ? ``
               : "";
             const quoteBtnHtml = msg.content.trim()
               ? `<button class="group-pin-icon-btn" data-quote-group-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("引用回复")}" aria-label="${tHtml("引用回复")}" type="button">${ICON_QUOTE}</button>`
               : "";
             const copyBtnHtml = msg.content.trim()
-              ? `${quoteBtnHtml}<button class="group-pin-icon-btn" data-copy-group-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("复制消息")}" aria-label="${tHtml("复制消息")}" type="button">${ICON_COPY}</button><button class="group-pin-icon-btn" data-save-note-group-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("存到笔记本")}" aria-label="${tHtml("存到笔记本")}" type="button">${ICON_NOTEBOOK_SM}</button>`
+              ? `${quoteBtnHtml}<button class="group-pin-icon-btn" data-copy-group-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("复制消息")}" aria-label="${tHtml("复制消息")}" type="button">${ICON_COPY}</button>`
               : "";
             const pinHoverAction =
               syncBtnHtml || pinBtnHtml || copyBtnHtml
@@ -17868,7 +17751,7 @@ function renderGroupMessagesHtml(
                                 `<button class="btn mini-test-btn ${opt.destructive ? "danger-outline" : "primary"}" data-group-approve-msg-id="${escapeHtml(msg.id)}" data-group-approve-decision="${escapeHtml(opt.decision)}" type="button">${escapeHtml(opt.label)}</button>`
                             )
                             .join("")}
-                          ${senderKey && !meta?.isExternal ? `<button class="btn mini-test-btn" type="button" ${jumpAttrs}>${tHtml("切回网页端")}</button>` : ""}
+                          ${senderKey && !meta?.isExternal ? `<button class="btn mini-test-btn" type="button" ${jumpAttrs}>${tHtml("进主聊天")}</button>` : ""}
                         </div>
                       </div>
                     `;
@@ -17949,10 +17832,10 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
       <main class="right-placeholder">
         <div class="stage-card">
           <div class="stage-logo-tile group-stage-icon">${ICON_GROUP}</div>
-          <div class="placeholder-title">${tHtml("创建你的跨服务 AI 群聊")}</div>
-          <div class="placeholder-desc">${tHtml("支持 Muse / Hark / Cue 网页账号与 OpenAI API / 本地 CLI 混编入群，内置并行、评审流、A2A 接力与独立会话绑定。")}</div>
+          <div class="placeholder-title">${tHtml("还没有群")}</div>
+          <div class="placeholder-desc">${tHtml("把登录好的 Muse、ChatGPT、小豆账号拉到一起聊。")}</div>
           <div class="stage-card-actions">
-            <button id="stage-create-group-btn" class="btn primary" type="button">${tHtml("+ 创建群聊")}</button>
+            <button id="stage-create-group-btn" class="btn primary" type="button">${tHtml("建一个群")}</button>
           </div>
         </div>
       </main>
@@ -18096,7 +17979,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
   const isMobile = isMobilePlatform(state.platform);
   const selectedTargetLabel =
     selectedTargets.length === 0 && selectedAutoChannels.length === 0
-      ? t("全体成员")
+      ? t("选人")
       : selectedTargets.length + selectedAutoChannels.length === 1
         ? selectedTargets[0]
           ? `@${resolveMemberMeta(state, selectedTargets[0]).alias}`
@@ -18144,15 +18027,12 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
     <div class="group-chat-header wx-group-header" data-wx-drag="1">
       <div class="group-header-main" data-wx-drag="1">
         <div class="group-header-title-row" data-wx-drag="1">
-          ${renderDesktopPaneToggleGroup()}
           <h2 class="group-chat-title">${escapeHtml(activeGroup.name)}</h2>
-          <span class="wx-group-count-txt">(${activeGroup.members.length})</span>
-          ${desktopImBadgesHtml}
+          <span class="wx-group-count-txt">${tHtml("{0} 人", activeGroup.members.length)}</span>
         </div>
       </div>
       <div class="group-header-actions wx-group-hdr-ops">
-        <button id="group-search-toggle-btn" class="wx-hdr-btn icon-only ${groupSearchOpen ? "active" : ""}" type="button" title="${tHtml("搜索群聊消息")}">${ICON_SEARCH}</button>
-        <button id="group-knowledge-btn" class="wx-hdr-btn ${knowledgeCount > 0 ? "active" : ""}" type="button" title="${tHtml("共享上下文与技能")}">${tHtml("知识库{0}", knowledgeCount > 0 ? ` (${knowledgeCount})` : "")}</button>
+        <button id="group-edit-members-btn" class="wx-hdr-btn" type="button">${tHtml("群设置")}</button>
       </div>
     </div>
   `;
@@ -18299,32 +18179,8 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
             ? `
           <div class="wx-composer-toolbar">
             <div class="wx-toolbar-left">
-              <div class="workflow-mode-group compact">
-                <button class="workflow-mode-btn ${workflowMode === "parallel" ? "active" : ""}" data-workflow-mode="parallel" type="button">${tHtml("并行")}</button>
-                <button class="workflow-mode-btn ${workflowMode === "review" ? "active" : ""}" data-workflow-mode="review" type="button">${tHtml("评审")}</button>
-                <button class="workflow-mode-btn ${workflowMode === "a2a_relay" ? "active" : ""}" data-workflow-mode="a2a_relay" type="button">${tHtml("接力")}</button>
-                <button class="workflow-mode-btn ${workflowMode === "commander" ? "active" : ""}" data-workflow-mode="commander" type="button">${tHtml("指挥官")}</button>
-              </div>
-              ${commanderSelectHtml}
-              ${
-                workflowMode === "a2a_relay" || workflowMode === "commander"
-                  ? `<div class="workflow-hops-group compact">
-                      <button class="workflow-hop-btn ${maxRelayHops === 2 ? "active" : ""}" data-relay-hops="2" type="button">${workflowMode === "commander" ? tHtml("2轮") : tHtml("2跳")}</button>
-                      <button class="workflow-hop-btn ${maxRelayHops === 5 ? "active" : ""}" data-relay-hops="5" type="button">${workflowMode === "commander" ? tHtml("5轮") : tHtml("5跳")}</button>
-                      <button class="workflow-hop-btn ${maxRelayHops === 8 ? "active" : ""}" data-relay-hops="8" type="button">${workflowMode === "commander" ? tHtml("8轮") : tHtml("8跳")}</button>
-                      <input id="group-max-hops-input" class="group-hops-input" type="number" min="1" max="15" value="${maxRelayHops}" title="${tHtml("自定义上限 (1~15)")}" aria-label="${tHtml("接力上限")}" />
-                    </div>`
-                  : ""
-              }
-              ${
-                workflowMode === "a2a_relay"
-                  ? `<button class="wx-toolbar-chip ${allowRelayReturn ? "active" : ""}" data-toggle-relay-return="1" type="button" title="${tHtml("允许下游 @ 前序成员退回修改")}">${tHtml("允许退回")}</button>`
-                  : ""
-              }
-              <span class="wx-toolbar-stop-wrap">${renderGroupStopButtonHtml(activeGroup)}</span>
-              ${relayTemplateSelectHtml}
-              <button id="wx-group-target-popover-btn" class="wx-toolbar-chip ${selectedTargets.length > 0 || selectedAutoChannels.length > 0 || groupTargetPopoverOpen ? "active" : ""}" type="button" title="${tHtml("指定接收成员（输入 @ 也可快捷点名）")}">@ ${escapeHtml(selectedTargetLabel)}</button>
-              <button class="wx-toolbar-chip ${crossMemberContext ? "active" : ""}" data-toggle-cross-ctx="1" type="button" title="${tHtml("开启后成员可互看未读回复；盲测对比时可关闭")}">${tHtml("成员互看")}</button>
+              <button id="wx-group-target-popover-btn" class="wx-toolbar-chip ${selectedTargets.length > 0 || selectedAutoChannels.length > 0 || groupTargetPopoverOpen ? "active" : ""}" type="button" title="${tHtml("指定谁来回答（输入 @ 也可以）")}">@ ${escapeHtml(selectedTargetLabel)}</button>
+              <span id="group-target-hint" class="lite-target-hint">${escapeHtml(targetHint)}</span>
             </div>
             <div class="wx-toolbar-right">
               ${
@@ -18334,9 +18190,8 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
                       <button id="group-new-topic-clean-btn" class="btn" type="button">${tHtml("全清空")}</button>
                       <button id="group-new-topic-cancel-btn" class="btn" type="button">${tHtml("取消")}</button>
                     </div>`
-                  : `${hasProExtensions() ? `<button id="group-open-tasks-drawer-btn" class="wx-toolbar-chip ${desktopDrawerOpen ? "active" : ""}" type="button" title="${tHtml("查看任务卡、交付物与接力进度")}">${tHtml("任务卡")}${activeTaskCardsCount > 0 ? ` (${activeTaskCardsCount})` : ""}</button>` : ""}
-                     <button id="group-new-topic-btn" class="wx-toolbar-chip" type="button" title="${tHtml("清空记录并让网页成员新开对话")}">${tHtml("新话题")}</button>
-                     ${canPinRound ? `<button id="group-pin-round-btn" class="wx-toolbar-chip" type="button" title="${tHtml("沉淀最近一轮结论至共享上下文")}">${ICON_PIN}<span>${tHtml("沉淀结论")}</span></button>` : ""}`
+                  : `<span class="wx-toolbar-stop-wrap">${renderGroupStopButtonHtml(activeGroup)}</span>
+                     ${hasActiveGroupRelay(activeGroup) ? "" : `<button id="group-new-topic-btn" class="wx-toolbar-chip" type="button" title="${tHtml("清空记录，让每个号新开对话")}">${tHtml("新话题")}</button>`}`
               }
             </div>
           </div>
@@ -18345,11 +18200,11 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
             groupTargetPopoverOpen
               ? `<div class="wx-target-popover">
                   <div class="wx-target-popover-head">
-                    <span>${escapeHtml(targetHint)}</span>
+                    <span>${tHtml("点名字选谁来回答，可以选几个")}</span>
                     <button id="wx-target-popover-close" class="wx-drawer-close" type="button">×</button>
                   </div>
                   <div class="group-target-chips grouped">
-                    <button class="group-target-chip ${selectedTargets.length === 0 && selectedAutoIds.length === 0 ? "active" : ""}" data-group-target="all" type="button">${tHtml("全体成员")}</button>
+                    <button class="group-target-chip ${selectedTargets.length === 0 && selectedAutoIds.length === 0 ? "active" : ""}" data-group-target="all" type="button">${tHtml("不指定")}</button>
                     ${desktopTargetChipsHtml}
                   </div>
                 </div>`
@@ -18448,9 +18303,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
           <input id="group-file-input" type="file" multiple hidden />
           <div class="group-input-row">
             <button id="group-attach-btn" class="btn direct-attach-btn" type="button" title="${tHtml(isMobilePlatform(state.platform) ? "附加图片或文件（单次最多 6 个，单文件 ≤ 50MB）" : "附加图片或文件（≤ 50MB 直接上传，> 50MB 自动按本地路径引用；最多 6 个）")}" ${groupSending ? "disabled" : ""}>+</button>
-            <button id="group-template-btn" class="btn direct-attach-btn" type="button" title="${tHtml("Prompt 快捷指令模板（输入 / 呼出）")}">${ICON_TEMPLATE}</button>
-            <button id="group-note-btn" class="btn direct-attach-btn" type="button" title="${tHtml("从笔记本引用内容")}">${ICON_NOTEBOOK_SM}</button>
-            ${!isMobilePlatform(state.platform) ? `<button class="btn direct-attach-btn" data-insert-workflow-prompt="group" type="button" title="${tHtml("让群内 AI 生成可导入创意工作台的工作流")}">✨</button>` : ""}
+            
             <div class="composer-input-box">
               ${
                 activeQuoteMsg
@@ -18465,7 +18318,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
                 id="group-chat-input"
                 class="group-chat-input"
                 rows="1"
-                placeholder="${isMobilePlatform(state.platform) ? t("输入消息，@ 点名…") : t("输入消息，输入 @ 可点名成员，输入 / 可调出提示词模板（Enter 发送，Shift+Enter 换行）")}"
+                placeholder="${isMobilePlatform(state.platform) ? t("输入消息，@ 点名…") : t("输入消息，@ 选谁来回答，Enter 发送")}"
               >${escapeHtml(draftVal)}</textarea>
             </div>
             <button id="group-send-btn" class="btn primary group-send-btn" type="button" ${groupSending ? "disabled" : ""}>${groupSending ? t("发送中…") : t("发送")}</button>
@@ -18706,9 +18559,9 @@ function render(): void {
         </div>
         <div class="wx-top-edge-drag" data-wx-drag="1" aria-hidden="true"></div>
         ${renderDesktopTopCapsuleBar(snapshot)}
-        ${renderSponsorBannerStrip("desktop")}
+        
         <div class="wx-workspace-body">
-          ${splitLeftVisible ? renderDesktopLeftRail(snapshot) : ""}
+          
           ${
             splitLeftVisible
               ? `<div class="wx-seam-toggle-slot is-left">
@@ -21343,7 +21196,15 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       render();
       restoreScrollPosition();
       await callCommand("select_group_chat", { groupId: gid });
+      await liteSyncApprovedReplies(gid);
     });
+  });
+
+  document.querySelector("#lite-open-roles-btn")?.addEventListener("click", async () => {
+    if (modal.kind !== "group" || !modal.group) return;
+    const gid = modal.group.id;
+    const latest = snapshot?.groupChats.find((g) => g.id === gid);
+    if (latest) await openGroupKnowledgeModal(latest, "roles");
   });
 
   document.querySelector("#group-knowledge-btn")?.addEventListener("click", async () => {
@@ -22531,7 +22392,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       ? [
           {
             label: t("全体成员"),
-            sub: t("向全部有效成员转发"),
+            sub: t("每个号都会回答，都耗额度"),
             insert: getLanguage() === "en" ? "all" : "全体成员",
           },
           ...groupByMemberCategory(
