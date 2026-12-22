@@ -9524,7 +9524,7 @@ function formatGroupPickerHint(
     return t("暂无可用成员，请先登录网页账号或添加 API / CLI 成员。");
   }
   if (ineligibleCount > 0) {
-    return t("已自动过滤 {0} 个未登录或登录失效网页账号（已选 {1}/30）。", ineligibleCount, selectedCount);
+    return t("已选 {1} 个。还有 {0} 个号没登录，登录后才能进群。", ineligibleCount, selectedCount);
   }
   return t("支持网页账号与 API / CLI 混合协同（已选 {0}/30）。", selectedCount);
 }
@@ -11973,15 +11973,8 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const providerGroupsHtml = state.providers
       .filter((p) => p.enabled && isLiteProviderId(p.id))
       .map((p) => {
-        const accs = state.accounts.filter((a) => {
-          if (a.providerId !== p.id) return false;
-          if (isAccountGroupEligible(state, a)) return true;
-          return Boolean(
-            editing &&
-              a.authState !== "logged_out" &&
-              gModal.selectedMembers.some((m) => m.providerId === a.providerId && m.uuid === a.uuid)
-          );
-        });
+        // 一桌：没登录的号也列出来，标明未登录，点一下去登录
+        const accs = state.accounts.filter((a) => a.providerId === p.id);
         if (accs.length === 0) return "";
         return `
           <div class="group-picker-section">
@@ -11993,6 +11986,27 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                     (m) => m.providerId === acc.providerId && m.uuid === acc.uuid
                   );
                   const cookieHint = formatCookieExpiry(acc);
+                  const ready = isAccountGroupEligible(state, acc);
+                  const wasMember = Boolean(
+                    gModal.group?.members.some((m) => m.providerId === acc.providerId && m.uuid === acc.uuid)
+                  );
+                  if (!ready) {
+                    const loginAttrs = `data-lite-login-provider="${escapeHtml(acc.providerId)}" data-lite-login-uuid="${escapeHtml(acc.uuid)}"`;
+                    const memberAttrs = `data-toggle-group-member="1" data-member-provider="${escapeHtml(acc.providerId)}" data-member-uuid="${escapeHtml(acc.uuid)}"`;
+                    return `
+                    <div class="group-member-wrap lite-need-login">
+                      <button class="group-member-option ${checked ? "selected" : ""}" ${wasMember ? memberAttrs : loginAttrs} type="button" ${saving ? "disabled" : ""}>
+                        <span class="group-check-box">${checked ? "✓" : ""}</span>
+                        ${renderMemberAvatarNode(state, acc, acc.alias, "mini")}
+                        <span class="group-option-meta">
+                          <span class="group-option-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
+                          <span class="group-option-sub">${tHtml("未登录")}</span>
+                        </span>
+                      </button>
+                      <button class="mini-btn primary-text" ${loginAttrs} type="button" ${saving ? "disabled" : ""}>${tHtml("去登录")}</button>
+                    </div>
+                  `;
+                  }
                   const cueRoles = acc.providerId === "cue" ? (acc.cueAgents ?? []) : [];
                   const subRolesHtml =
                     cueRoles.length > 0
@@ -27496,6 +27510,23 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     if (imported && modal === currentModal) {
       await setModal({ kind: "none" });
     }
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-lite-login-provider]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (modal.kind !== "group" || modal.saving) return;
+      const pid = btn.dataset.liteLoginProvider;
+      const uuid = btn.dataset.liteLoginUuid;
+      if (!pid || !uuid) return;
+      await setModal({ kind: "none" });
+      viewMode = "provider";
+      const alreadyWarm = state.warmAccounts.some((k) => k.providerId === pid && k.uuid === uuid);
+      await callCommand(
+        "switch_account",
+        { providerId: pid, uuid },
+        alreadyWarm ? null : { providerId: pid, uuid }
+      );
+    });
   });
 
   document.querySelectorAll<HTMLButtonElement>("[data-toggle-group-member]").forEach((btn) => {

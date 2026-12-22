@@ -5347,7 +5347,9 @@ impl SessionManager {
     let snap_opt = {
       let mut locked = self.inner.lock().await;
       let pdir = locked.app_data_dir.join("profiles").join(&key.uuid);
-      Self::clear_deferred_windows_cookies(&pdir);
+      if !Self::should_keep_deferred_cookies(view_instance_id, &pdir) {
+        Self::clear_deferred_windows_cookies(&pdir);
+      }
       Self::apply_logged_out_state_locked(&mut locked, &key, view_instance_id)
     };
 
@@ -5704,13 +5706,15 @@ impl SessionManager {
     };
 
     if became_authenticated {
-      self.invalidate_windows_protocol_cookie_cache(&base_account_key(&key));
-      self.invalidate_sync_cookie_cache(&base_account_key(&key));
       let pdir = {
         let locked = self.inner.lock().await;
         locked.app_data_dir.join("profiles").join(&key.uuid)
       };
-      Self::clear_deferred_windows_cookies(&pdir);
+      if !Self::should_keep_deferred_cookies(view_instance_id, &pdir) {
+        self.invalidate_windows_protocol_cookie_cache(&base_account_key(&key));
+        self.invalidate_sync_cookie_cache(&base_account_key(&key));
+        Self::clear_deferred_windows_cookies(&pdir);
+      }
     }
     if let Some(title) = fg_title {
       #[cfg(desktop)]

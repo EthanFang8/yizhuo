@@ -438,6 +438,7 @@ impl SessionManager {
     payload: crate::sync_bundle::SyncBundlePayload,
     include_proxy: bool,
     include_full_config: bool,
+    replace_login: bool,
   ) -> Result<ImportSyncBundleResponse, String> {
     let include_proxy = include_proxy || include_full_config;
     let mut added_accounts = 0usize;
@@ -739,7 +740,19 @@ impl SessionManager {
             && active_login_guard_ms.is_some_and(|login_ts| {
               incoming.auth_updated_at_ms == 0 || incoming.auth_updated_at_ms < login_ts
             });
-          let accept_cookie = if blocked_by_active_login {
+          // 自己选文件导入时，本机没登录的号以文件里的登录为准，否则同一份备份再导入会被全部跳过；
+          // 本机已经登录的号仍按原规则保护
+          let has_incoming_login = payload
+            .account_cookies
+            .get(&incoming_key_str)
+            .is_some_and(|list| !list.is_empty())
+            || payload.dot_oauth_credentials.contains_key(&incoming_key_str);
+          let accept_cookie = if replace_login
+            && has_incoming_login
+            && existing.auth_state != AuthState::Authenticated
+          {
+            true
+          } else if blocked_by_active_login {
             false
           } else if existing.auth_state == AuthState::Authenticated {
             incoming_authenticated
@@ -1591,7 +1604,7 @@ impl SessionManager {
           match Self::save_deferred_windows_cookies(&profile_dir, &specs, &clear_hosts) {
             Ok(()) => {
               let seeded_header =
-                Self::build_cookie_header_for_hosts(&specs, &spec.cookie_hosts());
+                Self::build_cookie_header_for_entry(&specs, &spec.info.entry_url, &spec.cookie_hosts());
               if let Ok(mut cache) = self.windows_protocol_cookie_cache.lock() {
                 let cache_key = base_account_key(&key);
                 if seeded_header.is_empty() {
@@ -1942,7 +1955,7 @@ impl SessionManager {
   ) -> Result<ImportSyncBundleResponse, String> {
     let payload = Self::decrypt_sync_bundle_async(bundle_json, passphrase).await?;
     self
-      .apply_sync_bundle(app, payload, include_proxy, include_full_config)
+      .apply_sync_bundle(app, payload, include_proxy, include_full_config, true)
       .await
   }
 
@@ -2082,7 +2095,7 @@ impl SessionManager {
       let resp = crate::sync_bundle::fetch_relay_drop(app, &target).await?;
       let payload = crate::sync_bundle::decrypt_relay_drop(&resp, &target.key)?;
       return self
-        .apply_sync_bundle(app, payload, include_proxy, include_full_config)
+        .apply_sync_bundle(app, payload, include_proxy, include_full_config, false)
         .await;
     }
     let (ip, port, pass) = crate::sync_bundle::parse_lan_target(&address, &passphrase)?;
@@ -2093,7 +2106,7 @@ impl SessionManager {
     let encrypted = crate::sync_bundle::fetch_lan_sync_bundle(ip, port, &pass).await?;
     let payload = Self::decrypt_sync_bundle_async(encrypted, pass).await?;
     self
-      .apply_sync_bundle(app, payload, include_proxy, include_full_config)
+      .apply_sync_bundle(app, payload, include_proxy, include_full_config, false)
       .await
   }
 
@@ -2281,7 +2294,7 @@ impl SessionManager {
       )
       .await;
     self
-      .apply_sync_bundle(app, payload, include_proxy, include_full_config)
+      .apply_sync_bundle(app, payload, include_proxy, include_full_config, false)
       .await
   }
 
@@ -2866,6 +2879,7 @@ impl SessionManager {
         payload,
         cfg.auto_include_proxy,
         cfg.auto_include_full_config,
+        false,
       )
       .await
     {
@@ -3029,6 +3043,7 @@ impl SessionManager {
                       remote_payload,
                       cfg.auto_include_proxy,
                       cfg.auto_include_full_config,
+                      false,
                     )
                     .await
                     .is_ok()

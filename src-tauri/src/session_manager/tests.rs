@@ -2513,3 +2513,48 @@
     assert_eq!(preview.chars().count(), 1500);
     let _ = std::fs::remove_dir_all(&tmp);
   }
+
+  fn test_cookie(name: &str, value: &str, domain: &str, path: &str) -> crate::platform::ImportedCookieSpec {
+    crate::platform::ImportedCookieSpec {
+      name: name.to_string(),
+      value: value.to_string(),
+      domain: domain.to_string(),
+      path: path.to_string(),
+      secure: true,
+      http_only: true,
+      same_site: None,
+      max_age_secs: Some(86_400),
+    }
+  }
+
+  #[test]
+  fn imported_login_survives_background_check() {
+    let dir = std::env::temp_dir().join(format!("yizhuo-keep-{}", Uuid::new_v4().simple()));
+    assert!(!SessionManager::should_keep_deferred_cookies(0, &dir));
+    let specs = vec![test_cookie("sid", "1", "muse.ai", "/")];
+    SessionManager::save_deferred_windows_cookies(&dir, &specs, &[]).unwrap();
+    // 后台检查不能删；真正打开过页面（编号大于 0）之后才可以
+    assert!(SessionManager::should_keep_deferred_cookies(0, &dir));
+    assert!(!SessionManager::should_keep_deferred_cookies(7, &dir));
+    let _ = std::fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn imported_cookie_header_matches_what_browser_sends() {
+    let specs = vec![
+      test_cookie("sid", "fb", ".facebook.com", "/"),
+      test_cookie("sid", "muse", "muse.ai", "/"),
+      test_cookie("wide", "w", ".muse.ai", "/"),
+      test_cookie("sub", "x", "www.muse.ai", "/"),
+      test_cookie("deep", "y", "muse.ai", "/api"),
+    ];
+    let hosts = vec!["muse.ai".to_string(), "facebook.com".to_string()];
+    assert_eq!(
+      SessionManager::build_cookie_header_for_entry(&specs, "https://muse.ai/", &hosts),
+      "sid=muse; wide=w"
+    );
+    assert_eq!(
+      SessionManager::build_cookie_header_for_entry(&specs[..1], "https://muse.ai/", &hosts),
+      "sid=fb"
+    );
+  }

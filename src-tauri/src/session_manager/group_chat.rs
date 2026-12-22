@@ -89,10 +89,11 @@ impl SessionManager {
       let Some(acc) = Self::find_group_member_account_locked(locked, &key) else {
         return Err("所选账号不存在或已被移除".to_string());
       };
-      if acc.auth_state == AuthState::LoggedOut {
+      // 已经在群里的号暂时掉了登录，不影响改群名和成员
+      let already_member = allowed_existing.is_some_and(|ex| ex.contains(&key));
+      if !already_member && acc.auth_state == AuthState::LoggedOut {
         return Err(format!("账号「{}」已退出登录，不能加入群聊", acc.alias));
       }
-      let already_member = allowed_existing.is_some_and(|ex| ex.contains(&key));
       if !already_member && !Self::is_account_group_eligible(acc, now) {
         return Err(format!(
           "账号「{}」尚未完成有效登录（或登录态已过期）",

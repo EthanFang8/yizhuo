@@ -2692,6 +2692,8 @@ impl SessionManager {
     self.mark_store_dirty();
     self.schedule_auth_cloud_push(app);
 
+    // 刚重新登录过，之前导入的旧登录信息不再需要
+    Self::clear_deferred_windows_cookies(&profile_dir);
     let _ = self
       .apply_detected_metadata(
         app,

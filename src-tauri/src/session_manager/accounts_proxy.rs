@@ -2085,8 +2085,45 @@ impl SessionManager {
     (!parsed.specs.is_empty()).then_some(parsed)
   }
 
+  /// 导入的登录信息先存成文件，等账号页面第一次打开才写进浏览器资料夹。
+  /// 后台协议检查（view_instance_id 为 0）没有打开过页面，这时删掉文件，登录信息就彻底没了。
+  pub(super) fn should_keep_deferred_cookies(view_instance_id: u64, profile_dir: &Path) -> bool {
+    view_instance_id == 0 && Self::load_deferred_windows_cookies(profile_dir).is_some()
+  }
+
   pub(super) fn clear_deferred_windows_cookies(profile_dir: &Path) {
     let _ = std::fs::remove_file(profile_dir.join(DEFERRED_WINDOWS_COOKIES_FILE));
+  }
+
+  /// 只带浏览器访问该地址时会带的 Cookie；一个都对不上时退回按域名列表取。
+  #[cfg_attr(not(windows), allow(dead_code))]
+  pub(super) fn build_cookie_header_for_entry(
+    specs: &[platform::ImportedCookieSpec],
+    entry_url: &str,
+    cookie_hosts: &[String],
+  ) -> String {
+    let matched = Url::parse(entry_url).ok().and_then(|url| {
+      let host = url.host_str()?.to_ascii_lowercase();
+      let path = url.path().to_string();
+      let header = specs
+        .iter()
+        .filter(|c| {
+          let raw = c.domain.trim().to_ascii_lowercase();
+          let domain = raw.trim_start_matches('.');
+          let domain_ok = host == domain
+            || (raw.starts_with('.') && host.ends_with(&format!(".{domain}")));
+          let cookie_path = if c.path.is_empty() { "/" } else { c.path.as_str() };
+          let path_ok = path == cookie_path
+            || (path.starts_with(cookie_path)
+              && (cookie_path.ends_with('/') || path[cookie_path.len()..].starts_with('/')));
+          !c.name.trim().is_empty() && !domain.is_empty() && domain_ok && path_ok
+        })
+        .map(|c| format!("{}={}", c.name.trim(), c.value))
+        .collect::<Vec<_>>()
+        .join("; ");
+      (!header.is_empty()).then_some(header)
+    });
+    matched.unwrap_or_else(|| Self::build_cookie_header_for_hosts(specs, cookie_hosts))
   }
 
   #[cfg_attr(not(windows), allow(dead_code))]
@@ -2147,10 +2184,11 @@ impl SessionManager {
             .unwrap_or_else(|e| e.into_inner());
           sc.insert(key_str, deferred.specs.clone());
         }
-        let cookie_hosts = resolve_provider(&key.provider_id)
-          .map(|s| s.cookie_hosts())
+        let seeded_header = resolve_provider(&key.provider_id)
+          .map(|s| {
+            Self::build_cookie_header_for_entry(&deferred.specs, &s.info.entry_url, &s.cookie_hosts())
+          })
           .unwrap_or_default();
-        let seeded_header = Self::build_cookie_header_for_hosts(&deferred.specs, &cookie_hosts);
         if !seeded_header.is_empty() {
           if let Ok(mut cache) = self.windows_protocol_cookie_cache.lock() {
             cache.insert(base_key, (seeded_header, now_ms()));

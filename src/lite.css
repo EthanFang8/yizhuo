@@ -48,3 +48,8 @@
 .wx-desktop .wx-stage .group-chat-header,
 .wx-desktop .wx-stage .cue-direct-header { padding-right: 14px !important; }
 .wx-desktop .wx-group-hdr-ops { padding-right: 0; }
+
+/* 群设置里没登录的号 */
+.lite-need-login { display: flex; align-items: center; gap: 8px; }
+.lite-need-login .group-member-option { flex: 1 1 auto; min-width: 0; opacity: 0.62; }
+.lite-need-login .mini-btn { flex: 0 0 auto; }

@@ -394,7 +394,7 @@ impl SessionManager {
           }
         }
         if let Some(deferred) = Self::load_deferred_windows_cookies(&profile_dir) {
-          let hdr = Self::build_cookie_header_for_hosts(&deferred.specs, &spec.cookie_hosts());
+          let hdr = Self::build_cookie_header_for_entry(&deferred.specs, &spec.info.entry_url, &spec.cookie_hosts());
           if !hdr.trim().is_empty() {
             let key_str = format!("{}:{}", base_key.provider_id.as_str(), base_key.uuid);
             {
@@ -613,7 +613,7 @@ impl SessionManager {
           .ok()
           .flatten();
           if let Some(deferred) = deferred_opt {
-            let hdr = Self::build_cookie_header_for_hosts(&deferred.specs, &spec.cookie_hosts());
+            let hdr = Self::build_cookie_header_for_entry(&deferred.specs, &spec.info.entry_url, &spec.cookie_hosts());
             if !hdr.trim().is_empty() {
               let key_str = format!("{}:{}", base_key.provider_id.as_str(), base_key.uuid);
               {
