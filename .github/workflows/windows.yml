@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: windows-installer-${{ github.ref }}
@@ -49,6 +50,28 @@ jobs:
           name: yizhuo-windows
           path: out/*
           if-no-files-found: error
+      # TEMP: upgrade check from 0.1.0, removed before the repository goes public
+      - uses: actions/download-artifact@v7
+        with:
+          name: yizhuo-windows
+          path: old
+          run-id: 51017901998
+          github-token: ${{ github.token }}
+      - name: Upgrade from the first build keeps data
+        shell: pwsh
+        run: |
+          $data = "$env:APPDATA/com.ethanfang.yizhuo"
+          $old = Get-ChildItem old -Recurse -Filter *-setup.exe | Select-Object -First 1
+          Start-Process $old.FullName -ArgumentList "/S" -Wait
+          $dir = Get-ChildItem "$env:LOCALAPPDATA","$env:ProgramFiles" -Directory | Where-Object { Test-Path (Join-Path $_.FullName "yizhuo.exe") } | Select-Object -First 1
+          $p = Start-Process (Join-Path $dir.FullName "yizhuo.exe") -PassThru; Start-Sleep 25; Stop-Process -Id $p.Id -Force; Start-Sleep 3
+          New-Item -ItemType Directory "$data/profiles/upgrade-check" -Force | Out-Null
+          "keep me" | Set-Content "$data/profiles/upgrade-check/marker.txt"
+          $before = Get-ChildItem $data -File | ForEach-Object Name
+          Write-Output "::notice title=data after 0.1.0::$($before -join ', ')"
+          Start-Process (Join-Path $dir.FullName "uninstall.exe") -ArgumentList "/S" -Wait; Start-Sleep 10
+          Write-Output "::notice title=after default uninstall::exe left: $(Test-Path (Join-Path $dir.FullName 'yizhuo.exe')), marker kept: $(Test-Path "$data/profiles/upgrade-check/marker.txt"), files kept: $((Get-ChildItem $data -File -ErrorAction SilentlyContinue | ForEach-Object Name) -join ', ')"
+          if (-not (Test-Path "$data/profiles/upgrade-check/marker.txt")) { throw "data was lost" }
       - name: Install and start it once
         shell: pwsh
         run: |
@@ -70,6 +93,7 @@ jobs:
           Write-Output "::notice title=machine-wide DNS names::[$names]"
           $log = Get-ChildItem "$env:APPDATA/com.ethanfang.yizhuo" -Filter *.log -ErrorAction SilentlyContinue | Select-Object -First 1
           if ($log) { Write-Output "::notice title=log::$((Get-Content $log.FullName -Tail 15) -join ' | ')" }
+          Write-Output "::notice title=upgrade::marker kept after new version ran: $(Test-Path "$env:APPDATA/com.ethanfang.yizhuo/profiles/upgrade-check/marker.txt")"
           Stop-Process -Id $p.Id -Force
 
   release:
