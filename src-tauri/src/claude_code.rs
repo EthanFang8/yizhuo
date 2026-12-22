@@ -26,10 +26,18 @@ const MAX_IMAGE_BASE64: usize = 5_000_000;
 
 const ERR_NOT_INSTALLED: &str =
   "这台电脑上没找到 Claude Code。点左边成员里的 Claude，按里面的步骤装好再点重试";
+#[cfg(not(target_os = "macos"))]
 const ERR_NOT_LOGGED_IN: &str =
   "Claude 还没登录，或者登录过期了。打开 PowerShell，输入 claude，按提示登录后再点重试";
+#[cfg(target_os = "macos")]
+const ERR_NOT_LOGGED_IN: &str =
+  "Claude 还没登录，或者登录过期了。点左边成员里的 Claude，按里面的步骤登录后再点重试";
+#[cfg(not(target_os = "macos"))]
 const ERR_TOO_OLD: &str =
   "电脑上的 Claude Code 版本太旧。打开 PowerShell，运行 claude update，再点重试";
+#[cfg(target_os = "macos")]
+const ERR_TOO_OLD: &str =
+  "电脑上的 Claude Code 版本太旧。点左边成员里的 Claude，打开官方安装说明重装一次，再点重试";
 const ERR_OFFLINE: &str = "连不上 Claude，请检查网络或代理后再点重试";
 const ERR_TIMEOUT: &str = "Claude 太久没有回答，已经停下。可以点重试";
 pub const ERR_STOPPED: &str = "已手动停止接力";

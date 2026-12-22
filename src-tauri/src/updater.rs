@@ -828,7 +828,8 @@ done
 backup="${dst_app}.maam-backup.$$"
 rm -rf "$backup" 2>/dev/null || true
 if [ -e "$dst_app" ]; then
-  mv "$dst_app" "$backup" || exit 1
+  # 系统不让替换时，把旧版重新打开，再打开新版所在的文件夹让人手动拖
+  mv "$dst_app" "$backup" || { /usr/bin/open -n "$dst_app"; /usr/bin/open "$extract_dir"; exit 1; }
 fi
 if mv "$src_app" "$dst_app"; then
   rm -rf "$backup" "$extract_dir" 2>/dev/null || true
@@ -838,6 +839,8 @@ else
   if [ -e "$backup" ] && [ ! -e "$dst_app" ]; then
     mv "$backup" "$dst_app" 2>/dev/null || true
   fi
+  /usr/bin/open -n "$dst_app"
+  /usr/bin/open "$extract_dir"
   exit 1
 fi"#;
 

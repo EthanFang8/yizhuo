@@ -1,0 +1,159 @@
+name: Mac app
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths-ignore: ["**.md", "NOTICE"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    # 两种芯片的包都在这里打；Intel 机器比较好排
+    runs-on: macos-15-intel
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ./src-tauri -> target
+          save-if: "true"
+      - run: npm ci
+      - run: npm run tauri -- build --target universal-apple-darwin --bundles app --ci
+      - name: Pack and check
+        run: |
+          v=$(jq -r .version src-tauri/tauri.conf.json)
+          dir=src-tauri/target/universal-apple-darwin/release/bundle/macos
+          app="$dir/一桌.app"
+          bash scripts/mac-pack.sh "$dir" "$v" out
+          (cd out && shasum -a 256 yizhuo_* | tee SHA256-mac.txt)
+          lipo "$app/Contents/MacOS/yizhuo" -verify_arch arm64 x86_64
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign -dvv "$app" 2>&1 | grep -E 'Identifier|Signature|flags'
+          for f in LICENSE.txt NOTICE.txt; do test -f "$app/Contents/Resources/$f"; done
+          find "$app" -type f
+          echo "::notice title=mac package::$(ls -l out | awk '{print $9, $5}' | xargs), min macOS $(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist")"
+      # 同一个软件换成 99.0.0 的版本号，给更新测试当「新版」
+      - name: Pack a pretend newer version
+        run: |
+          cp -R "src-tauri/target/universal-apple-darwin/release/bundle/macos" next-src
+          plutil -replace CFBundleShortVersionString -string 99.0.0 "next-src/一桌.app/Contents/Info.plist"
+          codesign --force --deep --sign - "next-src/一桌.app"
+          bash scripts/mac-pack.sh next-src 99.0.0 next
+          rm next/*.dmg
+      - uses: actions/upload-artifact@v7
+        with:
+          name: yizhuo-mac
+          path: out/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: yizhuo-mac-update-test
+          path: next/*
+          retention-days: 3
+
+  test:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: yizhuo-mac
+          path: out
+      - uses: actions/download-artifact@v7
+        with:
+          name: yizhuo-mac-update-test
+          path: next
+      - run: bash scripts/mac-test.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mac-screenshots-${{ matrix.os }}
+          path: shots/*
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # 苹果芯片的机器经常排不上，单独测，不挡发布
+  test-apple-silicon:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: yizhuo-mac
+          path: out
+      - uses: actions/download-artifact@v7
+        with:
+          name: yizhuo-mac-update-test
+          path: next
+      - run: bash scripts/mac-test.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mac-screenshots-${{ matrix.os }}
+          path: shots/*
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # 只在推 v* 标签时：等 Windows 那边建好发布页，再把 Mac 的文件放上去
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: yizhuo-mac
+          path: out
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          [ "v$(jq -r .version src-tauri/tauri.conf.json)" = "$TAG" ] || { echo "代码的版本号和 $TAG 对不上" >&2; exit 1; }
+          # Windows 那边最后一步是写说明；latest.json 和说明都在了，才轮到 Mac，两边不会同时改
+          for i in $(seq 80); do
+            if gh release view "$TAG" --json assets,body,isDraft \
+              --jq '(.isDraft|not) and any(.assets[]; .name=="latest.json") and (.body|contains("**怎么装**") or contains("**Windows 怎么装**"))' 2>/dev/null | grep -qx true; then break; fi
+            [ "$i" = 80 ] && { echo "Windows 那边一直没有放好，Mac 先不放；修好后重跑这一步就行" >&2; exit 1; }
+            sleep 60
+          done
+          bash scripts/publish-mac.sh "$TAG" out

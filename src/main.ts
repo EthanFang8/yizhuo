@@ -3042,6 +3042,9 @@ async function openLiteClaudeModal(state: ManagerSnapshot): Promise<void> {
 }
 
 const LITE_CLAUDE_INSTALL_CMD = "irm https://claude.ai/install.ps1 | iex";
+const LITE_CLAUDE_INSTALL_CMD_MAC = "curl -fsSL https://claude.ai/install.sh | bash";
+// 官方安装后终端不一定认得 claude，带上它的位置就一定能打开
+const LITE_CLAUDE_LOGIN_CMD_MAC = 'PATH="$HOME/.local/bin:$PATH" claude';
 
 function renderLiteClaudeModal(state: ManagerSnapshot, m: Extract<ModalMode, { kind: "lite-claude" }>): string {
   const st = liteClaudeStatus;
@@ -3051,7 +3054,8 @@ function renderLiteClaudeModal(state: ManagerSnapshot, m: Extract<ModalMode, { k
   const group = m.joinGroupId ? state.groupChats.find((g) => g.id === m.joinGroupId) : undefined;
   const cmdRow = (cmd: string) =>
     `<span class="lite-cmd"><code>${escapeHtml(cmd)}</code><button class="mini-btn" data-lite-copy="${escapeHtml(cmd)}" type="button">${tHtml("复制")}</button></span>`;
-  const loginStep = `<li>${tHtml("在 PowerShell 里输入下面这个词，按回车，照提示在浏览器里登录。")}${cmdRow("claude")}</li>`;
+  const mac = state.platform === "macos";
+  const loginStep = `<li>${mac ? tHtml("在「终端」里粘贴下面这行，按回车，照提示在浏览器里登录。") : tHtml("在 PowerShell 里输入下面这个词，按回车，照提示在浏览器里登录。")}${cmdRow(mac ? LITE_CLAUDE_LOGIN_CMD_MAC : "claude")}</li>`;
   const againStep = `<li>${tHtml("回到这里，点「再检查一次」。")}</li>`;
   const guide = `<button class="mini-link-btn" data-lite-open-url="https://code.claude.com/docs/en/quickstart" type="button">${tHtml("官方安装说明")}</button>`;
   let body: string;
@@ -3061,8 +3065,8 @@ function renderLiteClaudeModal(state: ManagerSnapshot, m: Extract<ModalMode, { k
     body = `
       <div class="lite-claude-state warn">${tHtml("这台电脑上还没有 Claude Code，先装一下：")}</div>
       <ol class="lite-steps">
-        <li>${tHtml("在开始菜单搜 PowerShell 并打开，粘贴下面这行，按回车。")}${cmdRow(LITE_CLAUDE_INSTALL_CMD)}</li>
-        <li>${tHtml("装好后关掉 PowerShell，再打开一次。")}</li>
+        <li>${mac ? tHtml("按 ⌘ 加空格，搜「终端」并打开，粘贴下面这行，按回车。") : tHtml("在开始菜单搜 PowerShell 并打开，粘贴下面这行，按回车。")}${cmdRow(mac ? LITE_CLAUDE_INSTALL_CMD_MAC : LITE_CLAUDE_INSTALL_CMD)}</li>
+        <li>${mac ? tHtml("装好后关掉「终端」，再打开一次。") : tHtml("装好后关掉 PowerShell，再打开一次。")}</li>
         ${loginStep}
         ${againStep}
       </ol>
@@ -3075,7 +3079,7 @@ function renderLiteClaudeModal(state: ManagerSnapshot, m: Extract<ModalMode, { k
     body = `
       <div class="lite-claude-state warn">${tHtml("Claude Code 装好了，还没登录：")}</div>
       <ol class="lite-steps">
-        <li>${tHtml("在开始菜单搜 PowerShell 并打开。")}</li>
+        <li>${mac ? tHtml("按 ⌘ 加空格，搜「终端」并打开。") : tHtml("在开始菜单搜 PowerShell 并打开。")}</li>
         ${loginStep}
         ${againStep}
       </ol>`;
@@ -6807,7 +6811,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
         <div class="wx-empty-text">${q ? t("未找到匹配的会话或聊天记录") : t("暂无账号或群聊")}</div>
         <div class="wx-empty-actions">
           <button class="wx-pill-btn primary" data-desktop-quick-action="create-group" type="button">${tHtml("+ 发起群聊")}</button>
-          <button class="wx-pill-btn" data-desktop-quick-add="cue" type="button">${tHtml("+ 添加账号")}</button>
+          <button class="wx-pill-btn" data-desktop-quick-add="muse" type="button">${tHtml("+ 添加账号")}</button>
         </div>
       </div>
     `;
