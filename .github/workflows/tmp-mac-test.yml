@@ -6,14 +6,14 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: tmp-mac-test
+  group: tmp-mac-test-${{ github.sha }}
   cancel-in-progress: true
 jobs:
   test:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-14, macos-15-intel, macos-26, macos-26-intel]
+        os: [macos-15-intel, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:

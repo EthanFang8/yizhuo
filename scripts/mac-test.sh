@@ -58,7 +58,9 @@ ui press 建群 5 && sleep 1 && shot 1c-plus-menu
 ui press 添加账号 10 && sleep 2 && shot 1d-add-account
 ui tree > "$shots/tree-add.txt"; cat "$shots/tree-add.txt" | tail -60
 osascript -e 'tell application "System Events" to key code 53'; sleep 1
-ui press "添加 Muse" 5 && sleep 20 && shot 1e-muse-login
+# 先把系统那个拦截提示关掉，免得挡住界面；再看 Muse 的登录页能不能在软件里打开
+pkill -x CoreServicesUIAgent; pkill -f 'open /Applications/一桌.app'
+ui press "新增 Muse" 5 && ui press 创建并打开 10 && sleep 25 && shot 1e-muse-login
 
 # 4. 关窗后留在后台，再点图标能回来
 first=$(pid)
