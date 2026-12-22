@@ -3,7 +3,7 @@ name: Mac app
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, "claude/mac-build-4cp64h"]
     tags: ["v*"]
     paths-ignore: ["**.md", "NOTICE"]
 
@@ -149,11 +149,11 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           [ "v$(jq -r .version src-tauri/tauri.conf.json)" = "$TAG" ] || { echo "代码的版本号和 $TAG 对不上" >&2; exit 1; }
+          # Windows 那边最后一步是写说明；latest.json 和说明都在了，才轮到 Mac，两边不会同时改
           for i in $(seq 80); do
-            if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)" = "false" ] &&
-              gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qx latest.json; then break; fi
-            [ "$i" = 80 ] && { echo "发布页一直没有建好" >&2; exit 1; }
+            if gh release view "$TAG" --json assets,body,isDraft \
+              --jq '(.isDraft|not) and any(.assets[]; .name=="latest.json") and (.body|contains("**怎么装**") or contains("**Windows 怎么装**"))' 2>/dev/null | grep -qx true; then break; fi
+            [ "$i" = 80 ] && { echo "Windows 那边一直没有放好，Mac 先不放；修好后重跑这一步就行" >&2; exit 1; }
             sleep 60
           done
-          sleep 60 # 等 Windows 那边把说明写完
           bash scripts/publish-mac.sh "$TAG" out

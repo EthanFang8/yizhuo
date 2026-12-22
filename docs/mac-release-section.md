@@ -9,4 +9,4 @@
 
 系统会拦，是因为一桌没有购买苹果的开发者签名。
 
-Mac 版刚做出来。Intel 和苹果芯片都测过能安装、能打开，在软件里点更新只在 Intel 上测过。用真账号登录、群聊和审批还没有在 Mac 上试过，macOS 14 也还没测到。遇到问题请到 [Issues](https://github.com/EthanFang8/yizhuo/issues) 写一下。
+Mac 版刚做出来。Intel 和苹果芯片都测过能安装、能打开；建群、在群里问 Claude、在软件里点更新，只在 Intel 上测过。用真账号登录、和 Muse 群聊、审批还没有在 Mac 上试过，macOS 14 也还没测到。遇到问题请到 [Issues](https://github.com/EthanFang8/yizhuo/issues) 写一下。

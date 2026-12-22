@@ -1121,6 +1121,7 @@ pub struct SessionManager {
   protocol_capture: AtomicBool,
   main_window_focused: AtomicBool,
   ui_english: AtomicBool,
+  ui_traditional: AtomicBool,
   notification_seq: std::sync::atomic::AtomicI32,
   notification_targets: std::sync::Mutex<HashMap<i32, NotificationClickTarget>>,
   alerted_account_states: std::sync::Mutex<HashSet<(AccountKey, String)>>,
@@ -1306,6 +1307,7 @@ impl SessionManager {
       protocol_capture: AtomicBool::new(false),
       main_window_focused: AtomicBool::new(true),
       ui_english: AtomicBool::new(false),
+      ui_traditional: AtomicBool::new(false),
       notification_seq: std::sync::atomic::AtomicI32::new(100),
       notification_targets: std::sync::Mutex::new(HashMap::new()),
       alerted_account_states: std::sync::Mutex::new(HashSet::new()),
@@ -2194,12 +2196,19 @@ impl SessionManager {
     self.main_window_focused.store(focused, Ordering::SeqCst);
   }
 
-  pub fn set_ui_language(&self, english: bool) {
+  pub fn set_ui_language(&self, english: bool, traditional: bool) {
     self.ui_english.store(english, Ordering::Relaxed);
+    self.ui_traditional.store(traditional, Ordering::Relaxed);
   }
 
   fn notification_text<'a>(&self, chinese: &'a str, english: &'a str) -> &'a str {
-    if self.ui_english.load(Ordering::Relaxed) { english } else { chinese }
+    if self.ui_english.load(Ordering::Relaxed) {
+      english
+    } else if self.ui_traditional.load(Ordering::Relaxed) {
+      crate::ui_text::traditional(chinese).unwrap_or(chinese)
+    } else {
+      chinese
+    }
   }
 
   #[cfg_attr(not(has_local_extensions), allow(dead_code))]
@@ -2272,11 +2281,17 @@ impl SessionManager {
     app: &AppHandle,
     kind: &str,
     title: String,
-    body: String,
+    mut body: String,
     provider_id: Option<String>,
     account_uuid: Option<String>,
     group_id: Option<String>,
   ) {
+    // 没有正文时的固定提示，在这里统一换成繁体
+    if self.ui_traditional.load(Ordering::Relaxed) {
+      if let Some(text) = crate::ui_text::traditional(&body) {
+        body = text.to_string();
+      }
+    }
     let (show_popup, play_sound, only_when_background, is_same_chat) = {
       let locked = self.inner.lock().await;
       let settings = &locked.store.settings;
