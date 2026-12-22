@@ -1,0 +1,20 @@
+name: YizhuoUI
+options:
+  bundleIdPrefix: com.ethanfang.yizhuo.uitest
+targets:
+  YizhuoUI:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources: [Tap.swift]
+    settings:
+      GENERATE_INFOPLIST_FILE: YES
+      SWIFT_VERSION: "5.0"
+      CODE_SIGNING_ALLOWED: NO
+schemes:
+  YizhuoUI:
+    build:
+      targets:
+        YizhuoUI: [test]
+    test:
+      targets: [YizhuoUI]

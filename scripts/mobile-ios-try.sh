@@ -25,5 +25,13 @@ if ! ps -p "$PID" >/dev/null; then
   xcrun simctl spawn "$DEV" log show --last 2m --predicate 'process == "Yizhuo"' --style compact | grep -iE "error|panic|fault" | tail -40
   exit 1
 fi
-xcrun simctl terminate "$DEV" "$ID"; xcrun simctl launch "$DEV" "$ID"; sleep 10; shot 3-again
+xcrun simctl terminate "$DEV" "$ID"
+rm -rf /tmp/yizhuo-ios; mkdir -p /tmp/yizhuo-ios
+(cd scripts/ios-ui && xcodegen generate --quiet)
+xcodebuild test -project scripts/ios-ui/YizhuoUI.xcodeproj -scheme YizhuoUI -destination "id=$DEV" -derivedDataPath /tmp/ui-dd >/tmp/ui.log 2>&1
+code=$?
+grep -E "error:|Test Case|没有|退出|Executed" /tmp/ui.log | tail -40
+[ $code -eq 0 ] || tail -30 /tmp/ui.log
+for f in /tmp/yizhuo-ios/*.png; do sips -s format jpeg -s formatOptions 60 --resampleWidth 590 "$f" --out "shots/$(basename "${f%.png}").jpg" >/dev/null; done
+[ $code -eq 0 ] || { echo "::error title=ios::点一遍时有问题"; exit 1; }
 echo "::notice title=ios::模拟器里能装、能打开、能重开"
