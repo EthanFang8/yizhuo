@@ -403,7 +403,11 @@ fn explain_error(kind: &str, status: Option<u64>, text: &str) -> String {
     return "Claude 那边现在太忙，过一会儿再点重试".to_string();
   }
   if status == Some(429) || kind == "rate_limit" || (low.contains("hit your") && low.contains("limit")) {
-    return format!("Claude 额度用完了，等恢复后再 @ 它（{brief}）");
+    let why = match brief.split_once(" · ") {
+      Some((head, rest)) if head.starts_with("API Error") => rest,
+      _ => brief.as_str(),
+    };
+    return format!("Claude 额度用完了，等恢复后再 @ 它（{why}）");
   }
   if has(&[
     "unable to connect",
@@ -546,7 +550,10 @@ mod tests {
     assert_eq!(explain_error("", None, "error: unknown option '--safe-mode'"), ERR_TOO_OLD);
     assert!(explain_error("", Some(429), "You've hit your session limit · resets 3:45pm")
       .starts_with("Claude 额度用完了"));
-    assert!(explain_error("", None, "You've hit your weekly limit").starts_with("Claude 额度用完了"));
+    assert_eq!(
+      explain_error("rate_limit", None, "API Error: Request rejected (429) · You've hit your weekly limit"),
+      "Claude 额度用完了，等恢复后再 @ 它（You've hit your weekly limit）"
+    );
     assert_eq!(explain_error("", None, "Unable to connect to API (ECONNREFUSED)"), ERR_OFFLINE);
   }
 

@@ -3078,7 +3078,7 @@ function renderLiteClaudeModal(state: ManagerSnapshot, m: Extract<ModalMode, { k
         ${againStep}
       </ol>`;
   } else {
-    body = `<div class="lite-claude-state ok">${st.metered ? tHtml("可以用了。注意：你的 Claude Code 用的是 API 密钥，按用量另外收费。") : tHtml("可以用了，已登录你的 Claude 账号。")}</div>`;
+    body = `<div class="lite-claude-state ${st.metered ? "warn" : "ok"}">${st.metered ? tHtml("可以用了。注意：你的 Claude Code 用的是 API 密钥，按用量另外收费。") : tHtml("可以用了，已登录你的 Claude 账号。")}</div>`;
   }
   const joinRow =
     ready && group
@@ -3096,7 +3096,7 @@ function renderLiteClaudeModal(state: ManagerSnapshot, m: Extract<ModalMode, { k
         ${body}
         ${joinRow}
         <ul class="lite-claude-notes">
-          <li>${tHtml("它用的是你自己的 Claude 额度，每次 @ 它都会用掉一点，别的成员 @ 它也算。没 @ 它不会接话。")}</li>
+          <li>${tHtml("它用的是你自己的 Claude 额度，每次 @ 它都会用掉一点，别的成员 @ 它也算。没 @ 它不会接话，除非群里只有它。")}</li>
           <li>${tHtml("它在这里只聊天，看不到也动不了你电脑上的文件，只看得到你发进群里的图片和文档。")}</li>
         </ul>
         ${m.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(m.error))}</div>` : ""}

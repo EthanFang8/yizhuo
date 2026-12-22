@@ -232,6 +232,7 @@ try {
   await ui.click("#lite-claude-remove-btn");
   await until(async () => (await ui.invoke("get_manager_state")).externalAgents.length === 0, "移除");
   check(true, "能移除");
+  await ui.invoke("delete_group_chat", { groupId });
 } catch (err) {
   failed = err;
   console.log(`::error title=claude test::${err.message}`);

@@ -2115,7 +2115,7 @@ export const english = {
   "把它加进「{0}」": "Add it to \"{0}\"",
   "加进群": "Add to group",
   "再检查一次": "Check again",
-  "它用的是你自己的 Claude 额度，每次 @ 它都会用掉一点，别的成员 @ 它也算。没 @ 它不会接话。": "It uses your own Claude allowance each time it's @mentioned, including by other members. It stays quiet unless mentioned.",
+  "它用的是你自己的 Claude 额度，每次 @ 它都会用掉一点，别的成员 @ 它也算。没 @ 它不会接话，除非群里只有它。": "It uses your own Claude allowance each time it's @mentioned, including by other members. It stays quiet unless mentioned, or unless it's the only one in the group.",
   "它在这里只聊天，看不到也动不了你电脑上的文件，只看得到你发进群里的图片和文档。": "It only chats here. It can't see or change files on your computer, only the images and documents you send to the group.",
   "@ 它才回答，用你自己的额度": "Replies only when @mentioned, using your own allowance",
   "别的账号都没登录好，要问 Claude 就 @ 它": "No other account is signed in. @mention Claude to ask it",
