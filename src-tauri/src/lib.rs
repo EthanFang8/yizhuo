@@ -1,5 +1,7 @@
 #[cfg(desktop)]
 mod browser_bridge;
+#[cfg(desktop)]
+mod claude_code;
 mod desktop_tools;
 mod doc_extract;
 mod extensions;
@@ -3463,6 +3465,23 @@ async fn resolve_desktop_approval(
     .await
 }
 
+// 一桌：Claude Code 装没装、登没登录。只问本机的程序，不耗额度
+#[tauri::command]
+async fn get_claude_status(webview: tauri::Webview) -> Result<serde_json::Value, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以检查 Claude".to_string());
+  }
+  #[cfg(desktop)]
+  {
+    let status = tauri::async_runtime::spawn_blocking(claude_code::read_status)
+      .await
+      .map_err(|e| e.to_string())?;
+    serde_json::to_value(status).map_err(|e| e.to_string())
+  }
+  #[cfg(not(desktop))]
+  Err("手机上还不能加 Claude".to_string())
+}
+
 #[tauri::command]
 async fn delete_external_agent(
   app: AppHandle,
@@ -4433,6 +4452,7 @@ pub fn run() {
       update_group_knowledge,
       append_group_shared_context,
       upsert_external_agent,
+      get_claude_status,
       delete_external_agent,
       fetch_openai_models,
       check_desktop_control_permissions,
