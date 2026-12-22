@@ -40,8 +40,14 @@ final class Tap: XCTestCase {
     tap("加账号或建群")
     tap("加一个 \(name) 账号"); shot("5-\(id)-add")
     let go = app.webViews.buttons["创建并打开"]
+    let field = app.webViews.textFields.firstMatch
+    if id == "muse", field.waitForExistence(timeout: 5) {
+      field.tap(); sleep(3); shot("5-keyboard")
+      XCTAssertTrue(go.isHittable, "键盘挡住了「创建并打开」")
+    }
     if go.waitForExistence(timeout: 5) { go.tap() }
     sleep(25); shot("6-\(id)-login")
+    if id != "muse" { XCTAssertTrue(app.webViews.buttons["移除该账号"].exists, "\(name) 的登录窗口没自己打开") }
     XCTAssertEqual(app.state, .runningForeground, "\(name) 之后软件退出了")
   }
 

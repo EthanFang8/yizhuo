@@ -136,3 +136,9 @@
 .lite-mobile .group-bubble .group-save-ctx-wrap { top: calc(100% + 2px); bottom: auto; left: 0; right: auto; padding: 0; }
 .lite-mobile .group-bubble.user .group-save-ctx-wrap { left: auto; right: 0; }
 .lite-mobile .group-save-ctx-wrap .group-pin-icon-btn { width: 36px; height: 36px; }
+
+/* 键盘弹出来时，弹窗停在键盘上面 */
+:root.ios-kb-open .lite-mobile .inline-modal:not(.direct-fullscreen-overlay) {
+  top: var(--ios-vv-top, 0px); bottom: auto; height: var(--ios-vv-height, 100%);
+}
+:root.ios-kb-open .lite-mobile .inline-modal:not(.direct-fullscreen-overlay) .modal-card { max-height: 100%; }

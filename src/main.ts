@@ -9532,13 +9532,14 @@ async function setModal(
   }
   if (next.kind === "add" || next.kind === "rename") {
     const input = document.querySelector<HTMLInputElement>("#modal-alias-input");
-    if (input) {
+    // 手机上不自动弹键盘，免得挡住按钮
+    if (input && !isMobilePlatform(snapshot?.platform)) {
       input.focus();
       input.select();
     }
   } else if (next.kind === "group") {
     const input = document.querySelector<HTMLInputElement>("#modal-group-name-input");
-    if (input) {
+    if (input && !isMobilePlatform(snapshot?.platform)) {
       input.focus();
       input.select();
     }

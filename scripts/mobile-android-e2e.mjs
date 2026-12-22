@@ -25,7 +25,7 @@ const crashes = (when) => {
 const start = () => sh(`am start -n ${PKG}/.MainActivity`);
 const apk = (t) => `apk/${readdirSync("apk").find((f) => f.includes(t))}`;
 
-sh("settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0");
+sh("settings put secure show_ime_with_hard_keyboard 1; settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0");
 console.log("abis", sh("getprop ro.product.cpu.abilist"), "webview", sh("dumpsys webviewupdate | grep -m1 'Current WebView'"));
 
 // 1. 给人装的包
@@ -102,6 +102,15 @@ try {
     await connect(isApp);
     await click("#mobile-quick-menu-btn"); await click(`[data-quick-add-provider="${p}"]`);
     shot(`c-${p}-1-add`);
+    if (p === "muse") {
+      const at = await js(`(()=>{const r=document.querySelector('#modal-alias-input').getBoundingClientRect();return [(r.left+r.width/2)*devicePixelRatio,(r.top+r.height/2)*devicePixelRatio].map(Math.round).join(' ')})()`);
+      sh(`input tap ${at}`);
+      await sleep(3000);
+      shot("c-muse-1b-keyboard");
+      const room = await js("(()=>{const r=document.querySelector('#modal-confirm-btn').getBoundingClientRect();const v=visualViewport;return [Math.round(r.bottom),Math.round(v.offsetTop+v.height),innerHeight,document.documentElement.className].join(' ')})()");
+      console.log("键盘", sh("dumpsys input_method | grep -m1 -o 'mInputShown=[a-z]*'"), "按钮底部、可见高度", room);
+      if (Number(room.split(" ")[0]) > Number(room.split(" ")[1])) fail("键盘挡住了「创建并打开」");
+    }
     if (await js("Boolean(document.querySelector('#modal-confirm-btn'))")) await click("#modal-confirm-btn");
     await sleep(3000); shot(`c-${p}-2-soon`);
     await sleep(25000); shot(`c-${p}-3-login`);
