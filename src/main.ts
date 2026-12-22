@@ -2988,6 +2988,7 @@ function getEffectiveRailWidth(): number {
 }
 
 // 一桌：只留这三种账号
+declare const __APP_VERSION__: string;
 const LITE_NO_UPDATES: boolean = true;
 const LITE_PROVIDER_IDS = new Set<string>(["muse", "dot", "xiaodou"]);
 function isLiteProviderId(id: string): boolean {
@@ -10685,6 +10686,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       { id: "general", label: t("常规") },
       { id: "appearance", label: t("外观") },
       { id: "notifications", label: t("消息提醒") },
+      { id: "network" as const, label: t("关于与反馈") },
     ];
     const requestedTab = modal.tab;
     const activeTab: SettingsTab = settingsTabs.some((tb) => tb.id === requestedTab)
@@ -10962,6 +10964,29 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       })()}
       `
       : "";
+
+    // 一桌：版本、出处和导出日志
+    const aboutTabHtml = `
+      <div class="setting-field">
+        <div class="appearance-title">${tHtml("一桌 {0}", __APP_VERSION__)}</div>
+        <div class="modal-hint">${tHtml("一桌由开源软件「叠号」精简而来，原作者 ldjx7，按 Apache-2.0 许可证使用。许可证和改动说明在安装目录的 LICENSE.txt 和 NOTICE.txt。")}</div>
+        <div class="preset-chips" style="margin-top:8px;">
+          <button class="btn mini-test-btn" data-lite-open-url="https://github.com/ldjx7/multi-agent-account-manager" type="button">${tHtml("原项目：叠号")}</button>
+        </div>
+      </div>
+      <div class="setting-field">
+        <div class="appearance-title">${tHtml("遇到问题")}</div>
+        <div class="modal-hint" style="margin-bottom:6px;">${tHtml("写一句出了什么事，再点导出。日志存到你的下载文件夹，不会自动上传。Cookie、密钥、邮箱和手机号会自动去掉，发出去前最好自己再看一眼。")}</div>
+        <input id="modal-diag-summary-input" class="modal-input" maxlength="300" placeholder="${tHtml("例如：点进主聊天后一直转圈")}" value="${escapeHtml(modal.diagSummary)}" ${saving || modal.diagBusy ? "disabled" : ""} />
+        <div class="preset-chips" style="margin-top:8px;">
+          <button id="modal-diag-preview-btn" class="btn mini-test-btn" type="button" ${saving || modal.diagBusy ? "disabled" : ""}>${modal.diagBusy ? tHtml("生成中...") : tHtml("先看日志内容")}</button>
+          <button id="modal-diag-export-btn" class="btn primary mini-test-btn" type="button" ${saving || modal.diagBusy ? "disabled" : ""}>${tHtml("导出日志")}</button>
+        </div>
+        ${modal.diagError ? `<div class="update-error-box" style="margin-top:8px;" role="alert">${escapeHtml(tBackend(modal.diagError))}</div>` : ""}
+        ${modal.diagResult ? `<div class="diag-result-box"><div class="modal-hint">${escapeHtml(tBackend(modal.diagResult.message))}</div></div>` : ""}
+        ${modal.diagPreview ? `<div class="diag-preview-box"><pre class="diag-preview-pre">${escapeHtml(JSON.stringify(modal.diagPreview.meta, null, 2))}</pre><pre class="diag-preview-pre">${escapeHtml(modal.diagPreview.logsPreview || t("还没有日志"))}</pre></div>` : ""}
+      </div>
+    `;
 
     const networkTabHtml = `
       ${supportsProxy ? `
@@ -11655,7 +11680,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         : activeTab === "integrations" && !isMobile
         ? integrationsTabHtml
         : activeTab === "network"
-        ? networkTabHtml
+        ? aboutTabHtml
         : generalTabHtml;
 
     const activeTabObj = settingsTabs.find((tb) => tb.id === activeTab) ?? settingsTabs[0];
@@ -11835,7 +11860,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                     <button id="proxy-test-btn" class="btn mini-test-btn" type="button" ${saving || proxyTesting || proxyRotating ? "disabled" : ""}>${proxyTesting ? t("探测中...") : t("测速查IP")}</button>
                   </div>
                   ${
-                    !isMobilePlatform(state.platform)
+                    !LITE_NO_UPDATES && !isMobilePlatform(state.platform)
                       ? `
                         <label class="modal-check-row">
                           <input id="modal-proxy-via-relay-toggle" class="setting-checkbox" type="checkbox" ${modal.proxyViaRelayDraft ? "checked" : ""} ${saving || proxyTesting ? "disabled" : ""} />
@@ -20580,6 +20605,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   document.querySelector("#github-btn")?.addEventListener("click", () => {
     void invoke("open_external_url", { url: PROJECT_GITHUB_URL }).catch(() => {});
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-lite-open-url]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      void invoke("open_external_url", { url: btn.dataset.liteOpenUrl }).catch(() => {});
+    });
   });
 
   document.querySelector("#settings-github-btn")?.addEventListener("click", () => {
@@ -31476,16 +31507,6 @@ async function bootstrap(): Promise<void> {
       (ev.metaKey || ev.ctrlKey) &&
       !ev.altKey
     ) {
-      if (!ev.shiftKey && ev.key.toLowerCase() === "k") {
-        ev.preventDefault();
-        if (modal.kind === "command-palette") {
-          await setModal({ kind: "none" });
-        } else {
-          await setModal({ kind: "command-palette", query: "" });
-          document.querySelector<HTMLInputElement>("#cmd-palette-input")?.focus();
-        }
-        return;
-      }
       const isZoomIn =
         ev.key === "=" || ev.key === "+" || ev.code === "Equal" || ev.code === "NumpadAdd";
       const isZoomOut =

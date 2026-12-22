@@ -1,0 +1,25 @@
+name: 遇到问题
+description: 哪里不对，写在这里
+body:
+  - type: markdown
+    attributes:
+      value: 这里所有人都能看到。请不要贴 Cookie、密码、验证码或聊天里的隐私内容，截图里的邮箱也请先遮住。
+  - type: textarea
+    id: what
+    attributes:
+      label: 出了什么事
+      description: 你点了什么，看到了什么，本来以为会怎样
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 版本号
+      description: 在「设置 → 关于与反馈」里看
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: 日志（可以不填）
+      description: 在「设置 → 关于与反馈」里导出，发之前自己先看一遍

@@ -1,8 +1,8 @@
 {
   "name": "multi-agent-account-manager",
   "private": true,
-  "version": "0.9.12",
-  "homepage": "https://diehao.ldjx7.qzz.io",
+  "version": "0.1.1",
+  "homepage": "https://github.com/EthanFang8/yizhuo",
   "type": "module",
   "scripts": {
     "dev": "vite",

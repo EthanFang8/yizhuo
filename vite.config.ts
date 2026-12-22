@@ -1,9 +1,12 @@
+import { readFileSync } from "node:fs";
 import { defineConfig } from "vite";
 
+const appVersion = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8")).version as string;
 const host = process.env.TAURI_DEV_HOST;
 
 export default defineConfig({
   clearScreen: false,
+  define: { __APP_VERSION__: JSON.stringify(appVersion) },
   server: {
     port: 1420,
     strictPort: true,

@@ -1,15 +1,32 @@
 # 一桌
 
-把你的 AI 账号拉进一个群里聊。支持 Muse、ChatGPT（Dot）和小豆，每个账号单独登录。
+把你的 AI 账号拉进一个群里聊的 Windows 软件。支持 Muse、ChatGPT（Dot）和小豆，每个账号单独登录。
 
-一桌是从开源软件[叠号](https://github.com/ldjx7/multi-agent-account-manager)（作者 ldjx7，Apache-2.0）改出来的精简版。登录、消息通道和群聊的底层都来自叠号，一桌主要做减法：只留群聊、成员和审批。
+一桌由开源软件[叠号](https://github.com/ldjx7/multi-agent-account-manager)（作者 ldjx7，Apache-2.0）精简而来。登录、消息通道和群聊的底层都来自叠号，一桌主要做减法：只留群聊、成员和审批。
+
+## 下载安装
+
+到 [Releases](https://github.com/EthanFang8/yizhuo/releases) 下载最新的 `yizhuo_…_x64-setup.exe`，双击安装。目前只有 Windows 版，还在试用阶段。
+
+安装包没有代码签名，Windows 可能会弹出提醒。软件不会自动更新，新版本要回 Releases 下载。
 
 ## 能做什么
 
 - **群聊**：打字就发，输入 `@` 选谁来回答。没 `@` 人时由排第一的成员先接，它可以再 `@` 别人帮忙，不会所有账号一起耗额度。
 - **审批**：哪个账号在等你点头，名字旁边会标「等审批」。可以在群里直接批，也可以点进它的主聊天处理，批完回群里。
 - **单独登录**：每个账号的登录互相隔开，也能单独打开自己的主聊天。
-- **搬账号**：在叠号里导出，再到一桌里导入。
+- **搬账号**：在叠号里导出备份文件，再到一桌里导入。
+
+## 使用前要知道
+
+- **账号有风险**：Muse 没有公开的接口，这里走的是非官方方式。平台改动可能让它失效，账号也可能因此受限，请先用不重要的账号试。
+- **登录信息存在你自己的电脑上**：没有额外加密，不要把数据文件夹 `%APPDATA%\com.ethanfang.yizhuo` 发给别人。
+- **不收集数据**：一桌没有自己的服务器，也不连叠号的服务器。你发的消息会直接发给对应的 AI 平台。
+- **没有从属关系**：这是个人项目，和各家 AI 平台、叠号作者都没有从属关系。
+
+## 遇到问题
+
+在「设置 → 关于与反馈」里看版本号、导出日志，再到 [Issues](https://github.com/EthanFang8/yizhuo/issues) 写一下。Issues 是公开的，请不要贴 Cookie、密码或聊天隐私。
 
 ## 和叠号的区别
 
@@ -23,21 +40,13 @@
 
 去掉的是界面入口，原来的代码大多还在仓库里，这样方便继续合并叠号的更新。
 
-## 使用前要知道
-
-- 这是个人项目，和各家 AI 平台、叠号作者都没有从属关系。
-- Muse 没有公开的接口，这里走的是非官方方式。平台改动可能让它失效，账号也可能因此受限，请先用不重要的账号试。
-- 账号的登录信息存在你自己的电脑上，不要把数据目录发给别人。
-- 安装包没有代码签名，Windows 第一次打开可能会弹出提醒。
-
 ## 自己打包（Windows）
 
 需要 Node.js 22、Rust 和 Visual Studio C++ 生成工具。
 
 ```bash
 npm ci
-node scripts/fetch-sing-box.mjs --targets x86_64-pc-windows-msvc
-npm run tauri -- build --target x86_64-pc-windows-msvc --bundles nsis --config src-tauri/tauri.desktop.conf.json
+npm run tauri -- build --target x86_64-pc-windows-msvc --bundles nsis
 ```
 
 ## 许可证

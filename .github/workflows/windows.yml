@@ -4,13 +4,14 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths-ignore: ["**.md", "NOTICE"]
+    tags: ["v*"]
+    paths-ignore: ["**.md", "NOTICE", ".github/ISSUE_TEMPLATE/**"]
 
 permissions:
   contents: read
 
 concurrency:
-  group: windows-installer
+  group: windows-installer-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -32,10 +33,59 @@ jobs:
         with:
           workspaces: ./src-tauri -> target
       - run: npm ci
-      - run: node scripts/fetch-sing-box.mjs --targets x86_64-pc-windows-msvc
-      - run: npm run tauri -- build --target x86_64-pc-windows-msvc --bundles nsis --config src-tauri/tauri.desktop.conf.json --ci
+      - run: npm run tauri -- build --target x86_64-pc-windows-msvc --bundles nsis --ci
+      - name: Collect installer
+        shell: pwsh
+        run: |
+          $v = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          New-Item -ItemType Directory out | Out-Null
+          $src = Get-ChildItem src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          Copy-Item $src.FullName "out/yizhuo_${v}_x64-setup.exe"
+          $hash = (Get-FileHash "out/yizhuo_${v}_x64-setup.exe" -Algorithm SHA256).Hash.ToLower()
+          "$hash  yizhuo_${v}_x64-setup.exe" | Set-Content out/SHA256.txt
+          Write-Output "::notice title=installer::yizhuo_${v}_x64-setup.exe $((Get-Item out/*.exe).Length) bytes sha256 $hash"
       - uses: actions/upload-artifact@v7
         with:
           name: yizhuo-windows
-          path: src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe
+          path: out/*
           if-no-files-found: error
+      - name: Install and start it once
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem out/*-setup.exe | Select-Object -First 1
+          Start-Process $exe.FullName -ArgumentList "/S" -Wait
+          $dir = Get-ChildItem "$env:LOCALAPPDATA","$env:ProgramFiles" -Directory | Where-Object { Test-Path (Join-Path $_.FullName "yizhuo.exe") } | Select-Object -First 1
+          if (-not $dir) { throw "yizhuo.exe was not installed" }
+          Write-Output "::notice title=installed files::$((Get-ChildItem $dir.FullName -Recurse -File | ForEach-Object Name) -join ', ')"
+          foreach ($f in "LICENSE.txt","NOTICE.txt") { if (-not (Test-Path (Join-Path $dir.FullName $f))) { throw "$f missing" } }
+          Clear-DnsClientCache
+          $p = Start-Process (Join-Path $dir.FullName "yizhuo.exe") -PassThru
+          Start-Sleep 45
+          $p.Refresh()
+          if ($p.HasExited) { throw "yizhuo.exe exited with code $($p.ExitCode)" }
+          $names = (Get-DnsClientCache | Select-Object -ExpandProperty Entry -Unique | Sort-Object) -join ', '
+          $conns = (Get-NetTCPConnection -OwningProcess $p.Id -ErrorAction SilentlyContinue | Where-Object { $_.RemoteAddress -notin '0.0.0.0','::','127.0.0.1','::1' } | ForEach-Object { "$($_.RemoteAddress):$($_.RemotePort)" } | Sort-Object -Unique) -join ', '
+          Write-Output "::notice title=running::window '$($p.MainWindowTitle)' after 45s"
+          Write-Output "::notice title=app outbound connections::[$conns]"
+          Write-Output "::notice title=machine-wide DNS names::[$names]"
+          $log = Get-ChildItem "$env:APPDATA/com.ethanfang.yizhuo" -Filter *.log -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($log) { Write-Output "::notice title=log::$((Get-Content $log.FullName -Tail 15) -join ' | ')" }
+          Stop-Process -Id $p.Id -Force
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: yizhuo-windows
+          path: out
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" out/* --title "一桌 ${GITHUB_REF_NAME#v}" --notes-file docs/release-notes.md --prerelease
