@@ -117,6 +117,7 @@
     "allow-update-group-knowledge",
     "allow-append-group-shared-context",
     "allow-upsert-external-agent",
+    "allow-get-claude-status",
     "allow-delete-external-agent",
     "allow-update-group-workflow",
     "allow-reset-group-thread-binding",

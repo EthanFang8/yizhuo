@@ -443,6 +443,8 @@ const BACKEND_EXACT_EN: Readonly<Record<string, string>> = {
 };
 
 const BACKEND_PATTERN_RULES: ReadonlyArray<readonly [RegExp, (...args: string[]) => string]> = [
+  [/^Claude 额度用完了，等恢复后再 @ 它（(.*)）$/s, (_, why) => `Claude's allowance is used up. @mention it again after it resets (${why})`],
+  [/^Claude 没有回答（(.*)）$/s, (_, why) => `Claude didn't answer (${why})`],
   [/^(.+?)\s*·\s*每日$/, (_, p) => `${tBackend(p)} · Daily`],
   [/^(.+?)\s*·\s*每月$/, (_, p) => `${tBackend(p)} · Monthly`],
   [/^(?:已使用|已用)\s*(\d+(?:\.\d+)?)%$/, (_, pct) => `Used ${pct}%`],
