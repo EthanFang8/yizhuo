@@ -3,7 +3,7 @@ name: Mac app
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, "claude/mac-build-4cp64h"]
     tags: ["v*"]
     paths-ignore: ["**.md", "NOTICE"]
 

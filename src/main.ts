@@ -3041,6 +3041,8 @@ async function openLiteClaudeModal(state: ManagerSnapshot): Promise<void> {
 
 const LITE_CLAUDE_INSTALL_CMD = "irm https://claude.ai/install.ps1 | iex";
 const LITE_CLAUDE_INSTALL_CMD_MAC = "curl -fsSL https://claude.ai/install.sh | bash";
+// 官方安装后终端不一定认得 claude，带上它的位置就一定能打开
+const LITE_CLAUDE_LOGIN_CMD_MAC = 'PATH="$HOME/.local/bin:$PATH" claude';
 
 function renderLiteClaudeModal(state: ManagerSnapshot, m: Extract<ModalMode, { kind: "lite-claude" }>): string {
   const st = liteClaudeStatus;
@@ -3051,7 +3053,7 @@ function renderLiteClaudeModal(state: ManagerSnapshot, m: Extract<ModalMode, { k
   const cmdRow = (cmd: string) =>
     `<span class="lite-cmd"><code>${escapeHtml(cmd)}</code><button class="mini-btn" data-lite-copy="${escapeHtml(cmd)}" type="button">${tHtml("复制")}</button></span>`;
   const mac = state.platform === "macos";
-  const loginStep = `<li>${mac ? tHtml("在「终端」里输入下面这个词，按回车，照提示在浏览器里登录。") : tHtml("在 PowerShell 里输入下面这个词，按回车，照提示在浏览器里登录。")}${cmdRow("claude")}</li>`;
+  const loginStep = `<li>${mac ? tHtml("在「终端」里粘贴下面这行，按回车，照提示在浏览器里登录。") : tHtml("在 PowerShell 里输入下面这个词，按回车，照提示在浏览器里登录。")}${cmdRow(mac ? LITE_CLAUDE_LOGIN_CMD_MAC : "claude")}</li>`;
   const againStep = `<li>${tHtml("回到这里，点「再检查一次」。")}</li>`;
   const guide = `<button class="mini-link-btn" data-lite-open-url="https://code.claude.com/docs/en/quickstart" type="button">${tHtml("官方安装说明")}</button>`;
   let body: string;
