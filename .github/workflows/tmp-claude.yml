@@ -27,11 +27,17 @@ jobs:
           workspaces: ./src-tauri -> target
       - run: npm ci
       - run: npm run tauri -- build --target x86_64-pc-windows-msvc --no-bundle --ci
+      - uses: actions/upload-artifact@v7
+        with:
+          name: exe
+          path: src-tauri/target/x86_64-pc-windows-msvc/release/yizhuo.exe
+          retention-days: 1
       - name: Claude in a real group
         shell: pwsh
         timeout-minutes: 12
         env:
           SHOT_DIR: shots
+          SHOT_LOG: "1"
         run: |
           New-Item -ItemType Directory shots | Out-Null
           node scripts/claude-e2e.mjs (Resolve-Path src-tauri/target/x86_64-pc-windows-msvc/release/yizhuo.exe)
@@ -42,23 +48,3 @@ jobs:
           path: shots/*
           retention-days: 7
           if-no-files-found: ignore
-  tests:
-    runs-on: windows-2025
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 22
-          cache: npm
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: ./src-tauri -> target
-      - run: npm ci
-      - run: npx tsc --noEmit
-      - run: npm run build
-      - run: cargo test --lib -- claude hybrid_external cli_ external_agent
-        working-directory: src-tauri

@@ -60,7 +60,7 @@ const api = createServer((req, res) => {
 await new Promise((ok, fail) => api.once("error", fail).listen(API_PORT, "127.0.0.1", ok));
 
 const ps = (cmd) => execFileSync("powershell", ["-NoProfile", "-Command", cmd], { encoding: "utf8" }).trim();
-const claudePaths = () => ps("(Get-Process claude -ErrorAction SilentlyContinue).Path -join ';'").split(";").filter(Boolean);
+const claudePaths = () => ps("(Get-Process claude -ErrorAction SilentlyContinue).Path -join ';'; exit 0").split(";").filter(Boolean);
 const check = (ok, what) => {
   if (!ok) throw new Error(`没通过：${what}`);
   console.log(`::notice title=claude test::OK ${what}`);
@@ -78,7 +78,7 @@ async function until(fn, what, seconds = 60) {
 const POLICY = "HKLM:/SOFTWARE/Policies/Microsoft/Edge/WebView2/AdditionalBrowserArguments";
 ps(`New-Item -Path '${POLICY}' -Force | Out-Null; Set-ItemProperty -Path '${POLICY}' -Name 'yizhuo.exe' -Value '--remote-debugging-port=${PORT} --remote-allow-origins=*'`);
 const stopApp = async () => {
-  ps("Get-Process yizhuo -ErrorAction SilentlyContinue | Stop-Process -Force");
+  ps("Get-Process yizhuo -ErrorAction SilentlyContinue | Stop-Process -Force; exit 0");
   await sleep(3000);
 };
 
@@ -118,6 +118,10 @@ async function open(env = {}) {
       await sleep(600);
       const r = await send("Page.captureScreenshot", { format: "png" }).catch(() => null);
       if (r?.result?.data) writeFileSync(join(shotDir, `${name}.png`), Buffer.from(r.result.data, "base64"));
+      if (process.env.SHOT_LOG) {
+        const j = await send("Page.captureScreenshot", { format: "jpeg", quality: 55 }).catch(() => null);
+        for (const part of j?.result?.data?.match(/.{1,3000}/g) ?? []) console.log(`@@${name}@@${part}`);
+      }
     },
     close: () => ws.close(),
   };
@@ -232,11 +236,12 @@ try {
   failed = err;
   console.log(`::error title=claude test::${err.message}`);
   await ui?.shot("claude-failed").catch(() => {});
+  console.log(`窗口里写的是：${await ui?.text(".modal-card").catch(String)}`);
   console.log(await ui?.invoke("get_manager_state").then((s) => JSON.stringify({ ext: s.externalAgents, last: s.groupChats[0]?.messages.slice(-2), notice: s.notice })).catch(String));
 }
 await stopApp();
 ps(`Remove-Item -Path '${POLICY}' -Recurse -Force`);
-ps("Get-Process claude -ErrorAction SilentlyContinue | Stop-Process -Force");
+ps("Get-Process claude -ErrorAction SilentlyContinue | Stop-Process -Force; exit 0");
 rmSync(join(home, ".local", "bin", "claude.exe"), { force: true });
 rmSync(join(home, ".claude"), { recursive: true, force: true });
 rmSync(secretFile, { force: true });
