@@ -497,7 +497,10 @@ fn map_muse_subscription_value(node: &Value) -> Option<(Option<String>, Option<u
     .and_then(|v| v.as_f64());
 
   let (extra_label, extra_value, extra_subtext, extra_used_percent) =
-    if topup_val.is_some() || topup_tot.is_some_and(|t| t > 0.0) {
+    if topup_val.is_some()
+      || topup_tot.is_some_and(|t| t > 0.0)
+      || topup_bal.is_some_and(|b| b > 0.0)
+    {
       let label = s
         .get("topupRowLabel")
         .or_else(|| s.get("topup_row_label"))
@@ -511,7 +514,13 @@ fn map_muse_subscription_value(node: &Value) -> Option<(Option<String>, Option<u
         .zip(topup_bal)
         .map(|(t, b)| (((t - b) / t) * 100.0).round().clamp(0.0, 100.0) as u8);
       let val = topup_val.or_else(|| used_pct.map(|p| format!("已使用 {p}%")));
-      (Some(label), val, Some("从不过期".to_string()), used_pct)
+      // Muse 没标明这两个数的单位，原样给出，不写成 token
+      let subtext = match (topup_bal, topup_tot.filter(|t| *t > 0.0)) {
+        (Some(b), Some(t)) => format!("余额 {b} / 总量 {t}（Muse 没标明单位） · 从不过期"),
+        (Some(b), None) => format!("余额 {b}（Muse 没标明单位） · 从不过期"),
+        _ => "从不过期".to_string(),
+      };
+      (Some(label), val, Some(subtext), used_pct)
     } else {
       (None, None, None, None)
     };
@@ -10667,6 +10676,10 @@ mod tests {
     assert_eq!(detail.extra_label.as_deref(), Some("额外的使用额度"));
     assert_eq!(detail.extra_value.as_deref(), Some("已使用 70%"));
     assert_eq!(detail.extra_used_percent, Some(70));
+    assert_eq!(
+      detail.extra_subtext.as_deref(),
+      Some("余额 30 / 总量 100（Muse 没标明单位） · 从不过期")
+    );
     assert_eq!(
       extract_muse_sub_action_id_from_script("createServerReference)(\"40e0249eeae158685b6a8d0c3b203f53dd4f2c7d63\",\"x\",\"fetchSubscriptionAction\")").as_deref(),
       Some("40e0249eeae158685b6a8d0c3b203f53dd4f2c7d63")
