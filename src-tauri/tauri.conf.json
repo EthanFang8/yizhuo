@@ -25,7 +25,9 @@
     "shortDescription": "一桌：把你的 AI 账号拉进一个群",
     "targets": ["dmg", "nsis"],
     "macOS": {
-      "minimumSystemVersion": "14.0"
+      "minimumSystemVersion": "14.0",
+      "signingIdentity": "-",
+      "hardenedRuntime": false
     },
     "windows": {
       "nsis": {

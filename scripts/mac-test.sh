@@ -1,0 +1,52 @@
+#!/bin/bash
+# 在打包机上像用户一样走一遍：装、打开、看界面、关窗再打开、在软件里更新。
+set -uo pipefail
+shots="$PWD/shots"; mkdir -p "$shots" test-tmp
+app="/Applications/一桌.app"
+data="$HOME/Library/Application Support/com.ethanfang.yizhuo"
+note() { echo "::notice title=mac test ($(sw_vers -productVersion) $(uname -m))::$*"; }
+fail() { shot fail; ./test-tmp/ui tree | head -150; echo "::error title=mac test ($(sw_vers -productVersion) $(uname -m))::$*"; exit 1; }
+shot() { screencapture -x "$shots/$1.png" || true; }
+ui() { ./test-tmp/ui "$@"; }
+pid() { pgrep -x yizhuo | head -1; }
+swiftc -O scripts/mac-ui.swift -o test-tmp/ui || exit 1
+
+# 1. 从 dmg 装
+dmg=$(ls out/*_mac.dmg)
+hdiutil attach "$dmg" -nobrowse -mountpoint test-tmp/dmg >/dev/null || fail "dmg 打不开"
+ls test-tmp/dmg
+ditto "test-tmp/dmg/一桌.app" "$app" || fail "装不进应用程序"
+hdiutil detach test-tmp/dmg >/dev/null
+codesign --verify --deep --strict "$app" || fail "签名不完整，会被系统说成已损坏"
+
+# 2. 从网上下载的文件会带隔离标记，看系统拦的是「无法验证」还是「已损坏」
+spctl --status
+xattr -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;" "$app"
+note "系统拦截的判定：$(spctl -a -vv "$app" 2>&1 | tr '\n' ' ')"
+(open "$app" 2>&1 || true) | head -3 &
+sleep 12
+shot 0-first-open-blocked
+killall CoreServicesUIAgent 2>/dev/null
+pkill -x yizhuo; sleep 2
+xattr -dr com.apple.quarantine "$app"
+
+# 3. 打开，看界面
+open "$app" || fail "打不开"
+ui text 设置 60 || fail "60 秒内没有看到主界面"
+sleep 5
+[ -n "$(pid)" ] || fail "打开后自己退了"
+ui tree > "$shots/tree-main.txt"
+shot 1-main
+note "打开正常。对外连接：$(lsof -nP -a -p "$(pid)" -i 2>/dev/null | awk 'NR>1{print $9}' | grep -v 127.0.0.1 | sort -u | xargs)"
+grep -q "从叠号搬" "$shots/tree-main.txt" && fail "公开版出现了搬账号入口"
+
+# 4. 关窗后留在后台，再点图标能回来
+first=$(pid)
+osascript -e 'tell application "System Events" to tell process "yizhuo" to keystroke "w" using command down' || true
+sleep 3
+shot 2-closed
+note "按 ⌘W 后：窗口 $(ui window) 个，进程 $([ "$(pid)" = "$first" ] && echo 还在 || echo 没了)"
+open "$app"; ui text 设置 30 || fail "关掉窗口后打不回来"
+
+# 5. 在软件里更新
+bash scripts/mac-update-test.sh || fail "更新测试没通过"

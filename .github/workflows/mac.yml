@@ -1,0 +1,128 @@
+name: Mac app
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, "claude/mac-*"]
+    tags: ["v*"]
+    paths-ignore: ["**.md", "NOTICE"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ./src-tauri -> target
+          save-if: "true"
+      - run: npm ci
+      - run: npm run tauri -- build --target universal-apple-darwin --bundles app --ci
+      - name: Pack and check
+        run: |
+          v=$(jq -r .version src-tauri/tauri.conf.json)
+          dir=src-tauri/target/universal-apple-darwin/release/bundle/macos
+          app="$dir/一桌.app"
+          bash scripts/mac-pack.sh "$dir" "$v" out
+          (cd out && shasum -a 256 yizhuo_* | tee SHA256-mac.txt)
+          lipo "$app/Contents/MacOS/yizhuo" -verify_arch arm64 x86_64
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign -dvv "$app" 2>&1 | grep -E 'Identifier|Signature|flags'
+          for f in LICENSE.txt NOTICE.txt; do test -f "$app/Contents/Resources/$f"; done
+          find "$app" -type f
+          echo "::notice title=mac package::$(ls -l out | awk '{print $9, $5}' | xargs), min macOS $(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist")"
+      # 同一个软件换成 99.0.0 的版本号，给更新测试当「新版」
+      - name: Pack a pretend newer version
+        run: |
+          cp -R "src-tauri/target/universal-apple-darwin/release/bundle/macos" next-src
+          plutil -replace CFBundleShortVersionString -string 99.0.0 "next-src/一桌.app/Contents/Info.plist"
+          codesign --force --deep --sign - "next-src/一桌.app"
+          bash scripts/mac-pack.sh next-src 99.0.0 next
+          rm next/*.dmg
+      - uses: actions/upload-artifact@v7
+        with:
+          name: yizhuo-mac
+          path: out/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: yizhuo-mac-update-test
+          path: next/*
+          retention-days: 3
+
+  test:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        # 最低支持的系统、Intel 芯片、新系统
+        os: [macos-14, macos-15-intel, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: yizhuo-mac
+          path: out
+      - uses: actions/download-artifact@v7
+        with:
+          name: yizhuo-mac-update-test
+          path: next
+      - run: bash scripts/mac-test.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mac-screenshots-${{ matrix.os }}
+          path: shots/*
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # 只在推 v* 标签时：等 Windows 那边建好发布页，再把 Mac 的文件放上去
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: yizhuo-mac
+          path: out
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          for i in $(seq 80); do
+            if [ "$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null)" = "false" ] &&
+              gh release download "$tag" --pattern latest.json --dir feed --clobber 2>/dev/null; then break; fi
+            [ "$i" = 80 ] && { echo "发布页一直没有建好" >&2; exit 1; }
+            sleep 60
+          done
+          node scripts/add-mac-to-latest.mjs feed/latest.json out/yizhuo_*_mac.app.tar.gz "$tag"
+          gh release upload "$tag" out/* --clobber
+          gh release upload "$tag" feed/latest.json --clobber
