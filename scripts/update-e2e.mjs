@@ -126,7 +126,7 @@ try {
   await ui.shot("3-dialog");
   const pidBefore = pids().join();
   await ui.click("#update-install-btn");
-  await until(async () => (await ui.text(".update-error-box")).includes("没有安装"), "校验不对的提示", 90);
+  await until(async () => /没有安装|not installed/.test(await ui.text(".update-error-box")), "校验不对的提示", 90);
   await ui.shot("4-bad-checksum");
   await sleep(3000);
   check(pids().join() === pidBefore, "校验不对时没有安装，一桌照常开着");
