@@ -8,10 +8,10 @@ Licensed under the Apache License, Version 2.0.
 Based on upstream version 0.9.12, commit 67d5e8c (2026-12-22).
 
 Files changed from the original (Apache-2.0, section 4(b)):
-- src/main.ts, src/i18n.ts, index.html, tsconfig.json: reduced interface, new name, no in-app updates or sponsor content
+- src/main.ts, src/i18n.ts, index.html, tsconfig.json: reduced interface, new name, own update prompt, no sponsor content
 - src/lite.css: new file
 - vite.config.ts, package.json, src-tauri/Cargo.toml, src-tauri/Cargo.lock: version and homepage
-- src-tauri/src/updater.rs: release addresses
+- src-tauri/src/updater.rs: release addresses, required checksum, separate self-use feed
 - src-tauri/tauri.conf.json, src-tauri/src/lib.rs, src-tauri/src/session_manager/mod.rs: new name, app identifier and data folder
 - src-tauri/src/session_manager/group_chat.rs: new groups use relay mode by default
 - src-tauri/icons, public/logos/app-logo.svg: new icon

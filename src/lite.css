@@ -55,3 +55,12 @@
 .lite-need-login { display: flex; align-items: center; gap: 8px; }
 .lite-need-login .group-member-option { flex: 1 1 auto; min-width: 0; opacity: 0.62; }
 .lite-need-login .mini-btn { flex: 0 0 auto; }
+
+/* 有新版时，右上角一个小按钮 */
+.lite-update-pill {
+  height: 28px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--glass-border);
+  background: linear-gradient(90deg, rgba(59, 130, 246, 0.9), rgba(99, 102, 241, 0.9)); color: #fff;
+  font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; font-variant-numeric: tabular-nums;
+}
+.lite-update-pill:hover { filter: brightness(1.06); }
+.lite-about-update { display: flex; align-items: center; gap: 10px; margin: 6px 0; }
