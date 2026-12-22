@@ -12,6 +12,13 @@ const GITHUB_LATEST_API_URL: &str =
   "https://api.github.com/repos/EthanFang8/yizhuo/releases/latest";
 const RELEASES_PAGE_URL: &str =
   "https://github.com/EthanFang8/yizhuo/releases";
+const DOWNLOAD_PATH_PREFIX: &str = "/ethanfang8/yizhuo/releases/download/";
+// 自用版单独一条更新线，免得被公开版盖掉
+const SELF_USE_MANIFEST_URL: &str =
+  "https://github.com/EthanFang8/yizhuo/releases/download/self-use-latest/latest.json";
+fn is_self_use() -> bool {
+  option_env!("YIZHUO_CHANNEL") == Some("self-use")
+}
 const RAW_SERVER_URL: &str = match option_env!("DIEHAO_SERVER_URL") {
   Some(v) => v,
   None => "",
@@ -42,17 +49,6 @@ fn server_thanks_url() -> Option<String> {
   } else {
     None
   }
-}
-
-fn is_allowed_server_host(host: &str) -> bool {
-  let clean = RAW_SERVER_URL.trim();
-  if clean.is_empty() {
-    return false;
-  }
-  Url::parse(clean)
-    .ok()
-    .and_then(|u| u.host_str().map(|h| h.eq_ignore_ascii_case(host)))
-    .unwrap_or(false)
 }
 
 static UPDATE_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
@@ -90,6 +86,7 @@ pub struct UpdateCheckResult {
   pub filename: Option<String>,
   pub size: Option<u64>,
   pub release_page_url: String,
+  pub channel: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -99,6 +96,8 @@ pub struct InstallUpdateRequest {
   pub download_url: String,
   pub sha256: Option<String>,
   pub filename: Option<String>,
+  #[serde(default)]
+  pub download_only: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -202,22 +201,14 @@ fn is_newer_version(current: &str, latest: &str) -> bool {
   c.is_prerelease && !l.is_prerelease
 }
 
-fn is_allowed_github_host(host: &str) -> bool {
-  let lower = host.to_ascii_lowercase();
-  lower == "github.com"
-    || lower.ends_with(".github.com")
-    || lower == "githubusercontent.com"
-    || lower.ends_with(".githubusercontent.com")
-}
-
 fn validate_download_url(raw: &str) -> Result<Url, String> {
   let parsed = Url::parse(raw.trim()).map_err(|_| "无效的更新包下载地址".to_string())?;
-  if parsed.scheme() != "https" && !is_allowed_http_loopback(&parsed) {
-    return Err("仅允许通过 HTTPS 下载更新包".to_string());
-  }
-  let host = parsed.host_str().ok_or_else(|| "更新地址缺少主机名".to_string())?;
-  if !is_allowed_github_host(host) && !is_allowed_server_host(host) {
-    return Err(format!("不支持的更新源主机: {host}"));
+  let from_own_releases = parsed.scheme() == "https"
+    && parsed.host_str() == Some("github.com")
+    && parsed.port().is_none()
+    && parsed.path().to_ascii_lowercase().starts_with(DOWNLOAD_PATH_PREFIX);
+  if !from_own_releases {
+    return Err("更新包不是来自一桌的发布页，没有下载".to_string());
   }
   Ok(parsed)
 }
@@ -325,6 +316,7 @@ fn build_http_client(user_agent: &str, timeout_secs: u64) -> Result<reqwest::Cli
   crate::platform::new_reqwest_client_builder()
     .user_agent(user_agent)
     .connect_timeout(std::time::Duration::from_secs(15))
+    .read_timeout(std::time::Duration::from_secs(30))
     .timeout(std::time::Duration::from_secs(timeout_secs))
     .redirect(reqwest::redirect::Policy::limited(10))
     .build()
@@ -392,13 +384,41 @@ fn manifest_to_update_result(
     release_page_url: manifest
       .release_page_url
       .unwrap_or_else(|| RELEASES_PAGE_URL.to_string()),
+    channel: "public".to_string(),
   })
 }
 
 pub async fn check_for_updates(app: &AppHandle) -> Result<UpdateCheckResult, String> {
+  if !is_self_use() {
+    return check_public_updates(app).await;
+  }
+  let current_version = app.package_info().version.to_string();
+  let user_agent = format!("yizhuo/{current_version}");
+  if let Ok((200..=299, body)) =
+    fetch_text_with_status(app, SELF_USE_MANIFEST_URL, &user_agent, Some("application/json")).await
+  {
+    if let Some(mut res) = serde_json::from_str::<LatestManifest>(&body).ok().and_then(|manifest| {
+      let platform_key = crate::platform::current_platform_name();
+      manifest_to_update_result(app, &current_version, platform_key, manifest)
+    }) {
+      res.channel = "self-use".to_string();
+      return Ok(res);
+    }
+  }
+  // 还没有自用版的安装包时只提示，不给公开版的下载地址
+  let mut res = check_public_updates(app).await?;
+  res.channel = "self-use".to_string();
+  res.download_url = None;
+  res.sha256 = None;
+  res.filename = None;
+  res.size = None;
+  Ok(res)
+}
+
+async fn check_public_updates(app: &AppHandle) -> Result<UpdateCheckResult, String> {
   let current_version = app.package_info().version.to_string();
   let platform_key = crate::platform::current_platform_name();
-  let user_agent = format!("multi-agent-account-manager/{current_version}");
+  let user_agent = format!("yizhuo/{current_version}");
 
   if let Some(srv_url) = server_releases_url() {
     if let Ok((200..=299, body)) =
@@ -439,13 +459,14 @@ pub async fn check_for_updates(app: &AppHandle) -> Result<UpdateCheckResult, Str
       current_version: current_version.clone(),
       latest_version: current_version,
       has_update: false,
-      release_notes: "当前仓库尚未发布任何 GitHub Release 版本。".to_string(),
+      release_notes: String::new(),
       pub_date: None,
       download_url: None,
       sha256: None,
       filename: None,
       size: None,
       release_page_url: RELEASES_PAGE_URL.to_string(),
+      channel: "public".to_string(),
     });
   }
 
@@ -476,6 +497,7 @@ pub async fn check_for_updates(app: &AppHandle) -> Result<UpdateCheckResult, Str
     release_page_url: release
       .html_url
       .unwrap_or_else(|| RELEASES_PAGE_URL.to_string()),
+    channel: "public".to_string(),
   })
 }
 
@@ -508,6 +530,8 @@ async fn download_to_updates_cache(
   filename: &str,
   user_agent: &str,
 ) -> Result<(std::path::PathBuf, u64), String> {
+  let want = extract_sha256_digest(expected_sha256)
+    .ok_or_else(|| "这个新版没有附校验值，没有下载".to_string())?;
   use sha2::{Digest, Sha256};
   use std::io::Write;
   use tauri::Manager;
@@ -520,15 +544,12 @@ async fn download_to_updates_cache(
   std::fs::create_dir_all(&updates_dir).map_err(|e| format!("创建更新目录失败: {e}"))?;
 
   let dest_path = updates_dir.join(filename);
-  let expected_hex = extract_sha256_digest(expected_sha256);
 
-  if let Some(ref want) = expected_hex {
-    if dest_path.is_file() {
-      if let Ok(actual) = compute_file_sha256_hex(&dest_path) {
-        if actual == *want {
-          let len = std::fs::metadata(&dest_path).map(|m| m.len()).unwrap_or(0);
-          return Ok((dest_path, len));
-        }
+  if dest_path.is_file() {
+    if let Ok(actual) = compute_file_sha256_hex(&dest_path) {
+      if actual == want {
+        let len = std::fs::metadata(&dest_path).map(|m| m.len()).unwrap_or(0);
+        return Ok((dest_path, len));
       }
     }
   }
@@ -538,7 +559,7 @@ async fn download_to_updates_cache(
 
   emit_progress(app, "downloading", 0, None, Some(0), "正在连接下载服务器...");
 
-  let client = build_http_client(user_agent, 600)?;
+  let client = build_http_client(user_agent, 1800)?;
   let mut resp = client
     .get(url)
     .send()
@@ -596,11 +617,9 @@ async fn download_to_updates_cache(
   );
 
   let actual_hex = format!("{:x}", hasher.finalize());
-  if let Some(want) = expected_hex {
-    if actual_hex != want {
-      let _ = std::fs::remove_file(&part_path);
-      return Err("更新包 SHA-256 校验失败，请重试".to_string());
-    }
+  if actual_hex != want {
+    let _ = std::fs::remove_file(&part_path);
+    return Err("下载的文件和发布页的校验值对不上，已经删掉，没有安装".to_string());
   }
 
   if dest_path.exists() {
@@ -899,7 +918,7 @@ pub async fn download_and_install_update(
   let validated_url = validate_download_url(&req.download_url)?;
   let _guard = UpdateLockGuard::try_acquire()?;
   let current_version = app.package_info().version.to_string();
-  let user_agent = format!("multi-agent-account-manager/{current_version}");
+  let user_agent = format!("yizhuo/{current_version}");
   let fallback_name = default_filename_for_platform(&req.version, validated_url.as_str());
   let filename = sanitize_filename(req.filename.as_deref(), &fallback_name);
 
@@ -947,6 +966,13 @@ pub async fn download_and_install_update(
         return Err(err);
       }
     };
+
+    if req.download_only {
+      return Ok(InstallUpdateOutcome {
+        status: "downloaded".to_string(),
+        message: "新版已下好".to_string(),
+      });
+    }
 
     #[cfg(target_os = "macos")]
     {

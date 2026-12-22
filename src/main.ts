@@ -4074,6 +4074,7 @@ function scheduleDownloadToastDismiss(): void {
 const updateState: {
   checking: boolean;
   installing: boolean;
+  downloaded: boolean;
   result: UpdateCheckResult | null;
   progress: UpdateProgressEvent | null;
   error: string | null;
@@ -4084,6 +4085,7 @@ const updateState: {
 } = {
   checking: false,
   installing: false,
+  downloaded: false,
   result: null,
   progress: null,
   error: null,
@@ -6122,6 +6124,21 @@ function renderDesktopSplitSocialListCol(
   `;
 }
 
+function updatePillLabel(): string {
+  const percent = updateState.progress?.percent;
+  if (updateState.installing) {
+    return typeof percent === "number" ? t("正在下载 {0}%", percent) : t("正在下载");
+  }
+  return updateState.downloaded
+    ? t("新版已下好")
+    : t("有新版 {0}", updateState.result?.latestVersion ?? "");
+}
+
+function renderUpdatePill(): string {
+  if (!updateState.result?.hasUpdate) return "";
+  return `<button id="check-update-btn" class="lite-update-pill" type="button" title="${tHtml("看看改了什么")}">${escapeHtml(updatePillLabel())}</button>`;
+}
+
 function renderDesktopTopCapsuleBar(state: ManagerSnapshot): string {
   const winControls = renderWindowsCaptionControls(state.platform);
   return `
@@ -6131,6 +6148,7 @@ function renderDesktopTopCapsuleBar(state: ManagerSnapshot): string {
         <span class="glass-topbar-title">${tHtml("一桌")}</span>
       </div>
       <div class="glass-topbar-right">
+        ${renderUpdatePill()}
         <button id="settings-btn" class="glass-icon-pill" title="${tHtml("设置")}" aria-label="${tHtml("设置")}" type="button">${ICON_SETTINGS}</button>
         ${winControls}
       </div>
@@ -9011,20 +9029,22 @@ function formatProgressSummary(evt: UpdateProgressEvent): string {
 }
 
 async function runCheckForUpdates(silent: boolean): Promise<void> {
-  // 一桌：不连叠号的更新源，否则会被更新回叠号
-  if (LITE_NO_UPDATES) return;
   if (updateState.checking || updateState.installing) return;
   updateState.checking = true;
   if (!silent) {
     updateState.error = null;
     updateState.outcomeStatus = null;
     updateState.outcomeMessage = null;
-    if (modal.kind === "update") {
+    if (modal.kind !== "none") {
       rerenderPreservingScroll();
     }
   }
   try {
     const res = await invoke<UpdateCheckResult>("check_for_updates");
+    if (res.latestVersion !== updateState.result?.latestVersion) {
+      updateState.downloaded = false;
+      updateState.error = null;
+    }
     updateState.result = res;
     updateState.error = null;
     updateState.lastCheckedAt = Date.now();
@@ -9058,7 +9078,8 @@ async function maybeAutoCheckForUpdates(): Promise<void> {
 }
 
 async function runDownloadAndInstall(): Promise<void> {
-  if (LITE_NO_UPDATES) return;
+  // 上次没成的话先重查一遍，免得拿着旧的下载地址反复失败
+  if (updateState.error) await runCheckForUpdates(true);
   const res = updateState.result;
   if (!res?.downloadUrl || updateState.checking || updateState.installing) return;
   updateState.installing = true;
@@ -9075,14 +9096,21 @@ async function runDownloadAndInstall(): Promise<void> {
   };
   rerenderPreservingScroll();
   try {
-    const outcome = await invoke<InstallUpdateOutcome>("download_and_install_update", {
-      request: {
-        version: res.latestVersion,
-        downloadUrl: res.downloadUrl,
-        sha256: res.sha256,
-        filename: res.filename,
-      },
-    });
+    const request = {
+      version: res.latestVersion,
+      downloadUrl: res.downloadUrl,
+      sha256: res.sha256,
+      filename: res.filename,
+    };
+    if (!updateState.downloaded) {
+      await invoke<InstallUpdateOutcome>("download_and_install_update", {
+        request: { ...request, downloadOnly: true },
+      });
+      updateState.downloaded = true;
+      // 下载时把窗口关了，就不突然重开，等他再点一次
+      if (modal.kind !== "update") return;
+    }
+    const outcome = await invoke<InstallUpdateOutcome>("download_and_install_update", { request });
     updateState.outcomeStatus = outcome.status;
     updateState.outcomeMessage = outcome.message;
   } catch (err) {
@@ -9095,7 +9123,7 @@ async function runDownloadAndInstall(): Promise<void> {
 
 function isModalCloseBlocked(m: ModalMode): boolean {
   if (m.kind === "none") return false;
-  if (m.kind === "update") return updateState.installing;
+  if (m.kind === "update") return updateState.installing && updateState.downloaded;
   if (
     m.kind === "add" ||
     m.kind === "rename" ||
@@ -9426,55 +9454,44 @@ function currentProvider(state: ManagerSnapshot): ProviderInfo {
   );
 }
 
+function renderAboutUpdateRow(): string {
+  const res = updateState.result;
+  const hint = updateState.checking
+    ? t("正在检查…")
+    : updateState.error
+      ? t("没查到，可能是网络连不上 GitHub，过会儿再试。")
+      : res?.hasUpdate
+        ? t("有新版 {0}。", res.latestVersion)
+        : res
+          ? t("已经是最新版。")
+          : t("打开时会自己查有没有新版。");
+  const btn = res?.hasUpdate
+    ? `<button id="about-open-update-btn" class="btn primary mini-test-btn" type="button">${tHtml("看看并更新")}</button>`
+    : `<button id="about-check-update-btn" class="btn mini-test-btn" type="button" ${updateState.checking ? "disabled" : ""}>${tHtml("检查更新")}</button>`;
+  return `<div class="lite-about-update"><span id="about-update-hint" class="modal-hint">${escapeHtml(hint)}</span>${btn}</div>`;
+}
+
 function renderUpdateModal(): string {
   const res = updateState.result;
-  const curVer = res ? res.currentVersion : "...";
-  const hasUpdate = Boolean(res?.hasUpdate);
-  const title = hasUpdate
-    ? t("发现新版本 v{0}", escapeHtml(res!.latestVersion))
-    : t("检查更新");
-
-  const versionRow = res
-    ? `
-      <div class="update-version-row">
-        <span class="update-version-pill">${tHtml("当前 v{0}", escapeHtml(curVer))}</span>
-        ${
-          hasUpdate
-            ? `<span>→</span><span class="update-version-pill latest">${tHtml("最新 v{0}", escapeHtml(res.latestVersion))}</span>`
-            : ""
-        }
-        ${res.size ? `<span class="update-size-label">${escapeHtml(formatBytes(res.size))}</span>` : ""}
-      </div>
-    `
-    : `<div class="modal-desc">${tHtml("正在连接 GitHub Releases 检查版本信息...")}</div>`;
+  const canInstall = Boolean(res?.hasUpdate && res.downloadUrl && res.sha256);
+  const restarting = updateState.outcomeStatus === "restarting";
+  const busy = updateState.checking || updateState.installing || restarting;
 
   let bodyHtml = "";
-  if (updateState.checking && !res) {
-    bodyHtml = `
-      <div class="update-progress-wrap">
-        <div class="update-progress-track"><div class="update-progress-fill indeterminate"></div></div>
-      </div>
-    `;
-  } else if (res) {
-    const noteText = res.releaseNotes.trim();
-    if (hasUpdate) {
-      bodyHtml += `<div class="update-notes">${escapeHtml(noteText || t("包含稳定性改进与问题修复。"))}</div>`;
-      if (!res.downloadUrl) {
-        bodyHtml += `<div class="modal-desc">${tHtml("当前发布尚未包含本平台自动安装包，请点击「发布页」手动下载。")}</div>`;
-      }
-    } else {
-      bodyHtml += `<div class="modal-desc">${escapeHtml(noteText || t("当前已是最新版本。"))}</div>`;
-    }
+  if (res) {
+    bodyHtml += `<div class="modal-desc">${tHtml("现在是 {0}，新版是 {1}。", escapeHtml(res.currentVersion), escapeHtml(res.latestVersion))}${res.size ? ` ${escapeHtml(formatBytes(res.size))}` : ""}</div>`;
+    bodyHtml += `<div class="update-notes">${escapeHtml(res.releaseNotes.trim() || t("包含稳定性改进与问题修复。"))}</div>`;
+    bodyHtml += `<div class="modal-desc">${
+      canInstall
+        ? tHtml("更新时一桌会关掉再自己打开，账号和聊天都还在。")
+        : res.channel === "self-use"
+          ? tHtml("你用的是自用版，它的安装包要另外拿，不要装公开页上的那个。")
+          : tHtml("这一版要到发布页手动下载。")
+    }</div>`;
   }
 
   const prog = updateState.progress;
-  const showProgress =
-    prog &&
-    prog.stage !== "error" &&
-    (updateState.installing ||
-      updateState.outcomeStatus === "restarting" ||
-      prog.stage === "ready");
-  if (showProgress) {
+  if (prog && prog.stage !== "error" && (updateState.installing || restarting)) {
     lastRenderedUpdateStage = prog.stage;
     const isIndeterminate = prog.percent === null;
     const widthStyle = isIndeterminate ? "" : `style="width:${Math.max(0, Math.min(100, prog.percent!))}%"`;
@@ -9490,47 +9507,25 @@ function renderUpdateModal(): string {
       </div>
     `;
   }
-
-  if (updateState.outcomeMessage) {
-    bodyHtml += `<div class="update-outcome-box">${escapeHtml(tBackend(updateState.outcomeMessage))}</div>`;
-  }
   if (updateState.error) {
-    bodyHtml += `<div class="update-error-box">${escapeHtml(tBackend(updateState.error))}</div>`;
+    bodyHtml += `<div class="update-error-box" role="alert">${tHtml("这次没更新成，现在的版本照常能用。")}<br>${escapeHtml(tBackend(updateState.error))}</div>`;
   }
 
-  const canInstall = hasUpdate && Boolean(res?.downloadUrl);
-  const disablePrimary =
-    updateState.checking ||
-    updateState.installing ||
-    updateState.outcomeStatus === "restarting";
   const primaryBtn = canInstall
-    ? `<button id="update-install-btn" class="btn primary" type="button" ${disablePrimary ? "disabled" : ""}>${
-        updateState.installing
-          ? t("更新中...")
-          : updateState.outcomeStatus === "needs_permission"
-            ? t("已授权，继续安装")
-            : snapshot?.platform === "ios"
-              ? t("前往下载 IPA")
-              : t("立即下载并更新")
+    ? `<button id="update-install-btn" class="btn primary" type="button" ${busy ? "disabled" : ""}>${
+        busy ? tHtml("更新中...") : updateState.error ? tHtml("再试一次") : tHtml("更新并重开")
       }</button>`
-    : `<button id="update-recheck-btn" class="btn primary" type="button" ${disablePrimary ? "disabled" : ""}>${
-        updateState.checking ? t("检查中...") : t("重新检查")
-      }</button>`;
-
-  const pageBtn = res?.releasePageUrl
-    ? `<button id="update-open-page-btn" class="btn" type="button">${tHtml("发布页")}</button>`
-    : "";
+    : res?.channel === "self-use"
+      ? ""
+      : `<button id="update-open-page-btn" class="btn primary" type="button">${tHtml("打开发布页")}</button>`;
 
   return `
     <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
       <div class="modal-card">
-        <div class="modal-title">${title}</div>
-        ${versionRow}
+        <div class="modal-title">${tHtml("一桌有新版")}</div>
         ${bodyHtml}
         <div class="modal-footer">
-          <button id="modal-cancel-btn" class="btn" type="button" ${updateState.installing ? "disabled" : ""}>${tHtml("关闭")}</button>
-          <button id="update-github-btn" class="btn" type="button">GitHub</button>
-          ${pageBtn}
+          <button id="modal-cancel-btn" class="btn" type="button" ${isModalCloseBlocked(modal) || restarting ? "disabled" : ""}>${updateState.installing ? tHtml("先关掉，后台下载") : tHtml("以后再说")}</button>
           ${primaryBtn}
         </div>
       </div>
@@ -10998,6 +10993,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const aboutTabHtml = `
       <div class="setting-field">
         <div class="appearance-title">${tHtml("一桌 {0}（自用版，带搬账号）", __APP_VERSION__)}</div>
+        ${renderAboutUpdateRow()}
         <div class="modal-hint">${tHtml("一桌由开源软件「叠号」精简而来，原作者 ldjx7，按 Apache-2.0 许可证使用。许可证和改动说明在安装目录的 LICENSE.txt 和 NOTICE.txt。")}</div>
         <div class="preset-chips" style="margin-top:8px;">
           <button class="btn mini-test-btn" data-lite-open-url="https://github.com/ldjx7/multi-agent-account-manager" type="button">${tHtml("原项目：叠号")}</button>
@@ -26122,16 +26118,14 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelector("#check-update-btn")?.addEventListener("click", async () => {
     if (modal.kind !== "none") return;
     await setModal({ kind: "update" });
-    const stale =
-      !updateState.result ||
-      (!updateState.result.hasUpdate && Date.now() - updateState.lastCheckedAt > 5 * 60 * 1000);
-    if (stale && !updateState.checking && !updateState.installing) {
-      await runCheckForUpdates(false);
-    }
   });
 
-  document.querySelector("#update-recheck-btn")?.addEventListener("click", async () => {
+  document.querySelector("#about-check-update-btn")?.addEventListener("click", async () => {
     await runCheckForUpdates(false);
+  });
+
+  document.querySelector("#about-open-update-btn")?.addEventListener("click", async () => {
+    await setModal({ kind: "update" });
   });
 
   document.querySelector("#update-install-btn")?.addEventListener("click", async () => {
@@ -31382,6 +31376,8 @@ async function bootstrap(): Promise<void> {
       updateState.error = evt.message;
     }
     if (modal.kind !== "update") {
+      const pillEl = document.querySelector<HTMLElement>(".lite-update-pill");
+      if (pillEl) pillEl.textContent = updatePillLabel();
       return;
     }
     const barEl = document.querySelector<HTMLElement>("#update-progress-bar");

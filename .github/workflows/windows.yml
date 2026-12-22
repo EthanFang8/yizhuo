@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [self-use]
+    tags: ["self-use-v*"]
 
 permissions:
   contents: read
@@ -16,6 +17,8 @@ jobs:
   windows:
     runs-on: windows-2025
     timeout-minutes: 70
+    env:
+      YIZHUO_CHANNEL: self-use
     steps:
       - uses: actions/checkout@v7
         with:
@@ -43,6 +46,13 @@ jobs:
           $hash = (Get-FileHash "out/yizhuo_${v}_self-use_x64-setup.exe" -Algorithm SHA256).Hash.ToLower()
           "$hash  yizhuo_${v}_self-use_x64-setup.exe" | Set-Content out/SHA256.txt
           Write-Output "::notice title=installer::yizhuo_${v}_self-use_x64-setup.exe $((Get-Item out/*.exe).Length) bytes sha256 $hash"
+      - name: Write the update feed
+        shell: pwsh
+        run: |
+          $v = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          node scripts/make-latest-json.mjs "out/yizhuo_${v}_self-use_x64-setup.exe" $v self-use-latest out/latest.json
+          if ($LASTEXITCODE) { exit 1 }
+          Get-Content out/latest.json
       - uses: actions/upload-artifact@v7
         with:
           name: yizhuo-self-use
@@ -96,4 +106,71 @@ jobs:
             Write-Output "::notice title=after upgrade::data kept: $((Get-ChildItem $data -File | ForEach-Object Name) -join ', '); installed: $(($entries | ForEach-Object { "$($_.DisplayName) $($_.DisplayVersion)" }) -join ', ')"
           }
           Stop-Process -Id $p.Id -Force
+      # 同一个安装包换成 99.0.0 的版本号当「新版」，在软件里点一次更新
+      - name: Pack a pretend newer version
+        shell: pwsh
+        run: |
+          '{"version":"99.0.0"}' | Set-Content next.json
+          npm run tauri -- bundle --target x86_64-pc-windows-msvc --bundles nsis --config src-tauri/tauri.desktop.conf.json --config next.json --ci
+          if ($LASTEXITCODE) { exit 1 }
+          New-Item -ItemType Directory next,shots | Out-Null
+          $new = Get-ChildItem src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*99.0.0*-setup.exe | Select-Object -First 1
+          Copy-Item $new.FullName next/yizhuo_99.0.0_x64-setup.exe
+          node scripts/make-latest-json.mjs next/yizhuo_99.0.0_x64-setup.exe 99.0.0 v99.0.0 next/latest.json
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Update from inside the app
+        shell: pwsh
+        timeout-minutes: 10
+        env:
+          SHOT_DIR: shots
+        run: |
+          $ssl = "C:/Program Files/Git/usr/bin/openssl.exe"
+          Set-Content next/leaf.ext "subjectAltName=DNS:github.com,DNS:api.github.com`nbasicConstraints=critical,CA:FALSE`nextendedKeyUsage=serverAuth"
+          & $ssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=yizhuo update test" -addext "basicConstraints=critical,CA:TRUE" -keyout next/ca.key -out next/ca.pem 2>$null
+          & $ssl req -newkey rsa:2048 -nodes -subj "/CN=github.com" -keyout next/leaf.key -out next/leaf.csr 2>$null
+          & $ssl x509 -req -in next/leaf.csr -CA next/ca.pem -CAkey next/ca.key -CAcreateserial -days 2 -extfile next/leaf.ext -out next/leaf.pem 2>$null
+          $ca = Import-Certificate -FilePath next/ca.pem -CertStoreLocation Cert:/LocalMachine/Root
+          $hosts = "$env:SystemRoot/System32/drivers/etc/hosts"
+          $saved = Get-Content $hosts -Raw
+          try {
+            Add-Content $hosts "`n127.0.0.1 github.com api.github.com"
+            Clear-DnsClientCache
+            $dir = Get-ChildItem "$env:LOCALAPPDATA","$env:ProgramFiles" -Directory | Where-Object { Test-Path (Join-Path $_.FullName "yizhuo.exe") } | Select-Object -First 1
+            node scripts/update-e2e.mjs (Join-Path $dir.FullName "yizhuo.exe") next/yizhuo_99.0.0_x64-setup.exe next/latest.json next/leaf.pem next/leaf.key
+            $code = $LASTEXITCODE
+          } finally {
+            Set-Content $hosts $saved
+            Remove-Item $ca.PSPath
+            Clear-DnsClientCache
+          }
+          exit $code
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: update-test-screenshots
+          path: shots/*
+          retention-days: 7
+          if-no-files-found: ignore
 
+  release:
+    if: startsWith(github.ref, 'refs/tags/self-use-v')
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: yizhuo-self-use
+          path: out
+      # 自用版固定放在 self-use-latest 这一页，不占「最新版」的位置
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="自用版 ${GITHUB_REF_NAME#self-use-v}，带搬账号入口，只给自己更新用。一般请下载最新的公开版。"
+          gh release view self-use-latest >/dev/null 2>&1 || gh release create self-use-latest --target self-use --title "一桌 自用版" --notes "$notes" --prerelease --latest=false
+          gh release upload self-use-latest out/* --clobber
+          gh release edit self-use-latest --notes "$notes" --prerelease
