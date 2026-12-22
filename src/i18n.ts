@@ -1,4 +1,5 @@
 import { english } from "./locales/en";
+import { backendEnglish } from "./locales/en-backend";
 import { characters, sentences, words } from "./locales/zh-TW";
 
 export type AppLanguage = "zh-CN" | "zh-TW" | "en";
@@ -454,12 +455,15 @@ const BACKEND_PATTERN_RULES: ReadonlyArray<readonly [RegExp, (...args: string[])
   [/^(.+?)\s*积分$/, (_, n) => `${n} credits`],
   [/^Credits 余额\s*(.+)$/, (_, bal) => `Credits: ${bal}`],
   [/^当前\s*(.+?)\s*\/\s*(.+)$/, (_, cur, max) => `${cur} / ${max}`],
+  [/^今天\s*(\d[\d:]*)$/, (_, tm) => `today ${tm}`],
+  [/^明天\s*(\d[\d:]*)$/, (_, tm) => `tomorrow ${tm}`],
+  [/^(\d{1,2})月(\d{1,2})日(?:\s*([0-9:]+))?$/, (_, m, d, tm) => (tm ? `${m}/${d} ${tm}` : `${m}/${d}`)],
   [/^今天\s*(.+?)\s*重置$/, (_, tm) => `Resets today ${tm}`],
   [/^明天\s*(.+?)\s*重置$/, (_, tm) => `Resets tomorrow ${tm}`],
   [/^(?:将在\s*)?(\d{4})年(\d{1,2})月(\d{1,2})日(?:\s*([0-9:]+))?\s*重置$/, (_, y, m, d, tm) => (tm ? `Resets ${y}-${m}-${d} ${tm}` : `Resets ${y}-${m}-${d}`)],
   [/^(?:将在\s*)?(\d{1,2})月(\d{1,2})日(?:\s*([0-9:]+))?\s*重置$/, (_, m, d, tm) => (tm ? `Resets ${m}/${d} ${tm}` : `Resets ${m}/${d}`)],
-  [/^(?:每周限额将在|周限额重置时间[:：]?|将在)\s*(.+?)\s*重置$/, (_, val) => `Resets ${val}`],
-  [/^(?:每周限额将在|周限额重置时间[:：]?|将在)\s*(.+)$/, (_, val) => `Resets ${val}`],
+  [/^(?:每周限额将在|周限额重置时间[:：]?|将在)\s*(.+?)\s*重置$/, (_, val) => `Resets ${tBackend(val)}`],
+  [/^(?:每周限额将在|周限额重置时间[:：]?|将在)\s*(.+)$/, (_, val) => `Resets ${tBackend(val)}`],
   [/^约\s*(\d+)\s*天后重置$/, (_, d) => `Resets in ~${d}d`],
   [/^约\s*(\d+)\s*小时\s*(\d+)\s*分\s*后重置$/, (_, h, m) => `Resets in ~${h}h ${m}m`],
   [/^约\s*(\d+)\s*小时后重置$/, (_, h) => `Resets in ~${h}h`],
@@ -563,6 +567,20 @@ const BACKEND_PATTERN_RULES: ReadonlyArray<readonly [RegExp, (...args: string[])
   [/^已将\s*(\d+)\s*个账号切回网页端模式$/, (_, n) => `Switched ${n} accounts back to web view mode`],
 ];
 
+// 带 {0} 的句子变成匹配规则。以 HTTP 状态码结尾的，后面常再跟一段原因
+const BACKEND_TEMPLATES = Object.entries(backendEnglish)
+  .filter(([source]) => source.includes("{0}"))
+  .map(([source, message]) => {
+    const order: number[] = [];
+    const body = source.split(/\{(\d+)\}/).map((part, i) => {
+      if (i % 2 === 0) return part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      order.push(Number(part));
+      return source.includes(`HTTP {${part}}`) ? "(\\d+)" : "([\\s\\S]+?)";
+    }).join("");
+    const tail = /HTTP \{\d+\}\)?$/.test(source) ? "(?:[:：]\\s*([\\s\\S]+))?" : "";
+    return [new RegExp(`^${body}${tail}$`), order, message] as const;
+  });
+
 export function tBackend(source: string): string {
   if (language === "zh-CN" || !source || !CJK_RE.test(source)) {
     return source;
@@ -578,6 +596,18 @@ export function tBackend(source: string): string {
   }
   if (Object.hasOwn(BACKEND_EXACT_EN, trimmed)) {
     return BACKEND_EXACT_EN[trimmed];
+  }
+  if (Object.hasOwn(backendEnglish, trimmed)) {
+    return backendEnglish[trimmed];
+  }
+  for (const [re, order, message] of BACKEND_TEMPLATES) {
+    const match = trimmed.match(re);
+    if (match) {
+      const values: string[] = [];
+      order.forEach((slot, i) => (values[slot] = tBackend(match[i + 1])));
+      const detail = match[order.length + 1];
+      return interpolate(message, values) + (detail ? `: ${tBackend(detail)}` : "");
+    }
   }
   for (const [re, formatter] of BACKEND_PATTERN_RULES) {
     const match = trimmed.match(re);
