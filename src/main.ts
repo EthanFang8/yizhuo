@@ -10963,6 +10963,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           <option value="en" lang="en" ${getLanguage() === "en" ? "selected" : ""}>English</option>
         </select>
       </label>
+      ${!isMobile ? `
       <div class="appearance-section">
         <div class="appearance-row-head">
           <div>
@@ -10975,6 +10976,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           </div>
         </div>
       </div>
+      ` : ""}
       ${!isMobile ? `
       <label class="setting-row" for="modal-tray-checkbox">
         <span class="setting-label">${tHtml("关闭主窗口时最小化到系统托盘")}</span>
@@ -12173,7 +12175,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           ${!creating && (currentAcc?.providerId === "hark" || currentAcc?.providerId === "muse") ? `
             <label class="modal-check-row">
               <input id="modal-lightweight-toggle" class="setting-checkbox" type="checkbox" ${modal.lightweightChat ? "checked" : ""} ${saving ? "disabled" : ""} />
-              <span>${tHtml("原生轻量单聊模式（直接用协议卡片对话并释放右侧 WebView 内存；遇到授权确认或复杂网页操作时可随时切回网页端）")}</span>
+              <span>${liteMobileAccount ? tHtml("用简洁的聊天界面，不打开网页。要在网页上审批时再关掉") : tHtml("原生轻量单聊模式（直接用协议卡片对话并释放右侧 WebView 内存；遇到授权确认或复杂网页操作时可随时切回网页端）")}</span>
             </label>
           ` : ""}
           ${cookieInfo ? `<div class="cookie-detail-box ${cookieInfo.tone}" title="${escapeHtml(cookieInfo.tooltip)}"><span class="cookie-expiry-dot"></span><span>${escapeHtml(cookieInfo.detailText)}</span></div>` : ""}

@@ -96,11 +96,14 @@
 .lite-mobile .group-bubble.user .msg-mention { background: rgba(255, 255, 255, 0.2); }
 
 .lite-mobile .wx-group-composer { position: relative; padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px)); }
-.lite-mobile .wx-composer-toolbar { padding: 0 0 8px; gap: 8px; }
+.lite-mobile .wx-composer-toolbar { padding: 0 0 8px; gap: 8px; flex-wrap: nowrap; }
+.lite-mobile .lite-target-hint { flex: 1 1 0; }
+/* 上面那条进度里已经有停止 */
+.lite-mobile .wx-composer-toolbar .wx-toolbar-stop-wrap { display: none; }
 .lite-mobile .wx-toolbar-left { min-width: 0; flex: 1 1 auto; flex-wrap: nowrap; }
 .lite-mobile .wx-toolbar-chip { min-height: 34px; padding: 0 12px; border-radius: 12px; font-size: 13px; white-space: nowrap; max-width: 40vw; overflow: hidden; text-overflow: ellipsis; }
 .lite-mobile .wx-target-popover {
-  left: 12px; right: 12px; width: auto; max-width: none; border-radius: 18px;
+  margin: 0 0 8px; padding: 12px; border-radius: 18px;
   background: rgba(250, 251, 255, 0.97);
 }
 :root[data-theme="dark"] .lite-mobile .wx-target-popover { background: rgba(32, 36, 48, 0.97); }
