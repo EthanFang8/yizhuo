@@ -16,7 +16,9 @@ const DOWNLOAD_PATH_PREFIX: &str = "/ethanfang8/yizhuo/releases/download/";
 // 自用版单独一条更新线，免得被公开版盖掉
 const SELF_USE_MANIFEST_URL: &str =
   "https://github.com/EthanFang8/yizhuo/releases/download/self-use/latest.json";
-const IS_SELF_USE: bool = matches!(option_env!("YIZHUO_CHANNEL"), Some("self-use"));
+fn is_self_use() -> bool {
+  option_env!("YIZHUO_CHANNEL") == Some("self-use")
+}
 const RAW_SERVER_URL: &str = match option_env!("DIEHAO_SERVER_URL") {
   Some(v) => v,
   None => "",
@@ -387,7 +389,7 @@ fn manifest_to_update_result(
 }
 
 pub async fn check_for_updates(app: &AppHandle) -> Result<UpdateCheckResult, String> {
-  if !IS_SELF_USE {
+  if !is_self_use() {
     return check_public_updates(app).await;
   }
   let current_version = app.package_info().version.to_string();
