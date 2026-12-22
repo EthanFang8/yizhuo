@@ -1,17 +1,35 @@
 import { english } from "./locales/en";
+import { characters, sentences, words } from "./locales/zh-TW";
 
-export type AppLanguage = "zh-CN" | "en";
+export type AppLanguage = "zh-CN" | "zh-TW" | "en";
 
 const LANGUAGE_STORAGE_KEY = "maam_language";
 const translations: Readonly<Record<string, string>> = english;
 
+export function isAppLanguage(value: unknown): value is AppLanguage {
+  return value === "zh-CN" || value === "zh-TW" || value === "en";
+}
+
+// zh-Hans 一律简体，哪怕地区是台湾或香港
+export function detectLanguage(systemLanguage: string): AppLanguage {
+  if (!/^zh(?:-|$)/i.test(systemLanguage)) return "en";
+  if (/-hans\b/i.test(systemLanguage)) return "zh-CN";
+  return /-(?:hant|tw|hk|mo)\b/i.test(systemLanguage) ? "zh-TW" : "zh-CN";
+}
+
 function loadLanguage(): AppLanguage {
   try {
     const saved = localStorage.getItem(LANGUAGE_STORAGE_KEY);
-    if (saved === "zh-CN" || saved === "en") return saved;
+    if (isAppLanguage(saved)) return saved;
+    const detected = detectLanguage(navigator.language);
+    if (detected !== "zh-TW") return detected;
+    // 更新前就在用的人看惯了简体，只有第一次打开的人才默认繁体
+    const initial = localStorage.length > 0 ? "zh-CN" : "zh-TW";
+    localStorage.setItem(LANGUAGE_STORAGE_KEY, initial);
+    return initial;
   } catch {
   }
-  return /^zh(?:-|$)/i.test(navigator.language) ? "zh-CN" : "en";
+  return detectLanguage(navigator.language);
 }
 
 let language = loadLanguage();
@@ -32,6 +50,29 @@ export function setLanguage(next: AppLanguage): void {
   }
 }
 
+const traditionalChars = new Map(
+  characters.split(/\s+/).filter(Boolean).map((pair) => [pair[0], pair[1]] as const)
+);
+const wordRe = new RegExp(
+  Object.keys(words)
+    .sort((a, b) => b.length - a.length)
+    .map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    .join("|") + "|[\\u3400-\\u9fff]",
+  "g"
+);
+const traditionalCache = new Map<string, string>();
+
+export function toTraditional(source: string): string {
+  const cached = traditionalCache.get(source);
+  if (cached !== undefined) return cached;
+  const result = Object.hasOwn(sentences, source)
+    ? sentences[source]
+    : source.replace(wordRe, (hit) => words[hit] ?? traditionalChars.get(hit) ?? hit);
+  if (traditionalCache.size > 5000) traditionalCache.clear();
+  traditionalCache.set(source, result);
+  return result;
+}
+
 export function escapeHtml(value: string): string {
   return value
     .replace(/&/g, "&amp;")
@@ -50,17 +91,24 @@ function interpolate(message: string, values: MessageValue[]): string {
   );
 }
 
+function translate(source: string): string {
+  if (language === "zh-TW") return toTraditional(source);
+  return language === "en" && Object.hasOwn(translations, source) ? translations[source] : source;
+}
+
+// 填进 {0} 的内容（名字、路径）不参与翻译
 export function t(source: string, ...values: MessageValue[]): string {
-  const message = language === "en" && Object.hasOwn(translations, source) ? translations[source] : source;
-  return interpolate(message, values);
+  return interpolate(translate(source), values);
 }
 
 export function tHtml(source: string, ...values: MessageValue[]): string {
-  const message = language === "en" && Object.hasOwn(translations, source) ? escapeHtml(translations[source]) : source;
-  return interpolate(message, values);
+  const message = translate(source);
+  return interpolate(language === "en" && message !== source ? escapeHtml(message) : message, values);
 }
 
 const CJK_RE = /[\u4e00-\u9fff]/;
+// 后端拼好的整句里，「」里的名字、文件路径和网址照原样留着
+const NAME_OR_PATH_RE = /(「[^」]*」|[A-Za-z]:[\\/][^\n，。；]*|https?:\/\/[^\s，。；]+)/;
 
 const BACKEND_EXACT_EN: Readonly<Record<string, string>> = {
   "每日上限": "Daily limit",
@@ -516,10 +564,15 @@ const BACKEND_PATTERN_RULES: ReadonlyArray<readonly [RegExp, (...args: string[])
 ];
 
 export function tBackend(source: string): string {
-  if (language !== "en" || !source || !CJK_RE.test(source)) {
+  if (language === "zh-CN" || !source || !CJK_RE.test(source)) {
     return source;
   }
   const trimmed = source.trim();
+  if (language === "zh-TW") {
+    return Object.hasOwn(translations, trimmed) || Object.hasOwn(BACKEND_EXACT_EN, trimmed)
+      ? toTraditional(source)
+      : source.split(NAME_OR_PATH_RE).map((part, i) => (i % 2 ? part : toTraditional(part))).join("");
+  }
   if (Object.hasOwn(translations, trimmed)) {
     return translations[trimmed];
   }

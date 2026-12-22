@@ -1,0 +1,32 @@
+name: tmp languages
+on:
+  push:
+    branches: [claude/languages-thjg1d]
+permissions:
+  contents: read
+concurrency:
+  group: tmp-lang
+  cancel-in-progress: true
+jobs:
+  ui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: sudo apt-get install -y fonts-noto-cjk >/dev/null
+      - run: node .tmp-ui/shots.mjs > shots.log 2>&1; tail -c 200 shots.log; mv shots.log shots/
+        timeout-minutes: 18
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: shots
+          path: shots/*
+          retention-days: 3

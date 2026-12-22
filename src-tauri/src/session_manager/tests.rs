@@ -226,6 +226,10 @@
       SessionManager::parse_at_mentions("@all 总结", &members),
       (true, vec![])
     );
+    assert_eq!(
+      SessionManager::parse_at_mentions("請 @全體成員 給出結論", &members),
+      (true, vec![])
+    );
 
     let dup_muse = AccountKey {
       provider_id: ProviderId::muse(),

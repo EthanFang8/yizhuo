@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { escapeHtml, getLanguage, setLanguage, t, tBackend, tHtml } from "./i18n";
+import { escapeHtml, getLanguage, isAppLanguage, setLanguage, t, tBackend, tHtml } from "./i18n";
 
 function localizeProviderName(prov: Pick<ProviderInfo, "name"> | null | undefined): string {
   const raw = prov?.name ?? "";
@@ -9476,7 +9476,7 @@ function renderUpdateModal(): string {
   let bodyHtml = "";
   if (res) {
     bodyHtml += `<div class="modal-desc">${tHtml("现在是 {0}，新版是 {1}。", escapeHtml(res.currentVersion), escapeHtml(res.latestVersion))}${res.size ? ` ${escapeHtml(formatBytes(res.size))}` : ""}</div>`;
-    bodyHtml += `<div class="update-notes">${escapeHtml(res.releaseNotes.trim() || t("包含稳定性改进与问题修复。"))}</div>`;
+    bodyHtml += `<div class="update-notes">${escapeHtml(tBackend(res.releaseNotes.trim()) || t("包含稳定性改进与问题修复。"))}</div>`;
     bodyHtml += `<div class="modal-desc">${
       canInstall
         ? tHtml("更新时一桌会关掉再自己打开，账号和聊天都还在。")
@@ -10726,6 +10726,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         <span class="setting-label">${tHtml("界面语言")}</span>
         <select id="modal-language-select" class="modal-input setting-select">
           <option value="zh-CN" lang="zh-CN" ${getLanguage() === "zh-CN" ? "selected" : ""}>简体中文</option>
+          <option value="zh-TW" lang="zh-TW" ${getLanguage() === "zh-TW" ? "selected" : ""}>繁體中文</option>
           <option value="en" lang="en" ${getLanguage() === "en" ? "selected" : ""}>English</option>
         </select>
       </label>
@@ -16842,7 +16843,7 @@ function isAsciiWordChar(ch: string | undefined): boolean {
   return Boolean(ch && /^[A-Za-z0-9_]$/.test(ch));
 }
 
-const ALL_MENTION_KEYWORDS = ["全体成员", "所有人", "全体", "all"];
+const ALL_MENTION_KEYWORDS = ["全体成员", "全體成員", "所有人", "全体", "全體", "all"];
 
 function memberProviderTag(providerId: string): string {
   if (providerId === "muse") return "Muse";
@@ -22461,7 +22462,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           {
             label: t("全体成员"),
             sub: t("每个号都会回答，都耗额度"),
-            insert: getLanguage() === "en" ? "all" : "全体成员",
+            insert: getLanguage() === "en" ? "all" : t("全体成员"),
           },
           ...groupByMemberCategory(
             state,
@@ -23016,7 +23017,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   document.querySelector<HTMLSelectElement>("#modal-language-select")?.addEventListener("change", (event) => {
     const value = (event.currentTarget as HTMLSelectElement).value;
-    if (value !== "zh-CN" && value !== "en") return;
+    if (!isAppLanguage(value)) return;
     setLanguage(value);
     void syncNativeLanguage();
     rerenderPreservingScroll();

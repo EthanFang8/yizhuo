@@ -1,5 +1,8 @@
 use super::*;
 
+// 长的在前，匹配时先比长的
+const ALL_MEMBERS: [&str; 5] = ["全体成员", "全體成員", "所有人", "全体", "全體"];
+
 impl SessionManager {
   pub(crate) fn normalize_group_member_key(raw: &AccountKey) -> Option<AccountKey> {
     if raw.provider_id.is_cue() {
@@ -120,9 +123,12 @@ impl SessionManager {
   pub(super) fn set_group_window_title(app: &AppHandle, group_name: Option<&str>) {
     #[cfg(desktop)]
     if let Some(main_win) = app.get_window("main") {
+      let label = app
+        .try_state::<Arc<SessionManager>>()
+        .map_or("群聊", |mgr| mgr.notification_text("群聊", "Group chat"));
       let title = match group_name {
-        Some(name) if !name.trim().is_empty() => format!("{APP_TITLE} · 群聊 · {}", name.trim()),
-        _ => format!("{APP_TITLE} · 群聊"),
+        Some(name) if !name.trim().is_empty() => format!("{APP_TITLE} · {label} · {}", name.trim()),
+        _ => format!("{APP_TITLE} · {label}"),
       };
       let _ = main_win.set_title(&title);
     }
@@ -257,9 +263,7 @@ impl SessionManager {
         if let Some(close_rel) = after[open_len..].find(close_ch) {
           let inner = &after[open_len..open_len + close_rel];
           if !inner.is_empty() && inner.chars().count() <= 80 && !inner.contains('\n') {
-            if inner == "全体成员"
-              || inner == "全体"
-              || inner == "所有人"
+            if ALL_MEMBERS.contains(&inner)
               || inner.eq_ignore_ascii_case("all")
             {
               return (true, Vec::new());
@@ -276,10 +280,7 @@ impl SessionManager {
           }
         }
       }
-      if after.starts_with("全体成员")
-        || after.starts_with("全体")
-        || after.starts_with("所有人")
-      {
+      if ALL_MEMBERS.iter().any(|kw| after.starts_with(kw)) {
         return (true, Vec::new());
       }
       if let Some(end) = Self::starts_with_ignore_case(after, "all") {
@@ -360,9 +361,7 @@ impl SessionManager {
         if let Some(close_rel) = after[open_len..].find(close_ch) {
           let inner = &after[open_len..open_len + close_rel];
           if !inner.is_empty() && inner.chars().count() <= 80 && !inner.contains('\n') {
-            let is_known = inner == "全体成员"
-              || inner == "所有人"
-              || inner == "全体"
+            let is_known = ALL_MEMBERS.contains(&inner)
               || inner.eq_ignore_ascii_case("all")
               || sorted_aliases.iter().any(|alias| inner.eq_ignore_ascii_case(alias));
             if is_known {
@@ -372,7 +371,7 @@ impl SessionManager {
         }
       }
       if matched_len.is_none() {
-        for kw in ["全体成员", "所有人", "全体"] {
+        for kw in ALL_MEMBERS {
           if after.starts_with(kw) {
             matched_len = Some(kw.len());
             break;
