@@ -14,16 +14,17 @@ Files changed from the original (Apache-2.0, section 4(b)):
 - src/lite.css: new file
 - vite.config.ts, package.json, src-tauri/Cargo.toml, src-tauri/Cargo.lock: version and homepage
 - src-tauri/src/updater.rs: release addresses, required checksum, separate self-use feed
+- src-tauri/src/updater.rs (macOS): reopens the old version when an update cannot be installed
 - src-tauri/tauri.conf.json, src-tauri/src/lib.rs, src-tauri/src/session_manager/mod.rs: new name, app identifier and data folder
 - src-tauri/src/session_manager/group_chat.rs: new groups use relay mode by default; Claude answers only when mentioned
 - src-tauri/src/claude_code.rs: new file, chat-only Claude member
 - src-tauri/src/group_transport.rs, src-tauri/src/session_manager/group_execution.rs, src-tauri/src/session_manager/tests.rs: Claude member
 - src-tauri/icons, public/logos/app-logo.svg: new icon
 - .github: replaced
-- docs/release-notes.md: new file
+- docs/, scripts/mac-*, scripts/fake-release.mjs, scripts/add-mac-to-latest.mjs: new files
 - README.md: rewritten
 - Removed: website, screenshots, community and sponsor images, sync servers and relay worker
-- The Windows installer no longer includes sing-box
+- The Windows and macOS packages do not include sing-box
 
 The Simplified to Traditional character table in src/locales/zh-TW.ts is derived from
 OpenCC (https://github.com/BYVoid/OpenCC), Licensed under the Apache License, Version 2.0.
