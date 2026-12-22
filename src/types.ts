@@ -850,6 +850,7 @@ export interface UpdateCheckResult {
   filename: string | null;
   size: number | null;
   releasePageUrl: string;
+  channel: string;
 }
 
 export interface UpdateProgressEvent {
