@@ -8,7 +8,7 @@ on:
         required: false
         default: ""
   push:
-    branches: [main, "claude/mac-*"]
+    branches: [main]
     tags: ["v*"]
     paths-ignore: ["**.md", "NOTICE"]
 
