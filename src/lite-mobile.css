@@ -130,3 +130,9 @@
 
 /* 一个成员的主聊天 */
 .lite-mobile .cue-direct-actions .wx-hdr-btn, .lite-mobile .cue-direct-actions .btn { min-height: 36px; }
+.lite-mobile .appearance-seg-btn { white-space: nowrap; }
+.lite-mobile .group-chat-stage, .lite-mobile .wx-mob-group-header { background: transparent; }
+/* 点一下气泡才出现的引用、复制按钮：放在气泡下面，不挤出屏幕 */
+.lite-mobile .group-bubble .group-save-ctx-wrap { top: calc(100% + 2px); bottom: auto; left: 0; right: auto; padding: 0; }
+.lite-mobile .group-bubble.user .group-save-ctx-wrap { left: auto; right: 0; }
+.lite-mobile .group-save-ctx-wrap .group-pin-icon-btn { width: 36px; height: 36px; }
