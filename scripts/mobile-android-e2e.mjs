@@ -108,6 +108,16 @@ try {
     const l = await fetch("http://127.0.0.1:9444/json").then((r) => r.json()).catch(() => []);
     console.log(p, "页面", l.map((x) => { try { return new URL(x.url).host; } catch { return "?"; } }).join(", "));
     console.log(p, "主界面", await text());
+    if (p === "dot" && (await js("Boolean(document.querySelector('#dot-browser-login-btn'))"))) {
+      await click("#dot-browser-login-btn");
+      await sleep(15000);
+      shot(`c-${p}-4-browser`);
+      console.log(p, "点登录后", sh("dumpsys activity activities | grep -m1 topResumedActivity"));
+      if (/MainActivity/.test(sh("dumpsys activity activities | grep -m1 topResumedActivity"))) fail("ChatGPT 的登录网页没打开");
+      sh(`am start -n ${PKG}/.MainActivity`);
+      await sleep(3000);
+      if (await js("Boolean(document.querySelector('#dot-cancel-waiting-btn'))")) await click("#dot-cancel-waiting-btn");
+    }
     for (let i = 0; i < 4 && !(await js("Boolean(document.querySelector('.lm-header')) && !document.querySelector('.modal-card')") && /MainActivity/.test(sh("dumpsys activity activities | grep -m1 topResumedActivity"))); i++) await back();
     if (!pid()) { fail(`${p} 之后软件退出了`); start(); await sleep(15000); }
     crashes(p);
