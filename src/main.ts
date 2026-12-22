@@ -2995,7 +2995,7 @@ function isLiteProviderId(id: string): boolean {
   return LITE_PROVIDER_IDS.has(id);
 }
 
-type LiteRowStatus = { text: string; tone: "wait" | "warn" | "muted" | "" };
+type LiteRowStatus = { text: string; sub?: string; title?: string; tone: "wait" | "warn" | "muted" | "" };
 
 function liteCountWaiting(group: GroupChatRecord): number {
   return new Set(
@@ -3003,6 +3003,21 @@ function liteCountWaiting(group: GroupChatRecord): number {
       .filter((m) => m.status === "waiting_approval" && m.sender)
       .map((m) => `${m.sender!.providerId}:${m.sender!.uuid}`)
   ).size;
+}
+
+// Muse 另外买的或送的额度。Muse 没标明余额的单位，所以列表里只写剩余百分比。
+function liteExtraQuota(acc: AccountRecord, depleted: boolean): { text: string; title: string } | null {
+  const d = acc.quotaDetail;
+  if (acc.providerId !== "muse" || !d || depleted) return null;
+  const used = typeof d.extraUsedPercent === "number" ? d.extraUsedPercent : null;
+  if (used === null && !d.extraLabel && !d.extraValue) return null;
+  const title = [d.extraLabel || t("额外额度"), d.extraValue, d.extraSubtext]
+    .filter((x): x is string => Boolean(x))
+    .map((x) => tBackend(x))
+    .join("\n");
+  const text =
+    used === null ? t("有额外额度") : t("额外剩 {0}%", Math.max(0, Math.min(100, 100 - Math.round(used))));
+  return { text, title };
 }
 
 function liteAccountStatus(state: ManagerSnapshot, acc: AccountRecord): LiteRowStatus {
@@ -3020,11 +3035,22 @@ function liteAccountStatus(state: ManagerSnapshot, acc: AccountRecord): LiteRowS
   if (presence.state === "offline" || acc.authState !== "authenticated") {
     return { text: t("要登录"), tone: "warn" };
   }
-  const quota = buildSidebarQuotaSummary(acc, presence, resolveQuotaState(acc));
+  const quotaState = resolveQuotaState(acc);
   if (presence.state === "limited") return { text: t("额度用完"), tone: "warn" };
-  if (quota && typeof quota.barPct === "number") {
-    return { text: t("已用 {0}%", Math.round(quota.barPct)), tone: "muted" };
+  const extra = liteExtraQuota(acc, quotaState.extraDepleted);
+  if (extra && quotaState.status === "extra") {
+    return { text: t("基础用完"), sub: extra.text, title: extra.title, tone: "muted" };
   }
+  const quota = buildSidebarQuotaSummary(acc, presence, quotaState);
+  if (quota && typeof quota.barPct === "number") {
+    return {
+      text: t("已用 {0}%", Math.round(quota.barPct)),
+      sub: extra?.text,
+      title: extra?.title,
+      tone: "muted",
+    };
+  }
+  if (extra) return { text: extra.text, title: extra.title, tone: "muted" };
   return { text: "", tone: "" };
 }
 
@@ -6421,7 +6447,10 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
               <span class="wx-chat-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
               ${(() => {
                 const st = liteAccountStatus(state, acc);
-                return st.text ? `<span class="lite-row-status ${st.tone}">${escapeHtml(st.text)}</span>` : "";
+                if (!st.text) return "";
+                const title = st.title ? ` title="${escapeHtml(st.title)}"` : "";
+                const sub = st.sub ? `<span class="lite-row-extra">${escapeHtml(st.sub)}</span>` : "";
+                return `<span class="lite-row-status ${st.tone}"${title}>${escapeHtml(st.text)}${sub}</span>`;
               })()}
             </div>
           </div>

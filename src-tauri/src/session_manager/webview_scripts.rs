@@ -840,7 +840,9 @@ pub(super) const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
       let extraValue = null;
       let extraSubtext = null;
       let extraUsedPercent = null;
-      if (topupVal || (typeof topupTot === 'number' && topupTot > 0)) {
+      const hasTot = typeof topupTot === 'number' && topupTot > 0;
+      const hasBal = typeof topupBal === 'number';
+      if (topupVal || hasTot || (hasBal && topupBal > 0)) {
         extraLabel = (typeof s.topupRowLabel === 'string' && s.topupRowLabel.trim())
           || (typeof s.topup_row_label === 'string' && s.topup_row_label.trim())
           || '额外的使用额度';
@@ -848,7 +850,7 @@ pub(super) const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
           extraUsedPercent = Math.max(0, Math.min(100, Math.round(((topupTot - topupBal) / topupTot) * 100)));
         }
         extraValue = topupVal || (extraUsedPercent !== null ? ('已使用 ' + extraUsedPercent + '%') : null);
-        extraSubtext = '从不过期';
+        extraSubtext = (hasBal ? ('余额 ' + topupBal + (hasTot ? (' / 总量 ' + topupTot) : '') + '（Muse 没标明单位） · ') : '') + '从不过期';
       }
       return {
         planLabel,

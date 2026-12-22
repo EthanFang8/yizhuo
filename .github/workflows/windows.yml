@@ -49,6 +49,25 @@ jobs:
           retention-days: 7
           path: out/*
           if-no-files-found: error
+      - name: Install the last published version first
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $rel = gh api "repos/$env:GITHUB_REPOSITORY/releases" | ConvertFrom-Json | Where-Object { $_.assets.name -like "*-setup.exe" -and $_.tag_name -ne $env:GITHUB_REF_NAME } | Select-Object -First 1
+          if (-not $rel) { Write-Output "::notice title=upgrade::no earlier release"; exit 0 }
+          gh release download $rel.tag_name --pattern "*-setup.exe" --dir old
+          $old = Get-ChildItem old/*-setup.exe | Select-Object -First 1
+          Start-Process $old.FullName -ArgumentList "/S" -Wait
+          $app = Get-ChildItem "$env:LOCALAPPDATA","$env:ProgramFiles" -Directory | ForEach-Object { Join-Path $_.FullName "yizhuo.exe" } | Where-Object { Test-Path $_ } | Select-Object -First 1
+          $p = Start-Process $app -PassThru
+          Start-Sleep 20
+          Stop-Process -Id $p.Id -Force
+          Start-Sleep 3
+          $data = "$env:APPDATA/com.ethanfang.yizhuo"
+          if (-not (Test-Path $data)) { throw "old version left no data folder" }
+          "keep" | Set-Content "$data/upgrade-check.txt"
+          Write-Output "::notice title=upgrade from::$($rel.tag_name), data files: $((Get-ChildItem $data -File | ForEach-Object Name) -join ', ')"
       - name: Install and start it once
         shell: pwsh
         run: |
@@ -70,5 +89,11 @@ jobs:
           Write-Output "::notice title=machine-wide DNS names::[$names]"
           $log = Get-ChildItem "$env:APPDATA/com.ethanfang.yizhuo" -Filter *.log -ErrorAction SilentlyContinue | Select-Object -First 1
           if ($log) { Write-Output "::notice title=log::$((Get-Content $log.FullName -Tail 15) -join ' | ')" }
+          if (Test-Path old) {
+            $data = "$env:APPDATA/com.ethanfang.yizhuo"
+            if (-not (Test-Path "$data/upgrade-check.txt")) { throw "data was lost in the upgrade" }
+            $entries = Get-ItemProperty "HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/*","HKLM:/Software/Microsoft/Windows/CurrentVersion/Uninstall/*" -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like "*一桌*" }
+            Write-Output "::notice title=after upgrade::data kept: $((Get-ChildItem $data -File | ForEach-Object Name) -join ', '); installed: $(($entries | ForEach-Object { "$($_.DisplayName) $($_.DisplayVersion)" }) -join ', ')"
+          }
           Stop-Process -Id $p.Id -Force
 

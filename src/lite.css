@@ -12,7 +12,9 @@
 .wx-desktop .wx-chat-row .wx-chat-top { width: 100%; align-items: center; }
 .wx-desktop .wx-chat-row .wx-chat-name { flex: 1 1 auto; min-width: 0; font-size: 14px; }
 .lite-row-status { flex: 0 0 auto; margin-left: auto; font-size: 12px; white-space: nowrap; }
-.lite-row-status.muted { opacity: 0.55; }
+.lite-row-status { text-align: right; }
+.lite-row-status.muted { opacity: 0.62; }
+.lite-row-extra { display: block; font-size: 11px; line-height: 1.35; }
 .lite-row-status.warn { color: #c2571a; }
 .lite-row-status.wait { color: #fff; background: #f0642f; border-radius: 999px; padding: 2px 9px; font-weight: 600; }
 
