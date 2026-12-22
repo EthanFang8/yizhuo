@@ -2,6 +2,11 @@ name: Mac app
 
 on:
   workflow_dispatch:
+    inputs:
+      publish_tag:
+        description: 把 Mac 包补到这个已有的发布页（比如 v0.1.4）；留空只打包测试
+        required: false
+        default: ""
   push:
     branches: [main, "claude/mac-*"]
     tags: ["v*"]
@@ -97,9 +102,9 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-  # 只在推 v* 标签时：等 Windows 那边建好发布页，再把 Mac 的文件放上去
+  # 推 v* 标签时等 Windows 那边建好发布页再放；手动运行时补到填写的那一版
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_tag != '')
     needs: [build, test]
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -115,14 +120,17 @@ jobs:
           path: out
       - env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.publish_tag || github.ref_name }}
         run: |
-          tag="$GITHUB_REF_NAME"
+          [ "v$(jq -r .version src-tauri/tauri.conf.json)" = "$TAG" ] || { echo "代码的版本号和 $TAG 对不上" >&2; exit 1; }
           for i in $(seq 80); do
-            if [ "$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null)" = "false" ] &&
-              gh release download "$tag" --pattern latest.json --dir feed --clobber 2>/dev/null; then break; fi
+            if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)" = "false" ] &&
+              gh release download "$TAG" --pattern latest.json --dir feed --clobber 2>/dev/null; then break; fi
             [ "$i" = 80 ] && { echo "发布页一直没有建好" >&2; exit 1; }
             sleep 60
           done
-          node scripts/add-mac-to-latest.mjs feed/latest.json out/yizhuo_*_mac.app.tar.gz "$tag"
-          gh release upload "$tag" out/* --clobber
-          gh release upload "$tag" feed/latest.json --clobber
+          node scripts/add-mac-to-latest.mjs feed/latest.json out/yizhuo_*_mac.app.tar.gz "$TAG"
+          gh release upload "$TAG" out/* --clobber
+          gh release upload "$TAG" feed/latest.json --clobber
+          gh release edit "$TAG" --notes-file docs/release-notes.md

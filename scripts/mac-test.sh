@@ -9,6 +9,9 @@ fail() { shot fail; ./test-tmp/ui tree | head -150; echo "::error title=mac test
 shot() { screencapture -x "$shots/$1.png" || true; }
 ui() { ./test-tmp/ui "$@"; }
 pid() { pgrep -x yizhuo | head -1; }
+# 打包机是英文系统，换成中文，和朋友看到的一样
+defaults write -g AppleLanguages -array zh-Hans-CN en-US
+killall Dock 2>/dev/null
 swiftc -O scripts/mac-ui.swift -o test-tmp/ui || exit 1
 
 # 1. 从 dmg 装
