@@ -11,8 +11,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: mobile-${{ github.ref }}
-  cancel-in-progress: true
+  group: mobile-build-${{ github.sha }}
+  cancel-in-progress: false
 
 env:
   NDK_VERSION: 28.2.13676358
