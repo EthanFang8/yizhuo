@@ -21,7 +21,7 @@ const crashes = (when) => {
     console.log(sh(`logcat -d -v brief | grep -A30 -E "FATAL EXCEPTION|Fatal signal|panicked at" | head -80`));
   }
 };
-const start = () => adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1");
+const start = () => sh(`am start -n ${PKG}/.MainActivity`);
 const apk = (t) => `apk/${readdirSync("apk").find((f) => f.includes(t))}`;
 
 sh("settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0");
@@ -32,7 +32,10 @@ sh("logcat -c");
 adb("install", "-r", apk("aarch64"));
 start();
 await sleep(45000);
-if (!pid()) fail("给人装的包打不开");
+if (!pid()) {
+  fail("给人装的包打不开");
+  console.log(sh(`logcat -d -v brief | grep -iE "yizhuo|ndk_translation|AndroidRuntime|DEBUG|libc |tombstone|SIG" | grep -v "^[VD]/" | cut -c1-240 | tail -90`));
+}
 shot("a1-phone-build");
 crashes("给人装的包");
 console.log("focus", sh("dumpsys window | grep -m1 mCurrentFocus"));

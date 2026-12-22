@@ -159,6 +159,7 @@ jobs:
             sleep 5
           done
           tail -40 emu.log; exit 1
+      - run: sudo apt-get install -y imagemagick >/dev/null
       - name: Try it
         run: node scripts/mobile-android-e2e.mjs
       - if: always()
