@@ -2,16 +2,18 @@
 
 安卓认签名：以后每一版都要用同一把密钥签，不然手机装不上新版，只能卸载重装，登录和聊天会丢。所以这把密钥由你自己做、自己存。
 
-1. 在 Windows 的开始菜单搜 PowerShell，打开，粘贴下面这段，按回车，按提示起一个密码。
+1. 在 Windows 的开始菜单搜 PowerShell，打开，把下面这段从 `& {` 到最后的 `}` 整段粘贴进去，按回车，按提示起一个密码。
 
 ```powershell
-$p = Read-Host "给密钥起个密码" -AsSecureString
-$f = Join-Path ([Environment]::GetFolderPath("MyDocuments")) "yizhuo-android-key.pfx"
-$c = New-SelfSignedCertificate -Type Custom -Subject "CN=yizhuo" -KeyAlgorithm RSA -KeyLength 3072 -HashAlgorithm SHA256 -KeyExportPolicy Exportable -NotAfter (Get-Date).AddYears(30) -CertStoreLocation Cert:\CurrentUser\My
-Export-PfxCertificate -Cert $c -FilePath $f -Password $p | Out-Null
-Remove-Item "Cert:\CurrentUser\My\$($c.Thumbprint)"
-[Convert]::ToBase64String([IO.File]::ReadAllBytes($f)) | Set-Clipboard
-Write-Host "做好了：$f，内容已复制"
+& {
+  $p = Read-Host "给密钥起个密码" -AsSecureString
+  $f = Join-Path ([Environment]::GetFolderPath("MyDocuments")) "yizhuo-android-key.pfx"
+  $c = New-SelfSignedCertificate -Type Custom -Subject "CN=yizhuo" -KeyAlgorithm RSA -KeyLength 3072 -HashAlgorithm SHA256 -KeyExportPolicy Exportable -NotAfter (Get-Date).AddYears(30) -CertStoreLocation Cert:\CurrentUser\My
+  Export-PfxCertificate -Cert $c -FilePath $f -Password $p | Out-Null
+  Remove-Item "Cert:\CurrentUser\My\$($c.Thumbprint)"
+  [Convert]::ToBase64String([IO.File]::ReadAllBytes($f)) | Set-Clipboard
+  Write-Host "做好了：$f，内容已复制"
+}
 ```
 
 2. 打开仓库的 Settings → Secrets and variables → Actions，点 New repository secret，加两条：
