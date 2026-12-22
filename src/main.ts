@@ -537,6 +537,7 @@ type ModalMode =
       hiddenDraft: string[];
     }
   | { kind: "delete-group"; group: GroupChatRecord }
+  | { kind: "lite-claude"; joinGroupId: string | null; join: boolean; saving?: boolean; error?: string }
   | { kind: "notes-mobile"; query: string }
   | {
       kind: "note-editor";
@@ -2993,6 +2994,196 @@ const LITE_NO_UPDATES: boolean = true;
 const LITE_PROVIDER_IDS = new Set<string>(["muse", "dot", "xiaodou"]);
 function isLiteProviderId(id: string): boolean {
   return LITE_PROVIDER_IDS.has(id);
+}
+
+// 一桌：Claude 走本机的 Claude Code，不是网页账号
+type LiteClaudeStatus = { installed: boolean; loggedIn: boolean; metered: boolean; problem: string | null };
+let liteClaudeStatus: LiteClaudeStatus | null = null;
+let liteClaudeChecking = false;
+
+function findLiteClaude(state: ManagerSnapshot): ExternalAgentRecord | undefined {
+  return (state.externalAgents ?? []).find((e) => e.providerPreset === "claude_code");
+}
+
+function liteClaudeRowStatus(): LiteRowStatus {
+  const st = liteClaudeStatus;
+  if (!st) return { text: "", tone: "" };
+  if (!st.installed) return { text: t("还没装"), tone: "warn" };
+  if (st.problem) return { text: t("要检查"), tone: "warn" };
+  return st.loggedIn ? { text: "", tone: "" } : { text: t("要登录"), tone: "warn" };
+}
+
+async function refreshLiteClaudeStatus(): Promise<void> {
+  if (liteClaudeChecking) return;
+  liteClaudeChecking = true;
+  if (modal.kind === "lite-claude") render();
+  try {
+    liteClaudeStatus = await invoke<LiteClaudeStatus>("get_claude_status");
+  } catch (err) {
+    liteClaudeStatus = { installed: true, loggedIn: false, metered: false, problem: String(err) };
+  } finally {
+    liteClaudeChecking = false;
+    if (modal.kind === "lite-claude" || modal.kind === "none") rerenderPreservingScroll();
+  }
+}
+
+async function openLiteClaudeModal(state: ManagerSnapshot): Promise<void> {
+  const group = resolveEffectiveActiveGroup(state);
+  const claude = findLiteClaude(state);
+  const inGroup = Boolean(claude && group?.members.some((m) => m.uuid === claude.id));
+  await setModal({
+    kind: "lite-claude",
+    joinGroupId: group && !inGroup ? group.id : null,
+    join: true,
+  });
+  void refreshLiteClaudeStatus();
+}
+
+const LITE_CLAUDE_INSTALL_CMD = "irm https://claude.ai/install.ps1 | iex";
+const LITE_CLAUDE_INSTALL_CMD_MAC = "curl -fsSL https://claude.ai/install.sh | bash";
+
+function renderLiteClaudeModal(state: ManagerSnapshot, m: Extract<ModalMode, { kind: "lite-claude" }>): string {
+  const st = liteClaudeStatus;
+  const added = Boolean(findLiteClaude(state));
+  const ready = Boolean(st?.installed && st.loggedIn && !st.problem);
+  const busyNow = liteClaudeChecking || Boolean(m.saving);
+  const group = m.joinGroupId ? state.groupChats.find((g) => g.id === m.joinGroupId) : undefined;
+  const cmdRow = (cmd: string) =>
+    `<span class="lite-cmd"><code>${escapeHtml(cmd)}</code><button class="mini-btn" data-lite-copy="${escapeHtml(cmd)}" type="button">${tHtml("复制")}</button></span>`;
+  const mac = state.platform === "macos";
+  const loginStep = `<li>${mac ? tHtml("在「终端」里输入下面这个词，按回车，照提示在浏览器里登录。") : tHtml("在 PowerShell 里输入下面这个词，按回车，照提示在浏览器里登录。")}${cmdRow("claude")}</li>`;
+  const againStep = `<li>${tHtml("回到这里，点「再检查一次」。")}</li>`;
+  const guide = `<button class="mini-link-btn" data-lite-open-url="https://code.claude.com/docs/en/quickstart" type="button">${tHtml("官方安装说明")}</button>`;
+  let body: string;
+  if (!st) {
+    body = `<div class="lite-claude-state">${tHtml("正在看这台电脑上有没有 Claude Code…")}</div>`;
+  } else if (!st.installed) {
+    body = `
+      <div class="lite-claude-state warn">${tHtml("这台电脑上还没有 Claude Code，先装一下：")}</div>
+      <ol class="lite-steps">
+        <li>${mac ? tHtml("按 ⌘ 加空格，搜「终端」并打开，粘贴下面这行，按回车。") : tHtml("在开始菜单搜 PowerShell 并打开，粘贴下面这行，按回车。")}${cmdRow(mac ? LITE_CLAUDE_INSTALL_CMD_MAC : LITE_CLAUDE_INSTALL_CMD)}</li>
+        <li>${mac ? tHtml("装好后关掉「终端」，再打开一次。") : tHtml("装好后关掉 PowerShell，再打开一次。")}</li>
+        ${loginStep}
+        ${againStep}
+      </ol>
+      ${guide}`;
+  } else if (st.problem) {
+    body = `
+      <div class="lite-claude-state warn">${escapeHtml(tBackend(st.problem))}</div>
+      ${guide}`;
+  } else if (!st.loggedIn) {
+    body = `
+      <div class="lite-claude-state warn">${tHtml("Claude Code 装好了，还没登录：")}</div>
+      <ol class="lite-steps">
+        <li>${mac ? tHtml("按 ⌘ 加空格，搜「终端」并打开。") : tHtml("在开始菜单搜 PowerShell 并打开。")}</li>
+        ${loginStep}
+        ${againStep}
+      </ol>`;
+  } else {
+    body = `<div class="lite-claude-state ${st.metered ? "warn" : "ok"}">${st.metered ? tHtml("可以用了。注意：你的 Claude Code 用的是 API 密钥，按用量另外收费。") : tHtml("可以用了，已登录你的 Claude 账号。")}</div>`;
+  }
+  const joinRow =
+    ready && group
+      ? `<label class="lite-check"><input id="lite-claude-join" type="checkbox" ${m.join ? "checked" : ""} ${m.saving ? "disabled" : ""} /><span>${tHtml("把它加进「{0}」", escapeHtml(group.name))}</span></label>`
+      : "";
+  const primary = !ready
+    ? `<button id="lite-claude-check-btn" class="btn primary" type="button" ${busyNow ? "disabled" : ""}>${liteClaudeChecking ? tHtml("正在检查…") : tHtml("再检查一次")}</button>`
+    : added && !group
+      ? ""
+      : `<button id="lite-claude-add-btn" class="btn primary" type="button" ${m.saving || (added && !m.join) ? "disabled" : ""}>${m.saving ? tHtml("保存中...") : added ? tHtml("加进群") : tHtml("添加")}</button>`;
+  return `
+    <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
+      <div class="modal-card lite-claude-card">
+        <div class="modal-title">${added ? "Claude" : tHtml("加 Claude")}</div>
+        ${body}
+        ${joinRow}
+        <ul class="lite-claude-notes">
+          <li>${tHtml("它用的是你自己的 Claude 额度，每次 @ 它都会用掉一点，别的成员 @ 它也算。没 @ 它不会接话，除非群里只有它。")}</li>
+          <li>${tHtml("它在这里只聊天，看不到也动不了你电脑上的文件，只看得到你发进群里的图片和文档。")}</li>
+        </ul>
+        ${m.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(m.error))}</div>` : ""}
+        <div class="modal-footer">
+          ${added ? `<div class="modal-footer-left"><button id="lite-claude-remove-btn" class="btn danger-outline" type="button" ${m.saving ? "disabled" : ""}>${tHtml("移除 Claude")}</button></div>` : ""}
+          <button id="modal-cancel-btn" class="btn" type="button" ${m.saving ? "disabled" : ""}>${tHtml("关闭")}</button>
+          ${primary}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function bindLiteClaudeModal(state: ManagerSnapshot): void {
+  document.querySelectorAll<HTMLElement>("[data-lite-open-claude]").forEach((el) => {
+    el.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      desktopQuickMenuOpen = false;
+      if (modal.kind !== "none") return;
+      await openLiteClaudeModal(state);
+    });
+  });
+  if (modal.kind !== "lite-claude") return;
+  const current = modal;
+  document.querySelectorAll<HTMLElement>("[data-lite-copy]").forEach((btn) => {
+    btn.addEventListener("click", () => void copyTextWithFlash(btn.dataset.liteCopy ?? "", btn));
+  });
+  document.querySelector("#lite-claude-check-btn")?.addEventListener("click", () => void refreshLiteClaudeStatus());
+  document.querySelector<HTMLInputElement>("#lite-claude-join")?.addEventListener("change", (ev) => {
+    current.join = (ev.target as HTMLInputElement).checked;
+    render();
+  });
+  const run = async (work: () => Promise<boolean>) => {
+    if (current.saving) return;
+    current.saving = true;
+    current.error = undefined;
+    render();
+    let done = false;
+    try {
+      done = await work();
+    } finally {
+      current.saving = false;
+      if (modal === current) {
+        if (done) await setModal({ kind: "none" });
+        else render();
+      }
+    }
+  };
+  document.querySelector("#lite-claude-add-btn")?.addEventListener("click", () =>
+    run(async () => {
+      if (!findLiteClaude(state)) {
+        const taken = new Set(state.accounts.map((a) => a.alias.trim().toLowerCase()));
+        const added = await callCommand("upsert_external_agent", {
+          id: null,
+          kind: "local_cli",
+          name: taken.has("claude") ? "Claude Code" : "Claude",
+          baseUrl: "",
+          apiKey: "",
+          model: "",
+          command: "claude",
+          args: [],
+          workdir: null,
+          providerPreset: "claude_code",
+          supportsVision: true,
+          enableComputerUse: false,
+        });
+        if (!added) return false;
+      }
+      if (!current.join || !current.joinGroupId || !snapshot) return true;
+      const claude = findLiteClaude(snapshot);
+      const group = snapshot.groupChats.find((g) => g.id === current.joinGroupId);
+      if (!claude || !group) return true;
+      return callCommand("update_group_chat", {
+        groupId: group.id,
+        name: group.name,
+        members: [...group.members, { providerId: "cli", uuid: claude.id }],
+      });
+    })
+  );
+  document.querySelector("#lite-claude-remove-btn")?.addEventListener("click", () =>
+    run(async () => {
+      const claude = findLiteClaude(state);
+      return claude ? callCommand("delete_external_agent", { id: claude.id }) : true;
+    })
+  );
 }
 
 type LiteRowStatus = { text: string; sub?: string; title?: string; tone: "wait" | "warn" | "muted" | "" };
@@ -6176,6 +6367,14 @@ function renderDesktopQuickMenu(state: ManagerSnapshot): string {
       `
         )
         .join("")}
+      ${
+        findLiteClaude(state)
+          ? ""
+          : `<button class="wx-plus-item" data-lite-open-claude="1" type="button">
+          <span class="wx-plus-icon"><span class="avatar lite-claude-avatar mini">C</span></span>
+          <span>${tHtml("加 Claude")}</span>
+        </button>`
+      }
       <div class="wx-plus-divider"></div>
       <button class="wx-plus-item" data-desktop-quick-action="create-group" type="button">
         <span class="wx-plus-icon">${ICON_GROUP}</span>
@@ -6473,6 +6672,30 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
     });
   }
 
+  const liteClaude = effectiveFilter === "all" ? findLiteClaude(state) : undefined;
+  if (liteClaude && (!q || liteClaude.name.toLowerCase().includes(q))) {
+    const st = liteClaudeRowStatus();
+    entries.push({
+      id: `ext:${liteClaude.id}`,
+      pinned: false,
+      active: false,
+      orderRank: 2,
+      timeMs: liteClaude.createdAtMs,
+      activityMs: 0,
+      html: `
+        <div class="wx-chat-row" data-lite-open-claude="1" data-chat-entry-id="${escapeHtml(`ext:${liteClaude.id}`)}" data-chat-pinned="0">
+          <div class="wx-chat-avatar lite-claude-avatar"><span>C</span></div>
+          <div class="wx-chat-body">
+            <div class="wx-chat-top">
+              <span class="wx-chat-name">${escapeHtml(liteClaude.name)}</span>
+              ${st.text ? `<span class="lite-row-status ${st.tone}">${escapeHtml(st.text)}</span>` : ""}
+            </div>
+          </div>
+        </div>
+      `,
+    });
+  }
+
   for (const ext of getDirectListExternalAgents(state).slice(0, 0)) {
     if (effectiveFilter !== "all" && effectiveFilter !== "external") continue;
     const pid: ProviderId = ext.kind === "openai_api" ? "api" : "cli";
@@ -6584,7 +6807,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
         <div class="wx-empty-text">${q ? t("未找到匹配的会话或聊天记录") : t("暂无账号或群聊")}</div>
         <div class="wx-empty-actions">
           <button class="wx-pill-btn primary" data-desktop-quick-action="create-group" type="button">${tHtml("+ 发起群聊")}</button>
-          <button class="wx-pill-btn" data-desktop-quick-add="cue" type="button">${tHtml("+ 添加账号")}</button>
+          <button class="wx-pill-btn" data-desktop-quick-add="muse" type="button">${tHtml("+ 添加账号")}</button>
         </div>
       </div>
     `;
@@ -7999,7 +8222,7 @@ function resolveMemberCategory(
     return { id: "api", label: "OpenAI API" };
   }
   if (key.providerId === "cli") {
-    return { id: "cli", label: t("本地 CLI") };
+    return { id: "cli", label: "Claude" };
   }
   const pInfo = state.providers.find((p) => p.id === key.providerId);
   return {
@@ -8316,6 +8539,9 @@ function renderMemberAvatarNode(
   extraClass = "",
   externalKind?: ExternalAgentKind
 ): string {
+  if (externalKind === "local_cli") {
+    return `<div class="avatar lite-claude-avatar ${escapeHtml(extraClass)}">C</div>`;
+  }
   if (externalKind) {
     const extCls = externalKind === "openai_api" ? "ext-api" : "ext-cli";
     const badge = externalKind === "openai_api" ? "API" : "CLI";
@@ -8356,7 +8582,7 @@ function renderCategoryIcon(
     return `<span class="cat-ext-icon ext-api" aria-hidden="true">API</span>`;
   }
   if (cat.id === "cli") {
-    return `<span class="cat-ext-icon ext-cli" aria-hidden="true">&gt;_</span>`;
+    return `<span class="cat-ext-icon lite-claude-avatar" aria-hidden="true">C</span>`;
   }
   const provider = state.providers.find((p) => p.id === cat.id);
   if (provider) {
@@ -9127,6 +9353,7 @@ function isModalCloseBlocked(m: ModalMode): boolean {
     m.kind === "group-knowledge" ||
     m.kind === "brain" ||
     m.kind === "external-agents" ||
+    m.kind === "lite-claude" ||
     m.kind === "custom-provider" ||
     m.kind === "prompt-templates" ||
     m.kind === "note-editor"
@@ -9428,6 +9655,7 @@ async function callCommand(
         modal.kind === "group-knowledge") ||
       ((cmd === "upsert_external_agent" || cmd === "delete_external_agent") &&
         (modal.kind === "external-agents" || modal.kind === "brain")) ||
+      modal.kind === "lite-claude" ||
       (cmd === "update_app_settings" && modal.kind === "settings")
     ) {
       modal.error = String(err);
@@ -9637,6 +9865,9 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         </div>
       </div>
     `;
+  }
+  if (modal.kind === "lite-claude") {
+    return renderLiteClaudeModal(state, modal);
   }
   if (modal.kind === "sponsors") {
     const spPayload = welfareState.sponsors;
@@ -11990,7 +12221,8 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const gModal = modal;
     const editing = Boolean(gModal.group);
     const saving = Boolean(gModal.saving);
-    const extAgents = state.externalAgents ?? [];
+    const liteClaude = findLiteClaude(state);
+    const extAgents = liteClaude ? [liteClaude] : [];
     const eligibleCount =
       state.accounts.filter((a) => isAccountGroupEligible(state, a)).length + extAgents.length;
     const ineligibleCount = state.accounts.length + extAgents.length - eligibleCount;
@@ -12094,7 +12326,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
 
     const extKindGroups: Array<{ kind: ExternalAgentKind; title: string; pid: "api" | "cli" }> = [
       { kind: "openai_api", title: "OpenAI API", pid: "api" },
-      { kind: "local_cli", title: t("本地 CLI"), pid: "cli" },
+      { kind: "local_cli", title: "Claude", pid: "cli" },
     ];
     const externalGroupHtml = extKindGroups
       .map(({ kind, title, pid }) => {
@@ -12102,7 +12334,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         if (list.length === 0) return "";
         return `
           <div class="group-picker-section">
-            <div class="group-picker-provider"><span>${escapeHtml(title)}</span><span class="group-provider-tag">${tHtml("直连")}</span></div>
+            <div class="group-picker-provider"><span>${escapeHtml(title)}</span></div>
             <div class="group-member-list">
               ${list
                 .map((ext) => {
@@ -12112,7 +12344,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                   const sub =
                     ext.kind === "openai_api"
                       ? ext.model
-                      : ext.command;
+                      : t("@ 它才回答，用你自己的额度");
                   return `
                     <button
                       class="group-member-option ${checked ? "selected" : ""}"
@@ -12139,7 +12371,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       .filter(Boolean)
       .join("");
 
-    const pickerContent = providerGroupsHtml;
+    const pickerContent = providerGroupsHtml + externalGroupHtml;
     const hintText = formatGroupPickerHint(
       eligibleCount,
       ineligibleCount,
@@ -16734,7 +16966,8 @@ async function openCreateGroupModal(state: ManagerSnapshot): Promise<void> {
     nameDraft: t("群聊 {0}", state.groupChats.length + 1),
     selectedMembers: state.accounts
       .filter((a) => isLiteProviderId(a.providerId) && isAccountGroupEligible(state, a))
-      .map((a) => ({ providerId: a.providerId, uuid: a.uuid })),
+      .map((a) => ({ providerId: a.providerId, uuid: a.uuid }))
+      .concat(findLiteClaude(state) ? [{ providerId: "cli", uuid: findLiteClaude(state)!.id }] : []),
   });
 }
 
@@ -16819,6 +17052,10 @@ async function openBrainModal(): Promise<void> {
 }
 
 async function openExternalAgentsModal(editAgent?: ExternalAgentRecord): Promise<void> {
+  if (editAgent?.providerPreset === "claude_code" && snapshot) {
+    await openLiteClaudeModal(snapshot);
+    return;
+  }
   const targetModal: Extract<ModalMode, { kind: "external-agents" }> = {
     kind: "external-agents",
     editingId: editAgent?.id ?? null,
@@ -17365,13 +17602,27 @@ function formatComposerHintText(
     return t("评审流模式：按成员顺序串行执行（初稿 → 交叉评审 → 综合定稿）；按顺序点选上方成员或在正文按顺序 @ 可自定义先后顺序");
   }
   if (workflowMode === "a2a_relay") {
-    const first = members.find((m) => !snapshot || !resolveMemberMeta(snapshot, m.key).loggedOut);
-    return first
-      ? t("没 @ 人时由 {0} 先接，它可以再 @ 别人帮忙", first.alias)
-      : t("还没有登录好的成员");
+    const first = liteFirstResponder(members);
+    return first ? t("没 @ 人时由 {0} 先接，它可以再 @ 别人帮忙", first.alias) : liteNoResponderHint(members);
   }
-  const lead = members.find((m) => !snapshot || !resolveMemberMeta(snapshot, m.key).loggedOut);
-  return lead ? t("没 @ 人时由 {0} 先接，它可以再 @ 别人帮忙", lead.alias) : t("还没有登录好的成员");
+  const lead = liteFirstResponder(members);
+  return lead ? t("没 @ 人时由 {0} 先接，它可以再 @ 别人帮忙", lead.alias) : liteNoResponderHint(members);
+}
+
+// 和后端一致：没 @ 人时不找 Claude，群里只有它时除外
+function liteFirstResponder<T extends { key: AccountKey; alias: string }>(members: T[]): T | undefined {
+  const onlyClaude = members.every((m) => m.key.providerId === "cli");
+  return members.find(
+    (m) =>
+      (onlyClaude || m.key.providerId !== "cli") &&
+      (!snapshot || !resolveMemberMeta(snapshot, m.key).loggedOut)
+  );
+}
+
+function liteNoResponderHint(members: Array<{ key: AccountKey }>): string {
+  return members.some((m) => m.key.providerId === "cli")
+    ? t("别的账号都没登录好，要问 Claude 就 @ 它")
+    : t("还没有登录好的成员");
 }
 
 function getLatestRoundCompletedReplies(
@@ -17837,7 +18088,7 @@ function renderGroupMessagesHtml(
                       <div class="group-error-ops">
                         <button class="mini-btn primary-text" data-retry-msg-id="${escapeHtml(msg.id)}"${unconfirmed ? " data-force-retry" : ""} type="button">${tHtml("重试")}</button>
                         ${canSyncReply ? `<button class="mini-btn" data-sync-msg-id="${escapeHtml(msg.id)}" type="button" ${isSyncing ? "disabled" : ""}>${isSyncing ? t("同步中…") : t("同步回复")}</button>` : ""}
-                        ${senderKey ? `<button class="mini-btn" type="button" ${jumpAttrs}>${meta?.isExternal ? t("检查配置") : t("前往查看")}</button>` : ""}
+                        ${senderKey ? `<button class="mini-btn" type="button" ${jumpAttrs}>${meta?.isExternal ? t("看看怎么回事") : t("前往查看")}</button>` : ""}
                       </div>
                     </div>
                   `
@@ -20336,6 +20587,10 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const eid = row.dataset.desktopExtId;
       const ext = findDirectExternalAgentById(state, eid);
       if (!ext) return;
+      if (ext.providerPreset === "claude_code") {
+        await openLiteClaudeModal(state);
+        return;
+      }
       const pid: ProviderId = ext.kind === "openai_api" ? "api" : "cli";
       clearUnreadForTarget(unreadKeyForAccount(pid, ext.id));
       touchChatActivity(`ext:${ext.id}`);
@@ -20651,6 +20906,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelector("#github-btn")?.addEventListener("click", () => {
     void invoke("open_external_url", { url: PROJECT_GITHUB_URL }).catch(() => {});
   });
+
+  bindLiteClaudeModal(state);
 
   document.querySelectorAll<HTMLElement>("[data-lite-open-url]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -27586,7 +27843,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       }
       const hintEl = document.querySelector<HTMLElement>("#modal-group-hint");
       if (hintEl) {
-        const extCount = (state.externalAgents ?? []).length;
+        const extCount = findLiteClaude(state) ? 1 : 0;
         const eligibleCount =
           state.accounts.filter((a) => isAccountGroupEligible(state, a)).length + extCount;
         const ineligibleCount = state.accounts.length + extCount - eligibleCount;
@@ -31853,6 +32110,7 @@ async function bootstrap(): Promise<void> {
   setTimeout(() => {
     void runCheckForUpdates(true);
   }, 3000);
+  if (snapshot && findLiteClaude(snapshot)) void refreshLiteClaudeStatus();
   let lastWelfareFocusRefreshAt = 0;
   setTimeout(() => {
     lastWelfareFocusRefreshAt = Date.now();

@@ -3,7 +3,7 @@ name: Mac app
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, "claude/mac-build-4cp64h"]
     tags: ["v*"]
     paths-ignore: ["**.md", "NOTICE"]
 
@@ -16,7 +16,8 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-15
+    # 两种芯片的包都在这里打；Intel 机器比较好排
+    runs-on: macos-15-intel
     timeout-minutes: 70
     steps:
       - uses: actions/checkout@v7
@@ -72,8 +73,37 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Intel、苹果芯片、新系统；GitHub 已经没有 macOS 14 的机器
-        os: [macos-15-intel, macos-15, macos-26]
+        os: [macos-15-intel, macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: yizhuo-mac
+          path: out
+      - uses: actions/download-artifact@v7
+        with:
+          name: yizhuo-mac-update-test
+          path: next
+      - run: bash scripts/mac-test.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mac-screenshots-${{ matrix.os }}
+          path: shots/*
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # 苹果芯片的机器经常排不上，单独测，不挡发布
+  test-apple-silicon:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:

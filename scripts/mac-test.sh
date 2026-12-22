@@ -70,5 +70,8 @@ shot 2-closed
 note "按 ⌘W 后：窗口 $(ui window) 个，进程 $([ "$(pid)" = "$first" ] && echo 还在 || echo 没了)"
 open "$app"; ui text 设置 30 || fail "关掉窗口后打不回来"
 
-# 5. 在软件里更新
+# 5. 加 Claude，建群，发一句，收到回答
+if [ -f scripts/claude-e2e.mjs ]; then bash scripts/mac-claude-test.sh || fail "Claude 群聊测试没通过"; fi
+
+# 6. 在软件里更新
 bash scripts/mac-update-test.sh || fail "更新测试没通过"

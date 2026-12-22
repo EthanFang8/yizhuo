@@ -6,7 +6,7 @@ on:
     inputs:
       tag:
         description: 发布页的版本
-        default: v0.1.4
+        default: v0.1.5
         required: true
       run_id:
         description: 用哪次打包的文件（不用改）

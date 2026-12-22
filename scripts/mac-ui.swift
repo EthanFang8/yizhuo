@@ -1,5 +1,5 @@
 // 打包机上用的小工具：通过系统的辅助功能看一桌的界面、点按钮。
-// mac-ui tree | text <字> [秒] | gone <字> | press <字> [秒] | window
+// mac-ui tree | text <字> [秒] | gone <字> | focus <字> | press <字> [秒] | window
 import AppKit
 import ApplicationServices
 
@@ -26,7 +26,7 @@ func find(_ s: String, pressable: Bool) -> AXUIElement? {
   var hit: AXUIElement?
   for w in windows() {
     _ = walk(w, 0) { e, role, text, _ in
-      if text.contains(s) && (!pressable || role == "AXButton" || role == "AXRadioButton") { hit = e; return true }
+      if text.contains(s) && (!pressable || ["AXButton", "AXRadioButton", "AXCheckBox"].contains(role)) { hit = e; return true }
       return false
     }
     if hit != nil { break }
@@ -47,6 +47,9 @@ case "tree":
   }
 case "window":
   print(windows().count)
+case "focus":
+  guard let e = find(a[2], pressable: false) else { print("等不到：\(a[2])"); exit(1) }
+  exit(AXUIElementSetAttributeValue(e, "AXFocused" as CFString, kCFBooleanTrue) == .success ? 0 : 1)
 case "gone":
   exit(find(a[2], pressable: false) == nil ? 0 : 1)
 case "text", "press":

@@ -110,6 +110,7 @@ const APP_COMMANDS: &[&str] = &[
   "update_group_knowledge",
   "append_group_shared_context",
   "upsert_external_agent",
+  "get_claude_status",
   "delete_external_agent",
   "update_group_workflow",
   "reset_group_thread_binding",
