@@ -95,6 +95,24 @@ pub fn normalize_external_agent_input(
         host_device_name: None,
       })
     }
+    // 一桌：Claude 的启动方式写死在 claude_code.rs 里，这里不存命令和参数
+    ExternalAgentKind::LocalCli if provider_preset.trim() == "claude_code" => Ok(ExternalAgentRecord {
+      id: clean_id,
+      kind,
+      name: clean_name,
+      base_url: String::new(),
+      api_key: String::new(),
+      model: String::new(),
+      command: "claude".to_string(),
+      args: Vec::new(),
+      workdir: None,
+      created_at_ms: created_at_ms.unwrap_or_else(now_ms),
+      provider_preset: "claude_code".to_string(),
+      supports_vision: true,
+      enable_computer_use: false,
+      host_device_id: None,
+      host_device_name: None,
+    }),
     ExternalAgentKind::LocalCli => {
       let clean_cmd = command.trim();
       if clean_cmd.is_empty() {
@@ -1317,6 +1335,10 @@ pub async fn execute_local_cli_turn<F>(
 where
   F: FnMut(String),
 {
+  // 一桌：不管从哪条路叫到 Claude，都走锁好的那一条
+  if crate::claude_code::is_claude(agent) {
+    return crate::claude_code::run_turn(full_prompt, &[], || false, on_progress).await;
+  }
   let (final_args, stdin_payload) = build_cli_args_and_stdin(&agent.args, full_prompt);
   let mut cmd = Command::new(&agent.command);
   cmd.args(&final_args);

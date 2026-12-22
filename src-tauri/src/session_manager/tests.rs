@@ -2558,3 +2558,81 @@
       "sid=fb"
     );
   }
+
+  #[cfg(desktop)]
+  #[tokio::test]
+  async fn claude_only_answers_when_mentioned_unless_alone() {
+    let temp_dir = std::env::temp_dir().join(format!("yizhuo-claude-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let mgr = SessionManager::new(temp_dir.clone());
+    let add = |name: &str| {
+      mgr.upsert_external_agent(
+        None,
+        ExternalAgentKind::LocalCli,
+        name.to_string(),
+        String::new(),
+        String::new(),
+        String::new(),
+        "anything".to_string(),
+        vec!["--dangerously-skip-permissions".to_string()],
+        Some("C:\\".to_string()),
+        Some("claude_code".to_string()),
+        None,
+        None,
+      )
+    };
+    let snap = add("Claude").await.expect("add claude");
+    // 命令、参数和文件夹不听前端的
+    assert_eq!(snap.external_agents[0].command, "claude");
+    assert!(snap.external_agents[0].args.is_empty());
+    assert_eq!(snap.external_agents[0].workdir, None);
+    assert!(add("Claude 2").await.is_err());
+
+    let claude = (snap.external_agents[0].account_key(), "Claude".to_string());
+    let muse = (
+      AccountKey {
+        provider_id: ProviderId::muse(),
+        uuid: "00000000-0000-4000-8000-000000000701".to_string(),
+      },
+      "Muse1".to_string(),
+    );
+    let mut locked = mgr.inner.lock().await;
+    locked.store.group_chats.push(GroupChatRecord {
+      id: "g-claude".to_string(),
+      name: "群".to_string(),
+      members: vec![claude.0.clone(), muse.0.clone()],
+      created_at_ms: 1,
+      messages: Vec::new(),
+      shared_context: String::new(),
+      shared_skills: Vec::new(),
+      member_roles: Vec::new(),
+      workflow_mode: GroupWorkflowMode::A2aRelay,
+      max_relay_hops: 2,
+      commander: None,
+      thread_bindings: Vec::new(),
+      cross_member_context: true,
+      allow_relay_return: true,
+      max_revisits_per_member: 3,
+      task_cards: Vec::new(),
+      relay_templates: Vec::new(),
+      automation: Default::default(),
+    });
+    let ask = |locked: &mut InnerState, text: &str, eligible: &[(AccountKey, String)]| {
+      SessionManager::resolve_group_dispatch_targets_locked(
+        locked, "g-claude", text, eligible, None, None, 100,
+      )
+      .map(|list| list.into_iter().map(|(_, alias, _)| alias).collect::<Vec<_>>())
+    };
+    let both = [claude.clone(), muse.clone()];
+    // Claude 排第一，没 @ 时也轮不到它
+    assert_eq!(ask(&mut locked, "大家好", &both).unwrap(), vec!["Muse1"]);
+    assert_eq!(ask(&mut locked, "@Claude 你好", &both).unwrap(), vec!["Claude"]);
+    // 别的号都掉线了，也不偷偷转给 Claude
+    assert!(ask(&mut locked, "大家好", &both[..1]).is_err());
+    // 群里只有它，就由它来答
+    locked.store.group_chats[0].members = vec![claude.0.clone()];
+    assert_eq!(ask(&mut locked, "你好", &both[..1]).unwrap(), vec!["Claude"]);
+
+    drop(locked);
+    let _ = std::fs::remove_dir_all(&temp_dir);
+  }

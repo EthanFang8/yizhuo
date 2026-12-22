@@ -106,6 +106,16 @@ jobs:
             Write-Output "::notice title=after upgrade::data kept: $((Get-ChildItem $data -File | ForEach-Object Name) -join ', '); installed: $(($entries | ForEach-Object { "$($_.DisplayName) $($_.DisplayVersion)" }) -join ', ')"
           }
           Stop-Process -Id $p.Id -Force
+      # 装上官方的 Claude Code，在群里 @ 一次；Claude 的服务器由测试冒充，不耗额度
+      - name: Claude in a real group
+        shell: pwsh
+        timeout-minutes: 12
+        env:
+          SHOT_DIR: shots
+        run: |
+          New-Item -ItemType Directory shots -Force | Out-Null
+          $dir = Get-ChildItem "$env:LOCALAPPDATA","$env:ProgramFiles" -Directory | Where-Object { Test-Path (Join-Path $_.FullName "yizhuo.exe") } | Select-Object -First 1
+          node scripts/claude-e2e.mjs (Join-Path $dir.FullName "yizhuo.exe")
       # 同一个安装包换成 99.0.0 的版本号当「新版」，在软件里点一次更新
       - name: Pack a pretend newer version
         shell: pwsh
@@ -113,7 +123,7 @@ jobs:
           '{"version":"99.0.0"}' | Set-Content next.json
           npm run tauri -- bundle --target x86_64-pc-windows-msvc --bundles nsis --config src-tauri/tauri.desktop.conf.json --config next.json --ci
           if ($LASTEXITCODE) { exit 1 }
-          New-Item -ItemType Directory next,shots | Out-Null
+          New-Item -ItemType Directory next,shots -Force | Out-Null
           $new = Get-ChildItem src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*99.0.0*-setup.exe | Select-Object -First 1
           Copy-Item $new.FullName next/yizhuo_99.0.0_x64-setup.exe
           node scripts/make-latest-json.mjs next/yizhuo_99.0.0_x64-setup.exe 99.0.0 v99.0.0 next/latest.json

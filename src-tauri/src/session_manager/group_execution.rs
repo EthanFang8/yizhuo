@@ -1372,7 +1372,7 @@ impl SessionManager {
         msg_id,
         user_msg_id,
         hop_depth,
-        agent.kind == ExternalAgentKind::OpenaiApi,
+        agent.kind == ExternalAgentKind::OpenaiApi || agent.provider_preset == "claude_code",
       )
       .await;
 
@@ -1525,6 +1525,23 @@ impl SessionManager {
           .await
         }
       }
+      #[cfg(desktop)]
+      ExternalAgentKind::LocalCli if crate::claude_code::is_claude(agent) => {
+        let uploads: Vec<crate::protocol_client::DirectUploadAttachment> = user_uploads_with_paths
+          .iter()
+          .map(|(att, _)| att.clone())
+          .collect();
+        let stop_ver = self.group_stop_version(group_id);
+        crate::claude_code::run_turn(
+          &full_prompt,
+          &uploads,
+          || self.group_stop_version(group_id) != stop_ver,
+          |partial| {
+            let _ = prog_tx.send(partial);
+          },
+        )
+        .await
+      }
       ExternalAgentKind::LocalCli => {
         #[cfg(desktop)]
         {
@@ -1564,9 +1581,14 @@ impl SessionManager {
     match result {
       Ok(final_text) => {
         let dummy_pid = ProviderId::parse("api").unwrap_or_else(ProviderId::muse);
-        let (clean_text, ext_media) = self
-          .process_reply_text_and_media(final_text, Vec::new(), &dummy_pid, None, "")
-          .await;
+        // Claude 只聊天：它回答里写的本机路径不去读，也不当附件带进群
+        let (clean_text, ext_media) = if agent.provider_preset == "claude_code" {
+          (final_text, Vec::new())
+        } else {
+          self
+            .process_reply_text_and_media(final_text, Vec::new(), &dummy_pid, None, "")
+            .await
+        };
         if !ext_media.is_empty() {
           self
             .update_group_message_media(app, group_id, msg_id, ext_media)
