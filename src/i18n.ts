@@ -1,17 +1,36 @@
 import { english } from "./locales/en";
+import { backendEnglish } from "./locales/en-backend";
+import { characters, sentences, words } from "./locales/zh-TW";
 
-export type AppLanguage = "zh-CN" | "en";
+export type AppLanguage = "zh-CN" | "zh-TW" | "en";
 
 const LANGUAGE_STORAGE_KEY = "maam_language";
 const translations: Readonly<Record<string, string>> = english;
 
+export function isAppLanguage(value: unknown): value is AppLanguage {
+  return value === "zh-CN" || value === "zh-TW" || value === "en";
+}
+
+// zh-Hans 一律简体，哪怕地区是台湾或香港
+export function detectLanguage(systemLanguage: string): AppLanguage {
+  if (!/^zh(?:-|$)/i.test(systemLanguage)) return "en";
+  if (/-hans\b/i.test(systemLanguage)) return "zh-CN";
+  return /-(?:hant|tw|hk|mo)\b/i.test(systemLanguage) ? "zh-TW" : "zh-CN";
+}
+
 function loadLanguage(): AppLanguage {
   try {
     const saved = localStorage.getItem(LANGUAGE_STORAGE_KEY);
-    if (saved === "zh-CN" || saved === "en") return saved;
+    if (isAppLanguage(saved)) return saved;
+    const detected = detectLanguage(navigator.language);
+    if (detected !== "zh-TW") return detected;
+    // 更新前就在用的人看惯了简体，只有第一次打开的人才默认繁体
+    const initial = localStorage.length > 0 ? "zh-CN" : "zh-TW";
+    localStorage.setItem(LANGUAGE_STORAGE_KEY, initial);
+    return initial;
   } catch {
   }
-  return /^zh(?:-|$)/i.test(navigator.language) ? "zh-CN" : "en";
+  return detectLanguage(navigator.language);
 }
 
 let language = loadLanguage();
@@ -32,6 +51,29 @@ export function setLanguage(next: AppLanguage): void {
   }
 }
 
+const traditionalChars = new Map(
+  characters.split(/\s+/).filter(Boolean).map((pair) => [pair[0], pair[1]] as const)
+);
+const wordRe = new RegExp(
+  Object.keys(words)
+    .sort((a, b) => b.length - a.length)
+    .map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    .join("|") + "|[\\u3400-\\u9fff]",
+  "g"
+);
+const traditionalCache = new Map<string, string>();
+
+export function toTraditional(source: string): string {
+  const cached = traditionalCache.get(source);
+  if (cached !== undefined) return cached;
+  const result = Object.hasOwn(sentences, source)
+    ? sentences[source]
+    : source.replace(wordRe, (hit) => words[hit] ?? traditionalChars.get(hit) ?? hit);
+  if (traditionalCache.size > 5000) traditionalCache.clear();
+  traditionalCache.set(source, result);
+  return result;
+}
+
 export function escapeHtml(value: string): string {
   return value
     .replace(/&/g, "&amp;")
@@ -50,17 +92,24 @@ function interpolate(message: string, values: MessageValue[]): string {
   );
 }
 
+function translate(source: string): string {
+  if (language === "zh-TW") return toTraditional(source);
+  return language === "en" && Object.hasOwn(translations, source) ? translations[source] : source;
+}
+
+// 填进 {0} 的内容（名字、路径）不参与翻译
 export function t(source: string, ...values: MessageValue[]): string {
-  const message = language === "en" && Object.hasOwn(translations, source) ? translations[source] : source;
-  return interpolate(message, values);
+  return interpolate(translate(source), values);
 }
 
 export function tHtml(source: string, ...values: MessageValue[]): string {
-  const message = language === "en" && Object.hasOwn(translations, source) ? escapeHtml(translations[source]) : source;
-  return interpolate(message, values);
+  const message = translate(source);
+  return interpolate(language === "en" && message !== source ? escapeHtml(message) : message, values);
 }
 
 const CJK_RE = /[\u4e00-\u9fff]/;
+// 后端拼好的整句里，「」里的名字、文件路径和网址照原样留着
+const NAME_OR_PATH_RE = /(「[^」]*」|[A-Za-z]:[\\/][^\n，。；]*|https?:\/\/[^\s，。；]+)/;
 
 const BACKEND_EXACT_EN: Readonly<Record<string, string>> = {
   "每日上限": "Daily limit",
@@ -408,12 +457,15 @@ const BACKEND_PATTERN_RULES: ReadonlyArray<readonly [RegExp, (...args: string[])
   [/^(.+?)\s*积分$/, (_, n) => `${n} credits`],
   [/^Credits 余额\s*(.+)$/, (_, bal) => `Credits: ${bal}`],
   [/^当前\s*(.+?)\s*\/\s*(.+)$/, (_, cur, max) => `${cur} / ${max}`],
+  [/^今天\s*(\d[\d:]*)$/, (_, tm) => `today ${tm}`],
+  [/^明天\s*(\d[\d:]*)$/, (_, tm) => `tomorrow ${tm}`],
+  [/^(\d{1,2})月(\d{1,2})日(?:\s*([0-9:]+))?$/, (_, m, d, tm) => (tm ? `${m}/${d} ${tm}` : `${m}/${d}`)],
   [/^今天\s*(.+?)\s*重置$/, (_, tm) => `Resets today ${tm}`],
   [/^明天\s*(.+?)\s*重置$/, (_, tm) => `Resets tomorrow ${tm}`],
   [/^(?:将在\s*)?(\d{4})年(\d{1,2})月(\d{1,2})日(?:\s*([0-9:]+))?\s*重置$/, (_, y, m, d, tm) => (tm ? `Resets ${y}-${m}-${d} ${tm}` : `Resets ${y}-${m}-${d}`)],
   [/^(?:将在\s*)?(\d{1,2})月(\d{1,2})日(?:\s*([0-9:]+))?\s*重置$/, (_, m, d, tm) => (tm ? `Resets ${m}/${d} ${tm}` : `Resets ${m}/${d}`)],
-  [/^(?:每周限额将在|周限额重置时间[:：]?|将在)\s*(.+?)\s*重置$/, (_, val) => `Resets ${val}`],
-  [/^(?:每周限额将在|周限额重置时间[:：]?|将在)\s*(.+)$/, (_, val) => `Resets ${val}`],
+  [/^(?:每周限额将在|周限额重置时间[:：]?|将在)\s*(.+?)\s*重置$/, (_, val) => `Resets ${tBackend(val)}`],
+  [/^(?:每周限额将在|周限额重置时间[:：]?|将在)\s*(.+)$/, (_, val) => `Resets ${tBackend(val)}`],
   [/^约\s*(\d+)\s*天后重置$/, (_, d) => `Resets in ~${d}d`],
   [/^约\s*(\d+)\s*小时\s*(\d+)\s*分\s*后重置$/, (_, h, m) => `Resets in ~${h}h ${m}m`],
   [/^约\s*(\d+)\s*小时后重置$/, (_, h) => `Resets in ~${h}h`],
@@ -517,16 +569,47 @@ const BACKEND_PATTERN_RULES: ReadonlyArray<readonly [RegExp, (...args: string[])
   [/^已将\s*(\d+)\s*个账号切回网页端模式$/, (_, n) => `Switched ${n} accounts back to web view mode`],
 ];
 
+// 带 {0} 的句子变成匹配规则。以 HTTP 状态码结尾的，后面常再跟一段原因
+const BACKEND_TEMPLATES = Object.entries(backendEnglish)
+  .filter(([source]) => source.includes("{0}"))
+  .map(([source, message]) => {
+    const order: number[] = [];
+    const body = source.split(/\{(\d+)\}/).map((part, i) => {
+      if (i % 2 === 0) return part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      order.push(Number(part));
+      return source.includes(`HTTP {${part}}`) ? "(\\d+)" : "([\\s\\S]+?)";
+    }).join("");
+    const tail = /HTTP \{\d+\}\)?$/.test(source) ? "(?:[:：]\\s*([\\s\\S]+))?" : "";
+    return [new RegExp(`^${body}${tail}$`), order, message] as const;
+  });
+
 export function tBackend(source: string): string {
-  if (language !== "en" || !source || !CJK_RE.test(source)) {
+  if (language === "zh-CN" || !source || !CJK_RE.test(source)) {
     return source;
   }
   const trimmed = source.trim();
+  if (language === "zh-TW") {
+    return Object.hasOwn(translations, trimmed) || Object.hasOwn(BACKEND_EXACT_EN, trimmed)
+      ? toTraditional(source)
+      : source.split(NAME_OR_PATH_RE).map((part, i) => (i % 2 ? part : toTraditional(part))).join("");
+  }
   if (Object.hasOwn(translations, trimmed)) {
     return translations[trimmed];
   }
   if (Object.hasOwn(BACKEND_EXACT_EN, trimmed)) {
     return BACKEND_EXACT_EN[trimmed];
+  }
+  if (Object.hasOwn(backendEnglish, trimmed)) {
+    return backendEnglish[trimmed];
+  }
+  for (const [re, order, message] of BACKEND_TEMPLATES) {
+    const match = trimmed.match(re);
+    if (match) {
+      const values: string[] = [];
+      order.forEach((slot, i) => (values[slot] = tBackend(match[i + 1])));
+      const detail = match[order.length + 1];
+      return interpolate(message, values) + (detail ? `: ${tBackend(detail)}` : "");
+    }
   }
   for (const [re, formatter] of BACKEND_PATTERN_RULES) {
     const match = trimmed.match(re);
@@ -539,4 +622,11 @@ export function tBackend(source: string): string {
 
 export function tError(err: unknown): string {
   return tBackend(String(err));
+}
+
+// 发布说明里中文在前、英文在后，中间隔一行「English」，由 scripts/make-latest-json.mjs 拼成
+export function localizeReleaseNotes(notes: string): string {
+  const [chinese, english] = notes.split(/\n+English\n+/);
+  if (language === "en" && english) return english.trim();
+  return language === "zh-TW" ? toTraditional(chinese.trim()) : chinese.trim();
 }

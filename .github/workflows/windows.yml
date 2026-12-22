@@ -34,6 +34,7 @@ jobs:
         with:
           workspaces: ./src-tauri -> target
       - run: npm ci
+      - run: node scripts/check-i18n.mjs
       - run: node scripts/fetch-sing-box.mjs --targets x86_64-pc-windows-msvc
       - run: npm run tauri -- build --target x86_64-pc-windows-msvc --bundles nsis --config src-tauri/tauri.desktop.conf.json --ci
       - name: Collect installer

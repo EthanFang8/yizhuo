@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { escapeHtml, getLanguage, setLanguage, t, tBackend, tHtml } from "./i18n";
+import { escapeHtml, getLanguage, isAppLanguage, localizeReleaseNotes, setLanguage, t, tBackend, tHtml } from "./i18n";
 
 function localizeProviderName(prov: Pick<ProviderInfo, "name"> | null | undefined): string {
   const raw = prov?.name ?? "";
@@ -2267,7 +2267,7 @@ function searchAllMessages(state: ManagerSnapshot, rawQuery: string, limit = 24)
     const ext = extMap.get(dc.accountUuid);
     const prov = provMap.get(pid);
     const title = acc?.alias || ext?.name || dc.accountUuid;
-    const badge = prov?.shortName || pid;
+    const badge = localizeProviderShortName(prov) || pid;
 
     for (let i = dc.messages.length - 1; i >= 0; i -= 1) {
       const m = dc.messages[i];
@@ -8209,7 +8209,7 @@ function resolveMemberMeta(
     isExternal: false,
     acc,
     alias: displayAlias,
-    providerShort: pInfo?.shortName ?? key.providerId.toUpperCase(),
+    providerShort: localizeProviderShortName(pInfo) || key.providerId.toUpperCase(),
     loggedOut,
     pageError: loggedOut ? null : findAccountPageError(state, key),
     warm: state.warmAccounts.some((w) => sameAccountKey(w, baseMemberKey(key))),
@@ -8229,7 +8229,7 @@ function resolveMemberCategory(
   const pInfo = state.providers.find((p) => p.id === key.providerId);
   return {
     id: pInfo?.id ?? key.providerId,
-    label: pInfo?.shortName ?? key.providerId.toUpperCase(),
+    label: localizeProviderShortName(pInfo) || key.providerId.toUpperCase(),
   };
 }
 
@@ -9706,7 +9706,7 @@ function renderUpdateModal(): string {
   let bodyHtml = "";
   if (res) {
     bodyHtml += `<div class="modal-desc">${tHtml("现在是 {0}，新版是 {1}。", escapeHtml(res.currentVersion), escapeHtml(res.latestVersion))}${res.size ? ` ${escapeHtml(formatBytes(res.size))}` : ""}</div>`;
-    bodyHtml += `<div class="update-notes">${escapeHtml(res.releaseNotes.trim() || t("包含稳定性改进与问题修复。"))}</div>`;
+    bodyHtml += `<div class="update-notes">${escapeHtml(localizeReleaseNotes(res.releaseNotes) || t("包含稳定性改进与问题修复。"))}</div>`;
     bodyHtml += `<div class="modal-desc">${
       canInstall
         ? tHtml("更新时一桌会关掉再自己打开，账号和聊天都还在。")
@@ -10951,6 +10951,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         <span class="setting-label">${tHtml("界面语言")}</span>
         <select id="modal-language-select" class="modal-input setting-select">
           <option value="zh-CN" lang="zh-CN" ${getLanguage() === "zh-CN" ? "selected" : ""}>简体中文</option>
+          <option value="zh-TW" lang="zh-TW" ${getLanguage() === "zh-TW" ? "selected" : ""}>繁體中文</option>
           <option value="en" lang="en" ${getLanguage() === "en" ? "selected" : ""}>English</option>
         </select>
       </label>
@@ -14049,7 +14050,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const items: Array<{ label: string; tag: string; action: string; payload?: string }> = [];
     for (const acc of state.accounts) {
       const prov = state.providers.find((p) => p.id === acc.providerId);
-      const label = `${acc.alias || acc.uuid} (${prov?.shortName || acc.providerId})`;
+      const label = `${acc.alias || acc.uuid} (${localizeProviderShortName(prov) || acc.providerId})`;
       if (!q || label.toLowerCase().includes(q)) {
         items.push({
           label,
@@ -14399,7 +14400,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
   return `
     <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
       <div class="modal-card">
-        <div class="modal-title">${tHtml("移除「{0}」", escapeHtml(modal.account.alias))}</div>
+        <div class="modal-title">${tHtml("移除「{0}」", escapeHtml(localizeAccountAlias(modal.account.alias)))}</div>
         <div class="modal-desc">${tHtml("将关闭该视图并彻底清除本机独立浏览资料（Cookie 与存储）。云端账号及历史对话仍由官方保留。")}</div>
         <div class="modal-footer">
           <button id="modal-cancel-btn" class="btn" type="button">${tHtml("取消")}</button>
@@ -17073,7 +17074,7 @@ function isAsciiWordChar(ch: string | undefined): boolean {
   return Boolean(ch && /^[A-Za-z0-9_]$/.test(ch));
 }
 
-const ALL_MENTION_KEYWORDS = ["全体成员", "所有人", "全体", "all"];
+const ALL_MENTION_KEYWORDS = ["全体成员", "全體成員", "所有人", "全体", "全體", "all"];
 
 function memberProviderTag(providerId: string): string {
   if (providerId === "muse") return "Muse";
@@ -17902,7 +17903,7 @@ function renderGroupMessagesHtml(
                         ? t("我")
                         : resolveGroupMessageSenderName(state, quotedRefMsg);
                     const qSnippet = quotedRefMsg.content.replace(/\s+/g, " ").trim().slice(0, 120);
-                    return `<div class="group-msg-quote-ref"><span class="group-msg-quote-sender">${escapeHtml(qSender)}：</span>${escapeHtml(qSnippet)}</div>`;
+                    return `<div class="group-msg-quote-ref"><span class="group-msg-quote-sender">${escapeHtml(qSender)}${tHtml("：")}</span>${escapeHtml(qSnippet)}</div>`;
                   })()
                 : "";
               const userMediaHtml = renderMessageMediaHtml(msg.media ?? []);
@@ -18613,7 +18614,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
               ${
                 activeQuoteMsg
                   ? `<div class="group-quote-bar">
-                      <span class="group-quote-bar-text">${tHtml("引用")} <strong>${escapeHtml(activeQuoteMsg.role === "user" ? t("我") : resolveGroupMessageSenderName(state, activeQuoteMsg))}</strong>：${escapeHtml(activeQuoteMsg.content.replace(/\s+/g, " ").trim().slice(0, 120))}</span>
+                      <span class="group-quote-bar-text">${tHtml("引用")} <strong>${escapeHtml(activeQuoteMsg.role === "user" ? t("我") : resolveGroupMessageSenderName(state, activeQuoteMsg))}</strong>${tHtml("：")}${escapeHtml(activeQuoteMsg.content.replace(/\s+/g, " ").trim().slice(0, 120))}</span>
                       <button id="group-quote-clear-btn" class="group-quote-clear" type="button" title="${tHtml("取消引用")}" aria-label="${tHtml("取消引用")}">×</button>
                     </div>`
                   : ""
@@ -22708,7 +22709,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           {
             label: t("全体成员"),
             sub: t("每个号都会回答，都耗额度"),
-            insert: getLanguage() === "en" ? "all" : "全体成员",
+            insert: getLanguage() === "en" ? "all" : t("全体成员"),
           },
           ...groupByMemberCategory(
             state,
@@ -23263,7 +23264,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   document.querySelector<HTMLSelectElement>("#modal-language-select")?.addEventListener("change", (event) => {
     const value = (event.currentTarget as HTMLSelectElement).value;
-    if (value !== "zh-CN" && value !== "en") return;
+    if (!isAppLanguage(value)) return;
     setLanguage(value);
     void syncNativeLanguage();
     rerenderPreservingScroll();
