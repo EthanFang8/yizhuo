@@ -71,6 +71,14 @@ jobs:
           workspaces: ./src-tauri -> target
           key: ${{ matrix.target }}
           cache-on-failure: true
+      # 依赖存下来，免得每次都去下载，被站点限流
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ matrix.target }}-${{ hashFiles('src-tauri/plugins/account-session/android/build.gradle.kts', 'package-lock.json') }}
+          restore-keys: gradle-
       - run: npm ci
       - run: npm run tauri -- android init --ci --skip-targets-install
       - run: python3 scripts/prepare-android.py
@@ -79,7 +87,7 @@ jobs:
         run: |
           for i in 1 2 3; do
             npm run tauri -- android build --apk --target ${{ matrix.target }} ${{ matrix.features }} --ci && exit 0
-            sleep 20
+            sleep $((i * 60))
           done
           exit 1
       # 仓库里存了正式密钥就用它，没有就现做一把临时的，只能试装。见 docs/android-signing.md
