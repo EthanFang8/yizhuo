@@ -1,5 +1,6 @@
 export const english = {
   "界面语言": "Language",
+  "添加": "Add",
   "有额外额度": "Has extra quota",
   "额外剩 {0}%": "Extra {0}% left",
   "等审批": "Needs approval",

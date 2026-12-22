@@ -17,7 +17,8 @@ for(const a of ['title','placeholder','aria-label'])for(const e of document.quer
 const over=[...document.querySelectorAll('button,.setting-label,.appearance-seg-btn,.modal-title,.appearance-title')].filter(e=>e.offsetParent&&(e.scrollWidth>e.clientWidth+2)&&getComputedStyle(e).display!=='inline').map(e=>'OVER '+(e.id||e.className)+' | '+e.textContent.trim().slice(0,60)+' '+e.scrollWidth+'/'+e.clientWidth);
 const r=document.documentElement;if(r.scrollWidth>r.clientWidth)over.push('PAGE '+r.scrollWidth);return {o,over}})()`;
 const all={};
-for(const lang of ["en","zh-TW","zh-CN"]){
+const LANGS=process.env.LANGS.split(",");
+for(const lang of LANGS){
  const seen=all[lang]=new Map();const overs=new Set();
  const open=async(hash="")=>{await send("Page.navigate",{url:"about:blank"});await send("Page.navigate",{url:"http://127.0.0.1:4178/"+hash});await sleep(300);
   if(await js("localStorage.maam_language")!==lang){await js(`localStorage.clear();localStorage.setItem("maam_language","${lang}")`);await send("Page.reload");}
@@ -46,8 +47,8 @@ for(const lang of ["en","zh-TW","zh-CN"]){
  for(const x of overs)console.log(lang,x);
 }
 const SIMP=new Set(JSON.parse(readFileSync(".tmp-ui/simp.json")));
-console.log("=== EN 里的中文");for(const [x,n] of all.en)if(/[\u3400-\u9fff]/.test(x))console.log(n+"\t"+x.slice(0,200));
-console.log("=== TW 里的简体");for(const [x,n] of all["zh-TW"])if([...x].some(c=>SIMP.has(c)))console.log(n+"\t"+x.slice(0,200));
-console.log("=== TW 全部");for(const [x,n] of all["zh-TW"])if(/[\u3400-\u9fff]/.test(x))console.log(x.replace(/\n/g," ").slice(0,220));
-console.log("=== EN 全部");for(const [x,n] of all.en)console.log(x.replace(/\n/g," ").slice(0,220));
+console.log("=== EN 里的中文");for(const [x,n] of all.en??[])if(/[\u3400-\u9fff]/.test(x))console.log(n+"\t"+x.slice(0,200));
+console.log("=== TW 里的简体");for(const [x,n] of all["zh-TW"]??[])if([...x].some(c=>SIMP.has(c)))console.log(n+"\t"+x.slice(0,200));
+console.log("=== TW 全部");for(const [x,n] of all["zh-TW"]??[])if(/[\u3400-\u9fff]/.test(x))console.log(x.replace(/\n/g," ").slice(0,220));
+console.log("=== EN 全部");for(const [x,n] of all.en??[])console.log(x.replace(/\n/g," ").slice(0,220));
 ch.kill();process.exit(0);
