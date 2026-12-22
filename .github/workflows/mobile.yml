@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: [claude/mobile-0r7vg0]
-    paths-ignore: ["**.md", "NOTICE", "scripts/mobile-screens.mjs", "scripts/mobile-mock.js", ".github/workflows/mobile-screens.yml"]
+    paths-ignore: ["**.md", "NOTICE", "scripts/mobile-screens.mjs", "scripts/mobile-mock.js", ".github/workflows/mobile-screens.yml", ".github/workflows/tmp-try.yml", "scripts/mobile-android-e2e.mjs"]
 
 permissions:
   contents: read
@@ -159,7 +159,7 @@ jobs:
             sleep 5
           done
           tail -40 emu.log; exit 1
-      - run: sudo apt-get install -y imagemagick >/dev/null
+      - run: sudo apt-get update -qq && sudo apt-get install -y imagemagick >/dev/null
       - name: Try it
         run: node scripts/mobile-android-e2e.mjs
       - if: always()
