@@ -28,9 +28,8 @@ ui press 加账号或建群 10 && ui press "加 Claude" 10 || bad "菜单里没�
 ui text 可以用了 90 || bad "登录后没有变成可以用"
 ui press 添加 10 || bad "加不进成员"
 sleep 2; ui press 加账号或建群 10 && ui press 建一个群 10 || bad "打不开建群窗口"
-sleep 2; ui press 用你自己的额度 5 || bad "建群窗口里选不到 Claude"
+sleep 2; ui text "已选 1 个" 5 || bad "建群窗口里没有默认选上 Claude"
 shot 8-create-group
-ui tree | tail -40
 ui press 创建 10 || bad "建不了群"
 ui text 选谁来回答 20 || bad "没有进到群里"
 ui focus 选谁来回答 || true
