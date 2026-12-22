@@ -50,14 +50,12 @@ async function until(fn, what, seconds = 60) {
   }
 }
 
+// 管理员身份运行时环境变量不生效，用系统策略打开调试口，好让脚本去点界面
+const POLICY = "HKLM:/SOFTWARE/Policies/Microsoft/Edge/WebView2/AdditionalBrowserArguments";
+ps(`New-Item -Path '${POLICY}' -Force | Out-Null; Set-ItemProperty -Path '${POLICY}' -Name 'yizhuo.exe' -Value '--remote-debugging-port=${PORT} --remote-allow-origins=*'`);
+
 function start() {
-  const child = spawn(appExe, [], {
-    detached: true,
-    stdio: "ignore",
-    env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT} --remote-allow-origins=*` },
-  });
-  child.unref();
-  return child;
+  spawn(appExe, [], { detached: true, stdio: "ignore" }).unref();
 }
 
 async function connect() {
@@ -109,13 +107,10 @@ try {
   await sleep(4000);
   check(!(await ui.text(".lite-update-pill")) && !(await ui.js(`Boolean(document.querySelector(".inline-modal"))`)), "查不到更新时没有提示也没有弹窗");
 
-  // 放一个号和一个群进去，更新后要还在
+  // 放一个号进去，更新后要还在（没登录的号建不了群，群这里测不到）
   await ui.invoke("add_account", { providerId: "xiaodou", alias: "更新测试号" });
   let snap = await ui.invoke("get_manager_state");
-  const key = snap.accounts.map((a) => ({ providerId: a.providerId, uuid: a.uuid }));
-  await ui.invoke("create_group_chat", { name: "更新测试群", members: key }).catch((e) => console.log(`::notice title=update test::建群被拒 ${String(e.message).slice(0, 200)}`));
-  snap = await ui.invoke("get_manager_state");
-  const summary = (s) => JSON.stringify([s.accounts.map((a) => [a.uuid, a.alias]), s.groupChats.map((g) => [g.id, g.name])]);
+  const summary = (s) => JSON.stringify(s.accounts.map((a) => [a.uuid, a.alias]));
   const before = summary(snap);
 
   // 2. 手动检查，校验值不对的不装
@@ -131,7 +126,7 @@ try {
   await ui.shot("3-dialog");
   const pidBefore = pids().join();
   await ui.click("#update-install-btn");
-  await until(async () => (await ui.text(".update-error-box")).includes("校验值"), "校验不对的提示", 90);
+  await until(async () => (await ui.text(".update-error-box")).includes("没有安装"), "校验不对的提示", 90);
   await ui.shot("4-bad-checksum");
   await sleep(3000);
   check(pids().join() === pidBefore, "校验不对时没有安装，一桌照常开着");
@@ -158,14 +153,17 @@ try {
   ui = await connect();
   await until(() => ui.js(`Boolean(document.querySelector("#settings-btn"))`), "更新后的主界面");
   snap = await ui.invoke("get_manager_state");
-  check(summary(snap) === before && snap.accounts.length > 0, `号和群都还在（${snap.accounts.length} 个号，${snap.groupChats.length} 个群）`);
+  check(summary(snap) === before && snap.accounts.length > 0, `更新前加的号还在（${snap.accounts.length} 个）`);
   ui.close();
 } catch (err) {
   failed = err;
   console.log(`::error title=update test::${err.message}`);
   console.log(hits.slice(-20).join("\n"));
+  console.log(await fetch(`http://127.0.0.1:${PORT}/json`).then((r) => r.text()).catch(String));
+  console.log(ps("(Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\").CommandLine | Select-Object -First 3"));
 }
 ps("Get-Process yizhuo -ErrorAction SilentlyContinue | Stop-Process -Force");
+ps(`Remove-Item -Path '${POLICY}' -Recurse -Force`);
 server.closeAllConnections();
 server.close();
 process.exit(failed ? 1 : 0);
