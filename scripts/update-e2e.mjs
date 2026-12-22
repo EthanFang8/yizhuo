@@ -50,14 +50,12 @@ async function until(fn, what, seconds = 60) {
   }
 }
 
+// 管理员身份运行时环境变量不生效，用系统策略打开调试口，好让脚本去点界面
+const POLICY = "HKLM:/SOFTWARE/Policies/Microsoft/Edge/WebView2/AdditionalBrowserArguments";
+ps(`New-Item -Path '${POLICY}' -Force | Out-Null; Set-ItemProperty -Path '${POLICY}' -Name 'yizhuo.exe' -Value '--remote-debugging-port=${PORT} --remote-allow-origins=*'`);
+
 function start() {
-  const child = spawn(appExe, [], {
-    detached: true,
-    stdio: "ignore",
-    env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT} --remote-allow-origins=*` },
-  });
-  child.unref();
-  return child;
+  spawn(appExe, [], { detached: true, stdio: "ignore" }).unref();
 }
 
 async function connect() {
@@ -149,7 +147,7 @@ try {
   await sleep(8000);
   check(pids().join() === pidAfter, `装好后自己重开（用了 ${Math.round((Date.now() - installedAt - 8000) / 1000)} 秒）`);
   const version = ps("(Get-ItemProperty 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/*','HKLM:/Software/Microsoft/Windows/CurrentVersion/Uninstall/*' -ErrorAction SilentlyContinue | Where-Object { $_.UninstallString -like '*Diehao*' -or $_.MainBinaryName -eq 'yizhuo.exe' }).DisplayVersion -join ','");
-  check(version === manifest.version, `系统里登记的版本是 ${version}`);
+  check(version === (process.env.EXPECT_VERSION ?? manifest.version), `系统里登记的版本是 ${version}`);
 
   // 4. 数据还在
   ps(`Stop-Process -Id ${pidAfter} -Force`);
@@ -164,8 +162,11 @@ try {
   failed = err;
   console.log(`::error title=update test::${err.message}`);
   console.log(hits.slice(-20).join("\n"));
+  console.log(await fetch(`http://127.0.0.1:${PORT}/json`).then((r) => r.text()).catch(String));
+  console.log(ps("(Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\").CommandLine | Select-Object -First 3"));
 }
 ps("Get-Process yizhuo -ErrorAction SilentlyContinue | Stop-Process -Force");
+ps(`Remove-Item -Path '${POLICY}' -Recurse -Force`);
 server.closeAllConnections();
 server.close();
 process.exit(failed ? 1 : 0);
