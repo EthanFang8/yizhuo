@@ -16729,7 +16729,9 @@ function renderNativeDirectStageCard(
           ${
             isWaiting
               ? t("请在打开的系统浏览器中完成 OpenAI / ChatGPT 登录授权；完成后将自动回调 localhost:1455 并接入 Dot 原生协议。")
-              : t("OpenAI 已禁止内嵌 WebView 登录；点击下方按钮将在系统浏览器完成官方 OAuth 授权并自动回传凭据（支持多号无痕登录与代理线路）。")
+              : isMobilePlatform(state.platform)
+                ? t("点下面的按钮，会打开手机浏览器登录 ChatGPT。登录好后回到一桌就行。")
+                : t("OpenAI 已禁止内嵌 WebView 登录；点击下方按钮将在系统浏览器完成官方 OAuth 授权并自动回传凭据（支持多号无痕登录与代理线路）。")
           }
         </div>
         ${isWaiting ? `<div class="progress-track"><div class="progress-bar"></div></div>` : ""}

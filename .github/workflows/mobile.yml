@@ -1,26 +1,39 @@
-# 一桌手机版：打试用包并在模拟器里真开一遍。不碰发布页。
-name: Mobile test builds
+# 一桌手机版：打安卓和 iPhone 的包，并在模拟器里真开一遍。推 v* 标签时才放到发布页。
+name: Mobile apps
 
 on:
   workflow_dispatch:
   push:
-    branches: [claude/mobile-0r7vg0]
-    paths-ignore: ["**.md", "NOTICE", "scripts/mobile-screens.mjs", "scripts/mobile-mock.js", ".github/workflows/mobile-screens.yml", ".github/workflows/tmp-try.yml", "scripts/mobile-android-e2e.mjs"]
+    branches: [main, claude/mobile-0r7vg0]
+    tags: ["v*"]
+    paths-ignore: ["**.md", "NOTICE", "scripts/mobile-screens.mjs", "scripts/mobile-mock.js", ".github/workflows/mobile-screens.yml", "scripts/mobile-android-e2e.mjs"]
 
 permissions:
   contents: read
 
 concurrency:
-  group: mobile-build-${{ github.sha }}
-  cancel-in-progress: false
+  group: mobile-build-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   NDK_VERSION: 28.2.13676358
   BUILD_TOOLS: 36.0.0
 
 jobs:
+  # 发布时必须有正式密钥：临时签名的包放出去，以后就没法直接升级了
+  key:
+    name: Signing key
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          HAS_KEY: ${{ secrets.ANDROID_KEY_PFX != '' && secrets.ANDROID_KEY_PASSWORD != '' }}
+        run: |
+          echo "::notice title=android key::正式密钥：$HAS_KEY"
+          case "$GITHUB_REF" in refs/tags/v*) [ "$HAS_KEY" = true ] || { echo "还没存安卓签名密钥，见 docs/android-signing.md" >&2; exit 1; };; esac
+
   android:
     name: Android ${{ matrix.target }}
+    needs: key
     runs-on: ubuntu-24.04
     timeout-minutes: 70
     strategy:
@@ -112,7 +125,7 @@ jobs:
           mkdir out
           bt="$ANDROID_HOME/build-tools/$BUILD_TOOLS"
           "$bt/zipalign" -P 16 -f 4 "$unsigned" "$RUNNER_TEMP/a.apk"
-          "$bt/apksigner" sign --ks "$ks" --ks-type PKCS12 --ks-pass env:KEY_PASSWORD --out "out/yizhuo_${v}_android_${{ matrix.target }}$suffix.apk" "$RUNNER_TEMP/a.apk"
+          "$bt/apksigner" sign --ks "$ks" --ks-type PKCS12 --ks-pass env:KEY_PASSWORD --out "out/yizhuo_${v}_android${{ matrix.target == 'x86_64' && '_x86_64' || '' }}$suffix.apk" "$RUNNER_TEMP/a.apk"
           rm -f out/*.idsig
           "$bt/apksigner" verify --print-certs out/*.apk
           "$bt/aapt2" dump badging out/*.apk | grep -E "^package|sdkVersion|targetSdk|uses-permission|application-label:|native-code"
@@ -167,6 +180,7 @@ jobs:
 
   ios:
     name: iOS
+    needs: key
     runs-on: macos-15
     timeout-minutes: 80
     env:
@@ -206,3 +220,38 @@ jobs:
           name: ios-unsigned
           path: out/*.ipa
           if-no-files-found: error
+
+  # 只在推 v* 标签时：等 Windows 和 Mac 都放好，再把手机的文件放上去
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [android, android-try, ios]
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: android-aarch64
+          path: out
+      - uses: actions/download-artifact@v7
+        with:
+          name: ios-unsigned
+          path: out
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          [ "v$(jq -r .version src-tauri/tauri.conf.json)" = "$TAG" ] || { echo "代码的版本号和 $TAG 对不上" >&2; exit 1; }
+          # Mac 最后一步是写说明；说明里有了 Mac，才轮到手机，不会同时改
+          for i in $(seq 130); do
+            if gh release view "$TAG" --json body,isDraft \
+              --jq '(.isDraft|not) and (.body|contains("**Mac 测试版怎么装**"))' 2>/dev/null | grep -qx true; then break; fi
+            [ "$i" = 130 ] && { echo "Mac 那边一直没有放好，手机先不放；修好后重跑这一步就行" >&2; exit 1; }
+            sleep 60
+          done
+          bash scripts/publish-mobile.sh "$TAG" out

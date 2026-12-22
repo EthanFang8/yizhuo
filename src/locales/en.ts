@@ -957,6 +957,7 @@ export const english = {
   "粘贴 http://localhost:1455/auth/callback?code=... 或 Access Token": "Paste http://localhost:1455/auth/callback?code=... or an access token",
   "已通过 OpenAI 官方 OAuth 授权直连 ChatGPT Dot，支持实时流式单聊与多 AI 群聊协同；无需打开网页。": "Connected to ChatGPT Dot via OpenAI OAuth for streaming direct and group chats.",
   "请在打开的系统浏览器中完成 OpenAI / ChatGPT 登录授权；完成后将自动回调 localhost:1455 并接入 Dot 原生协议。": "Complete OpenAI sign-in in your browser. It will redirect to localhost:1455 and connect Dot automatically.",
+  "点下面的按钮，会打开手机浏览器登录 ChatGPT。登录好后回到一桌就行。": "Tap the button below to sign in to ChatGPT in your phone's browser, then come back to Yizhuo.",
   "OpenAI 已禁止内嵌 WebView 登录；点击下方按钮将在系统浏览器完成官方 OAuth 授权并自动回传凭据（支持多号无痕登录与代理线路）。": "OpenAI blocks embedded WebViews. Sign in via your system browser using official OAuth (supports incognito windows and proxies).",
   "重新打开浏览器": "Reopen browser",
   "复制授权链接（无痕多号）": "Copy auth link (incognito)",
