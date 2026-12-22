@@ -370,7 +370,9 @@ fn manifest_to_update_result(
     return None;
   }
   let asset = manifest.platforms.get(platform_key);
-  let has_update = is_newer_version(current_version, &latest_version);
+  // 新版不一定每次都有手机安装包，没有就不提示
+  let has_update =
+    is_newer_version(current_version, &latest_version) && (cfg!(desktop) || asset.is_some());
   Some(UpdateCheckResult {
     current_version: current_version.to_string(),
     latest_version,
@@ -477,8 +479,9 @@ async fn check_public_updates(app: &AppHandle) -> Result<UpdateCheckResult, Stri
   let release: GithubRelease =
     serde_json::from_str(&body).map_err(|e| format!("解析更新信息失败: {e}"))?;
   let latest_version = clean_version(&release.tag_name).to_string();
-  let has_update = is_newer_version(&current_version, &latest_version);
   let asset = select_github_asset(&release.assets, platform_key);
+  let has_update =
+    is_newer_version(&current_version, &latest_version) && (cfg!(desktop) || asset.is_some());
 
   Ok(UpdateCheckResult {
     current_version: current_version.clone(),

@@ -1,0 +1,100 @@
+// 手机界面截图：用编的数据在无头浏览器里逐页打开，顺带找出挤出屏幕或太小点不到的按钮。
+import { spawn } from "node:child_process";
+import { createServer } from "node:http";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { extname, join } from "node:path";
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+mkdirSync("shots", { recursive: true });
+const mime = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png" };
+createServer((q, r) => {
+  let u = new URL(q.url, "http://x").pathname;
+  if (u === "/") u = "/index.html";
+  const f = u === "/mock.js" ? "scripts/mobile-mock.js" : join("dist", u);
+  if (!existsSync(f)) { r.statusCode = 404; return r.end(); }
+  r.setHeader("content-type", mime[extname(f)] ?? "application/octet-stream");
+  let b = readFileSync(f);
+  if (u === "/index.html") b = String(b).replace("<head>", '<head><script src="/mock.js"></script>');
+  r.end(b);
+}).listen(4178);
+
+const chrome = spawn(process.env.CHROME || "google-chrome", ["--headless=new", "--no-sandbox", "--remote-debugging-port=9333", "--user-data-dir=/tmp/ch", "about:blank"], { stdio: "ignore" });
+let page;
+for (let i = 0; i < 40 && !page; i++) {
+  await sleep(500);
+  page = await fetch("http://127.0.0.1:9333/json").then((r) => r.json()).then((l) => l.find((x) => x.type === "page")).catch(() => null);
+}
+const ws = new WebSocket(page.webSocketDebuggerUrl);
+await new Promise((r) => (ws.onopen = r));
+let id = 0;
+const waiting = new Map();
+let bad = 0;
+ws.onmessage = (m) => {
+  const d = JSON.parse(m.data);
+  if (d.method === "Runtime.exceptionThrown") {
+    bad++;
+    console.log("EXC", String(d.params.exceptionDetails.exception?.description ?? "").slice(0, 300));
+  }
+  waiting.get(d.id)?.(d);
+  waiting.delete(d.id);
+};
+const send = (method, params = {}) => new Promise((r) => { const n = ++id; waiting.set(n, r); ws.send(JSON.stringify({ id: n, method, params })); });
+const js = async (expression) => (await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })).result?.result?.value;
+await send("Runtime.enable");
+await send("Page.enable");
+await send("Emulation.setDeviceMetricsOverride", { width: 393, height: 852, deviceScaleFactor: 2, mobile: true });
+await send("Emulation.setTouchEmulationEnabled", { enabled: true });
+
+const CHECK = `(()=>{const o=[];const vis=e=>e.offsetParent!==null||getComputedStyle(e).position==='fixed';
+for(const e of document.querySelectorAll('button,[role=button],input,select,textarea')){if(!vis(e))continue;const r=e.getBoundingClientRect();if(!r.width)continue;
+const n=(e.id||e.className)+' | '+(e.textContent||e.ariaLabel||'').trim().slice(0,24);
+if(r.left<-1||r.right>innerWidth+1)o.push('OUT '+n+' '+Math.round(r.left)+'-'+Math.round(r.right));
+if((r.height<32||r.width<28)&&!/checkbox|radio|range|file/.test(e.type))o.push('SMALL '+n+' '+Math.round(r.width)+'x'+Math.round(r.height))}
+if(document.documentElement.scrollWidth>innerWidth)o.push('PAGE '+document.documentElement.scrollWidth);return o})()`;
+const seen = new Set();
+const grab = async (name) => {
+  await sleep(350);
+  for (const x of (await js(CHECK)) ?? []) if (!seen.has(x)) { seen.add(x); console.log(name, x); }
+  const s = await send("Page.captureScreenshot", { format: "jpeg", quality: 60 });
+  writeFileSync(`shots/${name}.jpg`, Buffer.from(s.result.data, "base64"));
+};
+const open = async (hash = "", theme = "light") => {
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: theme }] });
+  await send("Page.navigate", { url: "about:blank" });
+  await send("Page.navigate", { url: `http://127.0.0.1:4178/${hash}` });
+  for (let i = 0; i < 40; i++) { await sleep(150); if (await js("Boolean(document.querySelector('.lite-mobile'))")) break; }
+  await sleep(400);
+};
+const go = async (name, ...sel) => {
+  for (const s of sel) {
+    const ok = await js(`(()=>{const e=document.querySelector(${JSON.stringify(s)});if(!e)return false;e.scrollIntoView({block:'nearest'});e.click();return true})()`);
+    if (!ok) { bad++; console.log(name, "没有", s); }
+    await sleep(350);
+  }
+  await grab(name);
+};
+
+const only = process.env.ONLY?.split(",");
+const step = async (name, fn) => { if (!only || only.includes(name)) await fn(); };
+await step("empty", async () => { await open("#empty"); await grab("01-empty"); });
+await step("few", async () => { await open("#few"); await grab("02-members-only"); });
+await step("home", async () => { await open("#home"); await grab("03-home"); await go("04-plus", "#mobile-quick-menu-btn"); await open("#home", "dark"); await grab("05-home-dark"); });
+await step("group", async () => {
+  await open("#home"); await go("06-group", '[data-select-group-id="g1"]');
+  await go("07-pick", "#wx-group-target-popover-btn"); await go("08-group-settings", "#wx-target-popover-close", "#group-edit-members-btn");
+  await open("#home", "dark"); await go("09-group-dark", '[data-select-group-id="g1"]');
+  await open("#home"); await go("10-group-empty", '[data-select-group-id="g2"]');
+});
+await step("newgroup", async () => { await open("#home"); await go("11-newgroup", "#mobile-quick-menu-btn", '[data-quick-action="create-group"]'); });
+await step("add", async () => { for (const p of ["muse", "dot", "xiaodou"]) { await open("#empty"); await go(`12-add-${p}`, `[data-quick-add-provider="${p}"]`); } });
+await step("account", async () => {
+  for (const u of ["m1", "d1", "d2", "x1"]) { await open("#home"); await go(`13-open-${u}`, `[data-switch-uuid="${u}"]`); }
+  await open("#home"); await go("14-account-settings", '[data-rename-uuid="m1"]');
+});
+await step("settings", async () => {
+  for (const t of ["general", "appearance", "notifications", "network"]) { await open("#home"); await go(`15-settings-${t}`, "#settings-btn", `[data-settings-tab="${t}"]`); }
+  await go("16-update", "#about-check-update-btn", "#about-open-update-btn");
+});
+console.log("problems", bad);
+chrome.kill();
+process.exit(bad ? 1 : 0);

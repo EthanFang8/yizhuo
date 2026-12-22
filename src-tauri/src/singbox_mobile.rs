@@ -18,13 +18,18 @@ type Start = unsafe extern "C" fn(*const c_char, *mut c_char, usize) -> usize;
 type Stop = unsafe extern "C" fn(usize);
 type NodeProbe = (String, String, Result<(u64, String), String>);
 
-#[cfg(target_os = "ios")]
+#[cfg(all(target_os = "ios", mobile_proxy))]
 extern "C" {
   fn DiehaoSingBoxStart(config: *const c_char, error: *mut c_char, capacity: usize) -> usize;
   fn DiehaoSingBoxStop(handle: usize);
 }
 
-#[cfg(target_os = "ios")]
+#[cfg(all(target_os = "ios", not(mobile_proxy)))]
+fn engine_api() -> Result<(Start, Stop), String> {
+  Err("手机版不带代理引擎".to_string())
+}
+
+#[cfg(all(target_os = "ios", mobile_proxy))]
 fn engine_api() -> Result<(Start, Stop), String> {
   Ok((DiehaoSingBoxStart, DiehaoSingBoxStop))
 }

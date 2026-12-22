@@ -1,0 +1,151 @@
+# 一桌手机版：打试用包并在模拟器里真开一遍。不碰发布页。
+name: Mobile test builds
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/mobile-0r7vg0]
+    paths-ignore: ["**.md", "NOTICE"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NDK_VERSION: 28.2.13676358
+  BUILD_TOOLS: 36.0.0
+
+jobs:
+  ui:
+    name: Screens
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: sudo apt-get install -y fonts-noto-cjk >/dev/null
+      - run: node scripts/mobile-screens.mjs
+      - if: always()
+        run: for f in shots/*.jpg; do echo "IMGSTART:$f"; base64 -w 4000 "$f" | sed "s/^/IMG:/"; done
+
+  android:
+    name: Android ${{ matrix.target }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # 给人装的包
+          - target: aarch64
+            rust: aarch64-linux-android
+            opt: z
+            lto: thin
+            units: "1"
+            features: ""
+          # 只给模拟器用，打开了调试口，不给人装
+          - target: x86_64
+            rust: x86_64-linux-android
+            opt: "1"
+            lto: "off"
+            units: "16"
+            features: --features tauri/devtools
+    env:
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: ${{ matrix.opt }}
+      CARGO_PROFILE_RELEASE_LTO: ${{ matrix.lto }}
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ matrix.units }}
+      CARGO_PROFILE_RELEASE_PANIC: abort
+      CARGO_PROFILE_RELEASE_STRIP: "true"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Android SDK and NDK
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;$BUILD_TOOLS" "ndk;$NDK_VERSION" >/dev/null
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ./src-tauri -> target
+          key: ${{ matrix.target }}
+          cache-on-failure: true
+      - run: npm ci
+      - run: npm run tauri -- android init --ci --skip-targets-install
+      - run: python3 scripts/prepare-android.py
+      - name: Build
+        run: npm run tauri -- android build --apk --target ${{ matrix.target }} ${{ matrix.features }} --ci
+      # 试用签名：每次打包现生成，只用来试装。正式签名要用固定的那一把
+      - name: Sign with a throwaway key
+        run: |
+          v=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          unsigned=$(find src-tauri/gen/android/app/build/outputs/apk -name '*-unsigned.apk' | head -n 1)
+          : "${unsigned:?no apk}"
+          ks="$RUNNER_TEMP/test.keystore"
+          keytool -genkeypair -keystore "$ks" -storepass android -keypass android -alias test -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=yizhuo test" 2>/dev/null
+          mkdir out
+          bt="$ANDROID_HOME/build-tools/$BUILD_TOOLS"
+          "$bt/zipalign" -P 16 -f 4 "$unsigned" "$RUNNER_TEMP/a.apk"
+          "$bt/apksigner" sign --ks "$ks" --ks-pass pass:android --out "out/yizhuo_${v}_android_${{ matrix.target }}_test.apk" "$RUNNER_TEMP/a.apk"
+          rm -f out/*.idsig "$ks"
+          "$bt/aapt2" dump badging out/*.apk | grep -E "^package|sdkVersion|targetSdk|uses-permission|application-label:|native-code"
+          unzip -l out/*.apk | grep "\.so$"
+          (cd out && sha256sum *.apk && ls -l)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-${{ matrix.target }}
+          path: out/*.apk
+          if-no-files-found: error
+
+  android-try:
+    name: Android emulator
+    needs: android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: android-*
+          path: apk
+          merge-multiple: true
+      - name: Start an Android 14 phone
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          img="system-images;android-34;google_apis;x86_64"
+          sm="$ANDROID_HOME/cmdline-tools/latest/bin"
+          yes | "$sm/sdkmanager" "$img" emulator platform-tools >/dev/null
+          echo no | "$sm/avdmanager" create avd -n phone -k "$img" -d pixel_6 >/dev/null
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 >emu.log 2>&1 &
+          timeout 400 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done; getprop ro.product.cpu.abilist'
+      - name: Try it
+        run: node scripts/mobile-android-e2e.mjs
+      - if: always()
+        run: for f in shots/*.jpg; do echo "IMGSTART:$f"; base64 -w 4000 "$f" | sed "s/^/IMG:/"; done

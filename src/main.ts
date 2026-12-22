@@ -52,6 +52,7 @@ if (typeof window !== "undefined") {
 }
 import "./styles.css";
 import "./lite.css";
+import "./lite-mobile.css";
 import {
   attachLiquidLens,
   animateModalMorphClose,
@@ -2991,6 +2992,7 @@ function getEffectiveRailWidth(): number {
 // 一桌：只留这三种账号
 declare const __APP_VERSION__: string;
 const LITE_NO_UPDATES: boolean = true;
+const LITE_SIMPLE_COMPOSER: boolean = true;
 const LITE_PROVIDER_IDS = new Set<string>(["muse", "dot", "xiaodou"]);
 function isLiteProviderId(id: string): boolean {
   return LITE_PROVIDER_IDS.has(id);
@@ -9688,14 +9690,17 @@ function renderAboutUpdateRow(): string {
           ? t("已经是最新版。")
           : t("打开时会自己查有没有新版。");
   const btn = res?.hasUpdate
-    ? `<button id="about-open-update-btn" class="btn primary mini-test-btn" type="button">${tHtml("看看并更新")}</button>`
+    ? `<button id="about-open-update-btn" class="btn primary mini-test-btn" type="button">${isMobilePlatform(snapshot?.platform) ? tHtml("看看新版") : tHtml("看看并更新")}</button>`
     : `<button id="about-check-update-btn" class="btn mini-test-btn" type="button" ${updateState.checking ? "disabled" : ""}>${tHtml("检查更新")}</button>`;
   return `<div class="lite-about-update"><span id="about-update-hint" class="modal-hint">${escapeHtml(hint)}</span>${btn}</div>`;
 }
 
 function renderUpdateModal(): string {
   const res = updateState.result;
-  const canInstall = Boolean(res?.hasUpdate && res.downloadUrl && res.sha256);
+  // 手机上只提示，点了去下载页自己装
+  const canInstall = Boolean(
+    res?.hasUpdate && res.downloadUrl && res.sha256 && !isMobilePlatform(snapshot?.platform)
+  );
   const restarting = updateState.outcomeStatus === "restarting";
   const busy = updateState.checking || updateState.installing || restarting;
 
@@ -9708,7 +9713,9 @@ function renderUpdateModal(): string {
         ? tHtml("更新时一桌会关掉再自己打开，账号和聊天都还在。")
         : res.channel === "self-use"
           ? tHtml("你用的是自用版，它的安装包要另外拿，不要装公开页上的那个。")
-          : tHtml("这一版要到发布页手动下载。")
+          : isMobilePlatform(snapshot?.platform)
+            ? tHtml("手机上要自己装：打开下载页，下好新版再装上，账号和聊天都还在。")
+            : tHtml("这一版要到发布页手动下载。")
     }</div>`;
   }
 
@@ -9739,7 +9746,7 @@ function renderUpdateModal(): string {
       }</button>`
     : res?.channel === "self-use"
       ? ""
-      : `<button id="update-open-page-btn" class="btn primary" type="button">${tHtml("打开发布页")}</button>`;
+      : `<button id="update-open-page-btn" class="btn primary" type="button">${isMobilePlatform(snapshot?.platform) ? tHtml("打开下载页") : tHtml("打开发布页")}</button>`;
 
   return `
     <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
@@ -9758,9 +9765,7 @@ function renderUpdateModal(): string {
 function supportsAccountProxy(platform: ManagerSnapshot["platform"]): boolean {
   return (
     platform === "macos" ||
-    platform === "windows" ||
-    platform === "ios" ||
-    platform === "android"
+    platform === "windows"
   );
 }
 
@@ -11227,9 +11232,10 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       <div class="setting-field">
         <div class="appearance-title">${tHtml("一桌 {0}", __APP_VERSION__)}</div>
         ${renderAboutUpdateRow()}
-        <div class="modal-hint">${tHtml("一桌由开源软件「叠号」精简而来，原作者 ldjx7，按 Apache-2.0 许可证使用。许可证和改动说明在安装目录的 LICENSE.txt 和 NOTICE.txt。")}</div>
+        <div class="modal-hint">${isMobile ? tHtml("一桌由开源软件「叠号」精简而来，原作者 ldjx7，按 Apache-2.0 许可证使用。") : tHtml("一桌由开源软件「叠号」精简而来，原作者 ldjx7，按 Apache-2.0 许可证使用。许可证和改动说明在安装目录的 LICENSE.txt 和 NOTICE.txt。")}</div>
         <div class="preset-chips" style="margin-top:8px;">
           <button class="btn mini-test-btn" data-lite-open-url="https://github.com/ldjx7/multi-agent-account-manager" type="button">${tHtml("原项目：叠号")}</button>
+          ${isMobile ? `<button class="btn mini-test-btn" data-lite-open-url="https://github.com/EthanFang8/yizhuo/blob/main/NOTICE" type="button">${tHtml("许可证和改动说明")}</button>` : ""}
         </div>
       </div>
       <div class="setting-field">
@@ -12387,7 +12393,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             ${editing ? `<button id="lite-open-roles-btn" class="mini-btn primary-text" type="button" ${saving ? "disabled" : ""}>${tHtml("成员分工")}</button>` : ""}
           </div>
           <div class="group-member-picker">
-            ${pickerContent || `<div class="group-picker-empty">${tHtml("还没有登录好的账号，先点左上角的 + 加账号")}</div>`}
+            ${pickerContent || `<div class="group-picker-empty">${isMobilePlatform(state.platform) ? tHtml("还没有登录好的账号，先回首页点右上角的 + 加账号") : tHtml("还没有登录好的账号，先点左上角的 + 加账号")}</div>`}
           </div>
           <div id="modal-group-hint" class="modal-hint">${escapeHtml(hintText)}</div>
           ${gModal.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(gModal.error))}</div>` : ""}
@@ -14633,19 +14639,129 @@ function renderConflictsHtml(state: ManagerSnapshot): string {
 
 function renderMobileQuickMenu(state: ManagerSnapshot): string {
   if (!mobileQuickMenuOpen) return "";
-  const enabledProviders = state.providers.filter((p) => p.enabled);
+  const providers = state.providers.filter((p) => p.enabled && isLiteProviderId(p.id));
   return `
     <div id="mobile-quick-backdrop" class="mobile-quick-backdrop"></div>
     <div class="mobile-quick-menu" role="menu">
-      <button class="mobile-quick-item" data-quick-action="create-group" type="button">${ICON_GROUP}<span>${tHtml("发起群聊")}</span></button>
-      ${enabledProviders
-        .map((p) => {
-          const unsupported = isUnsupportedProvider(p);
-          return `<button class="mobile-quick-item ${unsupported ? "is-unsupported" : ""}" data-quick-add-provider="${escapeHtml(p.id)}" ${unsupported ? `title="${tHtml("暂未支持")}" disabled aria-disabled="true"` : ""} type="button">${renderProviderLogo(p, "mobile-quick-logo")}<span>${tHtml("新增 {0} 账号", escapeHtml(localizeProviderShortName(p)))}</span></button>`;
-        })
+      <button class="mobile-quick-item" data-quick-action="create-group" type="button">${ICON_GROUP}<span>${tHtml("建一个群")}</span></button>
+      ${providers
+        .map(
+          (p) =>
+            `<button class="mobile-quick-item" data-quick-add-provider="${escapeHtml(p.id)}" type="button">${renderProviderLogo(p, "mobile-quick-logo")}<span>${tHtml("加一个 {0} 账号", escapeHtml(liteProviderName(p)))}</span></button>`
+        )
         .join("")}
-      <button class="mobile-quick-item" data-quick-action="external" type="button">${ICON_USER_PLUS}<span>${tHtml("API / CLI 成员")}</span></button>
-      <button class="mobile-quick-item" data-quick-action="sync" type="button">${ICON_SYNC}<span>${tHtml("多端加密同步")}</span></button>
+    </div>
+  `;
+}
+
+// 一桌手机版首页：上面是群，下面是成员，没有底部标签栏。样式在 lite-mobile.css
+function renderLiteMobileGroupRow(state: ManagerSnapshot, g: GroupChatRecord): string {
+  const last = g.messages[g.messages.length - 1];
+  const waiting = liteCountWaiting(g);
+  const unread = getUnreadCount(unreadKeyForGroup(g.id));
+  const ts = latestMessageTimestamp(g.messages);
+  let preview = t("还没有消息，点进去说第一句");
+  if (last) {
+    const who = last.role === "user" ? t("我") : resolveGroupMessageSenderName(state, last);
+    const text = last.content.replace(/\s+/g, " ").trim();
+    preview = text
+      ? `${who}：${text}`
+      : (last.media?.length ?? 0) > 0
+        ? t("{0}：[附件]", who)
+        : t("{0} 正在回答…", who);
+  }
+  return `
+    <div class="lm-group" data-select-group-id="${escapeHtml(g.id)}" role="button" tabindex="0">
+      <div class="wx-chat-avatar wx-group-avatar-wrap">
+        ${renderGroupAvatarGrid(state, g)}
+        ${unread > 0 ? renderUnreadBadgeHtml(unread) : ""}
+      </div>
+      <div class="lm-main">
+        <div class="lm-line">
+          <span class="lm-name">${escapeHtml(g.name)}</span>
+          <span class="lm-count">${tHtml("{0} 人", g.members.length)}</span>
+          ${ts ? `<span class="lm-time">${escapeHtml(formatShortTime(ts))}</span>` : ""}
+        </div>
+        <div class="lm-line">
+          <span class="lm-preview">${escapeHtml(preview)}</span>
+          ${waiting > 0 ? `<span class="lite-row-status wait">${tHtml("{0} 个等审批", waiting)}</span>` : ""}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderLiteMobileMemberRow(state: ManagerSnapshot, acc: AccountRecord): string {
+  const prov = state.providers.find((p) => p.id === acc.providerId);
+  const av = resolveAccountAvatarUrl(acc);
+  const st = liteAccountStatus(state, acc);
+  const unread = getUnreadCount(unreadKeyForAccount(acc.providerId, acc.uuid));
+  const switching = isSameKey(effectiveSwitchingKey(state), acc);
+  const name = localizeAccountAlias(acc.alias);
+  return `
+    <div class="lm-member ${switching ? "switching" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}" role="button" tabindex="0">
+      <div class="wx-chat-avatar ${av ? "has-photo" : ""}">
+        ${av ? `<img src="${escapeHtml(av)}" alt="" class="wx-avatar-img" draggable="false" data-avatar-fallback="${escapeHtml(computeAvatarText(acc))}" />` : `<span>${escapeHtml(computeAvatarText(acc))}</span>`}
+        ${unread > 0 ? renderUnreadBadgeHtml(unread) : ""}
+      </div>
+      <div class="lm-main">
+        <span class="lm-name">${escapeHtml(name)}</span>
+        ${prov ? `<span class="lm-kind">${escapeHtml(liteProviderName(prov))}</span>` : ""}
+      </div>
+      ${
+        switching
+          ? `<span class="lite-row-status muted">${tHtml("正在打开…")}</span>`
+          : st.text
+            ? `<span class="lite-row-status ${st.tone}">${escapeHtml(st.text)}${st.sub ? `<span class="lite-row-extra">${escapeHtml(st.sub)}</span>` : ""}</span>`
+            : ""
+      }
+      <button class="lm-more" data-provider-id="${escapeHtml(acc.providerId)}" data-rename-uuid="${escapeHtml(acc.uuid)}" aria-label="${tHtml("{0} 的设置", escapeHtml(name))}" type="button">${ICON_MORE_DOTS}</button>
+    </div>
+  `;
+}
+
+function renderLiteMobileHome(state: ManagerSnapshot): string {
+  const enabled = new Set(state.providers.filter((p) => p.enabled && isLiteProviderId(p.id)).map((p) => p.id));
+  const accounts = state.accounts.filter((a) => enabled.has(a.providerId));
+  const groups = state.groupChats;
+  const addButtons = state.providers
+    .filter((p) => enabled.has(p.id))
+    .map(
+      (p) =>
+        `<button class="lm-add" data-quick-add-provider="${escapeHtml(p.id)}" type="button">${renderProviderLogo(p, "mobile-quick-logo")}<span>${escapeHtml(liteProviderName(p))}</span></button>`
+    )
+    .join("");
+  const groupsHtml =
+    groups.length > 0
+      ? groups.map((g) => renderLiteMobileGroupRow(state, g)).join("")
+      : `<div class="lm-empty">
+          <div class="lm-empty-title">${tHtml("还没有群")}</div>
+          <div class="lm-empty-text">${accounts.length > 0 ? tHtml("把下面的成员拉进一个群，一起聊。") : tHtml("先加账号并登录，再把它们拉进一个群。")}</div>
+          ${accounts.length > 0 ? `<button class="btn primary" data-quick-action="create-group" type="button">${tHtml("建一个群")}</button>` : ""}
+        </div>`;
+  const membersHtml =
+    accounts.length > 0
+      ? `<div class="lm-members">${accounts.map((a) => renderLiteMobileMemberRow(state, a)).join("")}</div>`
+      : `<div class="lm-adds">${addButtons}</div>`;
+  return `
+    <header class="lm-header">
+      ${renderAppLogoSvg("lm-logo")}
+      <div class="lm-title">${tHtml("一桌")}</div>
+      ${renderUpdatePill()}
+      <button id="settings-btn" class="lm-icon-btn" aria-label="${tHtml("设置")}" type="button">${ICON_SETTINGS}</button>
+      <button id="mobile-quick-menu-btn" class="lm-icon-btn" aria-label="${tHtml("加账号或建群")}" type="button">${ICON_PLUS}</button>
+      ${renderMobileQuickMenu(state)}
+    </header>
+    ${renderConflictsHtml(state)}
+    <div class="mobile-im-scroll lm-scroll">
+      <section class="lm-section">
+        <h2 class="lm-section-title">${tHtml("群聊")}</h2>
+        <div class="lm-groups">${groupsHtml}</div>
+      </section>
+      <section class="lm-section">
+        <h2 class="lm-section-title">${tHtml("成员")}</h2>
+        ${membersHtml}
+      </section>
     </div>
   `;
 }
@@ -18394,11 +18510,10 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
         <div class="wx-mob-group-left">
           <button id="mobile-group-back-btn" class="ghost-icon-btn mobile-chat-back-btn" type="button" title="${tHtml("返回消息列表")}">←</button>
           <h2 class="group-chat-title wx-mob-group-title">${escapeHtml(activeGroup.name)}</h2>
-          <span class="wx-group-count-txt">(${activeGroup.members.length})</span>
+          <span class="wx-group-count-txt">${tHtml("{0} 人", activeGroup.members.length)}</span>
         </div>
         <div class="wx-mob-group-right">
-          <button id="group-search-toggle-btn" class="wx-hdr-btn icon-only ${groupSearchOpen ? "active" : ""}" type="button" title="${tHtml("搜索群聊消息")}">${ICON_SEARCH}</button>
-          <button id="mobile-group-tools-toggle-btn" class="wx-hdr-btn icon-only ${mobileGroupToolsOpen ? "active" : ""}" type="button" title="${tHtml("群成员与工具")}">${ICON_MORE_DOTS}</button>
+          <button id="group-edit-members-btn" class="wx-hdr-btn" type="button">${tHtml("群设置")}</button>
         </div>
       </div>
       ${
@@ -18481,10 +18596,10 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
           : ""
       }
       <div class="group-messages" data-chat-scroll-key="group:${escapeHtml(activeGroup.id)}">${msgsHtml}</div>
-      <div class="group-composer ${!isMobile ? "wx-group-composer" : ""}">
+      <div class="group-composer wx-group-composer">
         <div id="group-live-status-slot">${renderGroupLiveStatusSlotHtml(state, activeGroup)}</div>
         ${
-          !isMobile
+          LITE_SIMPLE_COMPOSER
             ? `
           <div class="wx-composer-toolbar">
             <div class="wx-toolbar-left">
@@ -18800,7 +18915,7 @@ function render(): void {
     syncDesktopNoticeAutoDismiss(snapshot);
     if (showMobileGroupStage) {
       root.innerHTML = `
-        <div class="mobile-shell wx-mobile">
+        <div class="mobile-shell wx-mobile lite-mobile">
           <div class="lg-blobs lg-blobs-mobile" aria-hidden="true">
             <div class="lg-blob lg-blob-1"></div>
             <div class="lg-blob lg-blob-2"></div>
@@ -18813,34 +18928,14 @@ function render(): void {
         </div>
       `;
     } else {
-      const mobileBodyHtml =
-        mobileTab === "messages"
-          ? renderMobileMessagesTab(snapshot)
-          : mobileTab === "me"
-            ? renderMobileMeTab(snapshot)
-            : renderMobileContactsTab(snapshot);
       root.innerHTML = `
-        <div class="mobile-shell mobile-im-shell wx-mobile">
+        <div class="mobile-shell mobile-im-shell wx-mobile lite-mobile">
           <div class="lg-blobs lg-blobs-mobile" aria-hidden="true">
             <div class="lg-blob lg-blob-1"></div>
             <div class="lg-blob lg-blob-2"></div>
             <div class="lg-blob lg-blob-3"></div>
           </div>
-          <div class="mobile-im-body">${mobileBodyHtml}</div>
-          <nav class="mobile-bottom-nav" data-lg-lens-axis="x" aria-label="${tHtml("主导航")}">
-            <button class="mobile-nav-item ${mobileTab === "messages" ? "active" : ""}" data-mobile-tab="messages" type="button">
-              <span class="mobile-nav-icon">${ICON_CHAT_BUBBLE}${unreadTotal > 0 ? renderUnreadBadgeHtml(unreadTotal, "wx-unread-badge mobile-nav-badge") : anyGroupNeedsAuth ? `<span class="warn-dot" aria-hidden="true"></span>` : ""}</span>
-              <span class="mobile-nav-label">${tHtml("消息")}</span>
-            </button>
-            <button class="mobile-nav-item ${mobileTab === "contacts" ? "active" : ""}" data-mobile-tab="contacts" type="button">
-              <span class="mobile-nav-icon">${ICON_CONTACTS}</span>
-              <span class="mobile-nav-label">${tHtml("联系人")}</span>
-            </button>
-            <button class="mobile-nav-item ${mobileTab === "me" ? "active" : ""}" data-mobile-tab="me" type="button">
-              <span class="mobile-nav-icon">${ICON_ME}${hasAppUpdate ? `<span class="update-dot" aria-hidden="true"></span>` : ""}</span>
-              <span class="mobile-nav-label">${tHtml("我")}</span>
-            </button>
-          </nav>
+          <div class="mobile-im-body">${renderLiteMobileHome(snapshot)}</div>
           ${renderDesktopNoticeToast(snapshot)}
           ${renderDownloadToast()}
           ${renderModal(snapshot, provider)}

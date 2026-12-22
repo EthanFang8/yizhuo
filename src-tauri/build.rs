@@ -234,7 +234,12 @@ fn main() {
       println!("cargo:rustc-link-arg=-Wl,-z,max-page-size=16384");
     }
   }
-  if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("ios") {
+  println!("cargo:rustc-check-cfg=cfg(mobile_proxy)");
+  println!("cargo:rerun-if-env-changed=YIZHUO_MOBILE_PROXY");
+  // 一桌手机版不带代理引擎；要带上就设 YIZHUO_MOBILE_PROXY=1
+  let mobile_proxy = std::env::var("YIZHUO_MOBILE_PROXY").as_deref() == Ok("1");
+  if mobile_proxy && std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("ios") {
+    println!("cargo:rustc-cfg=mobile_proxy");
     let out_dir = std::env::var("OUT_DIR").expect("missing OUT_DIR");
     let target = std::env::var("TARGET").expect("missing TARGET");
     println!("cargo:rerun-if-changed=mobile-sing-box");

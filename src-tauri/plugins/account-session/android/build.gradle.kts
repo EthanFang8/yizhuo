@@ -49,7 +49,8 @@ android {
 
 }
 
-androidComponents.onVariants { variant ->
+// 一桌手机版不带代理引擎；要带上就设 YIZHUO_MOBILE_PROXY=1
+if (System.getenv("YIZHUO_MOBILE_PROXY") == "1") androidComponents.onVariants { variant ->
     val task = tasks.register<BuildSingBox>("build${variant.name.replaceFirstChar { it.uppercaseChar() }}SingBox") {
         sourceDirectory.set(layout.projectDirectory.dir("../../../mobile-sing-box"))
         ndkHome.set(providers.environmentVariable("NDK_HOME").orElse(
