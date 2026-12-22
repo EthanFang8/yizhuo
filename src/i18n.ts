@@ -623,3 +623,10 @@ export function tBackend(source: string): string {
 export function tError(err: unknown): string {
   return tBackend(String(err));
 }
+
+// 发布说明里中文在前、英文在后，中间隔一行「English」，由 scripts/make-latest-json.mjs 拼成
+export function localizeReleaseNotes(notes: string): string {
+  const [chinese, english] = notes.split(/\n+English\n+/);
+  if (language === "en" && english) return english.trim();
+  return language === "zh-TW" ? toTraditional(chinese.trim()) : chinese.trim();
+}

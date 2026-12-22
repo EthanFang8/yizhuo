@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { escapeHtml, getLanguage, isAppLanguage, setLanguage, t, tBackend, tHtml } from "./i18n";
+import { escapeHtml, getLanguage, isAppLanguage, localizeReleaseNotes, setLanguage, t, tBackend, tHtml } from "./i18n";
 
 function localizeProviderName(prov: Pick<ProviderInfo, "name"> | null | undefined): string {
   const raw = prov?.name ?? "";
@@ -9702,7 +9702,7 @@ function renderUpdateModal(): string {
   let bodyHtml = "";
   if (res) {
     bodyHtml += `<div class="modal-desc">${tHtml("现在是 {0}，新版是 {1}。", escapeHtml(res.currentVersion), escapeHtml(res.latestVersion))}${res.size ? ` ${escapeHtml(formatBytes(res.size))}` : ""}</div>`;
-    bodyHtml += `<div class="update-notes">${escapeHtml(tBackend(res.releaseNotes.trim()) || t("包含稳定性改进与问题修复。"))}</div>`;
+    bodyHtml += `<div class="update-notes">${escapeHtml(localizeReleaseNotes(res.releaseNotes) || t("包含稳定性改进与问题修复。"))}</div>`;
     bodyHtml += `<div class="modal-desc">${
       canInstall
         ? tHtml("更新时一桌会关掉再自己打开，账号和聊天都还在。")
