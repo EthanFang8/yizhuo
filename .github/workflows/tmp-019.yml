@@ -15,61 +15,18 @@ env:
   SHOT_DIR: shots
   WIN_RUN: "51314550965"
 jobs:
-  install:
+  useful:
     runs-on: windows-2025
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        how: [手动装, 软件里更新]
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
       - uses: actions/setup-node@v6
         with: { node-version: 22 }
-      - &wait
-        name: Wait for the installer
-        shell: bash
-        run: |
-          for i in $(seq 1 90); do
-            if gh run download "$WIN_RUN" -R "$GITHUB_REPOSITORY" -n yizhuo-windows -D new 2>/dev/null; then ls -l new; exit 0; fi
-            sleep 20
-          done
-          exit 1
       - shell: pwsh
+        env: { SHOT_LOG: "1" }
         run: |
-          New-Item -ItemType Directory shots,old,diehao | Out-Null
-          gh release download v0.1.7 -R $env:GITHUB_REPOSITORY --pattern "*x64-setup.exe" --dir old
-          gh release download -R ldjx7/multi-agent-account-manager --pattern "*setup.exe" --dir diehao
-          Get-ChildItem old,diehao,new | Select-Object Name,Length | Out-String
-          $env:HOW = "${{ matrix.how }}"
-          $env:SKIP_BASICS = "1"
-          node scripts/install-e2e.mjs (Resolve-Path new/*setup.exe) (Get-ChildItem diehao/*.exe | Select-Object -First 1).FullName (Get-ChildItem old/*.exe | Select-Object -First 1).FullName
-  update:
-    runs-on: windows-2025
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
-        with: { persist-credentials: false }
-      - uses: actions/setup-node@v6
-        with: { node-version: 22 }
-      - *wait
-      - name: Update the public 0.1.8 from inside the app
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory shots,old,next | Out-Null
-          gh release download v0.1.8 -R $env:GITHUB_REPOSITORY --pattern "*x64-setup.exe" --dir old
-          Start-Process (Get-ChildItem old/*.exe | Select-Object -First 1).FullName -ArgumentList "/S" -Wait
-          $ssl = "C:/Program Files/Git/usr/bin/openssl.exe"
-          Set-Content next/leaf.ext "subjectAltName=DNS:github.com,DNS:api.github.com`nbasicConstraints=critical,CA:FALSE`nextendedKeyUsage=serverAuth"
-          & $ssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=yizhuo update test" -addext "basicConstraints=critical,CA:TRUE" -keyout next/ca.key -out next/ca.pem 2>$null
-          & $ssl req -newkey rsa:2048 -nodes -subj "/CN=github.com" -keyout next/leaf.key -out next/leaf.csr 2>$null
-          & $ssl x509 -req -in next/leaf.csr -CA next/ca.pem -CAkey next/ca.key -CAcreateserial -days 2 -extfile next/leaf.ext -out next/leaf.pem 2>$null
-          Import-Certificate -FilePath next/ca.pem -CertStoreLocation Cert:/LocalMachine/Root | Out-Null
-          Add-Content "$env:SystemRoot/System32/drivers/etc/hosts" "`n127.0.0.1 github.com api.github.com"
-          Clear-DnsClientCache
-          node scripts/update-e2e.mjs "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe" (Get-ChildItem new/*setup.exe | Select-Object -First 1).FullName new/latest.json next/leaf.pem next/leaf.key
-          exit $LASTEXITCODE
-      - if: always()
-        uses: actions/upload-artifact@v7
-        with: { name: tmp-update-shots, path: shots/*, if-no-files-found: ignore }
+          New-Item -ItemType Directory shots | Out-Null
+          gh run download $env:WIN_RUN -R $env:GITHUB_REPOSITORY -n yizhuo-windows -D new
+          Start-Process (Get-ChildItem new/*.exe | Select-Object -First 1).FullName -ArgumentList "/S" -Wait
+          node scripts/useful-e2e.mjs "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"

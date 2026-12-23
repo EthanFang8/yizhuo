@@ -201,6 +201,9 @@ try {
   await type(ui, "#lite-phrase-input", "每人一句话，先说结论。");
   await ui.click("[data-lite-phrase-save]");
   await until(() => has(ui, "[data-lite-phrase-use]"), "存好的常用话");
+  // 存好以后输入框会清空，等它清完再打下一句
+  await until(() => ui.js(`document.querySelector("#lite-phrase-input")?.value === "" && !document.querySelector("[data-lite-phrase-save]").textContent.includes("中")`), "第一句存完");
+  await sleep(500);
   await type(ui, "#lite-phrase-input", "别重复别人说过的，只说不一样的地方。");
   await ui.click("[data-lite-phrase-save]");
   await until(() => ui.js(`document.querySelectorAll("[data-lite-phrase-use]").length === 2`), "第二句");
