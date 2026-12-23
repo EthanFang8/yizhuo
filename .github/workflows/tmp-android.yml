@@ -14,7 +14,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        copy: [1, 2, 3]
+        ver: [old, new]
+        copy: [1, 2, 3, 4, 5, 6, 7, 8, 9]
     env:
       ANDROID_AVD_HOME: /home/runner/.android/avd
       GH_TOKEN: ${{ github.token }}
@@ -23,7 +24,7 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-node@v6
         with: { node-version: 22 }
-      - run: for n in android-aarch64 android-x86_64; do gh run download 51314558187 -R "$GITHUB_REPOSITORY" -n $n -D apk; done; ls apk
+      - run: for n in android-aarch64 android-x86_64; do gh run download ${{ matrix.ver == 'old' && '51288789530' || '51314558187' }} -R "$GITHUB_REPOSITORY" -n $n -D apk; done; ls apk
       - name: Start an Android 14 phone
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
@@ -42,3 +43,8 @@ jobs:
           tail -40 emu.log; exit 1
       - run: sudo apt-get update -qq && sudo apt-get install -y imagemagick >/dev/null
       - run: node scripts/mobile-android-e2e.mjs
+      - if: failure()
+        run: |
+          adb logcat -b crash -d | tail -120 | cut -c1-260
+          adb root >/dev/null; sleep 3
+          for f in $(adb shell ls /data/tombstones | tr -d '\r' | grep -v pb); do echo "TOMB $f"; adb shell cat /data/tombstones/$f | head -70 | cut -c1-260; done
