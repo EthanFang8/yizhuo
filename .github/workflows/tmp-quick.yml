@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ref: [f4ba871, now]
+        ref: [now]
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false, fetch-depth: 0 }
@@ -29,14 +29,3 @@ jobs:
         continue-on-error: ${{ matrix.ref != 'now' }}
       - if: always()
         run: for f in shots/*.jpg; do echo "IMGSTART:$f"; base64 -w 4000 "$f" | sed "s/^/IMG:/"; done
-  unit:
-    runs-on: windows-2025
-    timeout-minutes: 50
-    steps:
-      - uses: actions/checkout@v7
-        with: { persist-credentials: false }
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with: { workspaces: "./src-tauri -> target", shared-key: tmp-unit }
-      - run: New-Item -ItemType Directory dist -Force; Set-Content dist/index.html x
-      - run: cargo test --manifest-path src-tauri/Cargo.toml --lib

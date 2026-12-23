@@ -11889,7 +11889,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       <div class="setting-field">
         <div class="appearance-title">${tHtml("一桌 {0}", __APP_VERSION__)}</div>
         ${renderAboutUpdateRow()}
-        <button class="mini-link-btn" data-lite-open-url="https://github.com/EthanFang8/yizhuo/blob/main/LICENSE" type="button" style="margin-top:6px;">${tHtml("开源许可")}</button>
+        <button class="mini-link-btn" data-lite-open-url="https://github.com/EthanFang8/yizhuo/blob/main/LICENSE" type="button" style="margin-top:6px;align-self:flex-start;width:auto;">${tHtml("开源许可")}</button>
       </div>
       <div class="setting-field">
         <div class="appearance-title">${tHtml("遇到问题")}</div>
@@ -12077,7 +12077,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         ` : ""}
       </div>
       `)}
-      <div class="modal-hint">${tHtml("这一页改了马上生效，不用点保存。")}</div>
+      ${isMobile ? `<div class="modal-hint">${tHtml("这一页改了马上生效，不用点保存。")}</div>` : ""}
     `;
 
     const availableBroadcastChannels = BROADCAST_PROTOCOL_PROVIDERS.map((pid) => ({
@@ -17034,7 +17034,7 @@ function renderNativeDirectStageCard(
 
   const authBadge = isAuthed
     ? `<span class="cue-proto-pill ok">${t("已登录")}</span>`
-    : `<span class="cue-proto-pill warn">${isXiaodou ? (xiaodouLoginTab === "qr" ? t("待扫码登录") : xiaodouLoginTab === "cookie" ? t("还没登录") : t("待验证登录")) : t("待授权登录")}</span>`;
+    : `<span class="cue-proto-pill warn">${t("还没登录")}</span>`;
 
   const pasteSection =
     isCue && (!isAuthed || cueShowTokenPaste)

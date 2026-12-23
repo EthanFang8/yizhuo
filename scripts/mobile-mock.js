@@ -26,11 +26,11 @@ const S=window.__snap={stateVersion:1,platform:location.search.includes("ios")?"
  groupChats:[g("g1","周末去哪玩",[
    M("a1","user",null,"","周末想带孩子出去玩两天，帮忙排一下",{targets:[k("muse","m1")]}),
    M("a2","assistant",k("muse","m1"),"工作号","可以去宜兰：\n\n1. **第一天** 上午坐火车，下午逛传艺中心\n2. **第二天** 礁溪泡脚，傍晚回来\n\n@家里的 GPT 你查一下这两天的天气",{task:{userMsgId:"a1",kind:"a2a_relay"}}),
-   M("a3","assistant",k("dot","d1"),"家里的 GPT","",{status:"waiting_approval",pendingApproval:{provider:"muse",approvalId:"ap",preferAlways:true,summary:"打开 cwa.gov.tw 查宜兰周末天气",options:[{label:"始终允许",decision:"allow_always",destructive:false},{label:"允许一次",decision:"allow_once",destructive:false},{label:"拒绝",decision:"deny",destructive:true}]}}),
-   M("a4","assistant",k("xiaodou","x1"),"小豆","",{status:"error",error:"小豆登录过期了，请重新登录"}),
-   M("a5","assistant",k("xiaodou","x1"),"小豆","",{status:"streaming"}),
-   M("a6","assistant",k("xiaodou","x1"),"小豆","",{status:"needs_auth"}),
-   M("a7","assistant",k("xiaodou","x1"),"小豆","",{status:"queued"}),
+   M("a3","assistant",k("dot","d1"),"家里的 GPT","",{task:{userMsgId:"a1",kind:"a2a_relay"},status:"waiting_approval",pendingApproval:{provider:"muse",approvalId:"ap",preferAlways:true,summary:"打开 cwa.gov.tw 查宜兰周末天气",options:[{label:"始终允许",decision:"allow_always",destructive:false},{label:"允许一次",decision:"allow_once",destructive:false},{label:"拒绝",decision:"deny",destructive:true}]}}),
+   M("a4","assistant",k("xiaodou","x1"),"小豆","",{task:{userMsgId:"a1",kind:"a2a_relay"},status:"error",error:"小豆登录过期了，请重新登录"}),
+   M("a5","assistant",k("xiaodou","x1"),"小豆","",{task:{userMsgId:"a1",kind:"a2a_relay"},status:"streaming"}),
+   M("a6","assistant",k("xiaodou","x1"),"小豆","",{task:{userMsgId:"a1",kind:"a2a_relay"},status:"needs_auth"}),
+   M("a7","assistant",k("xiaodou","x1"),"小豆","",{task:{userMsgId:"a1",kind:"a2a_relay"},status:"queued"}),
  ],mem),g("g2","写文案",[],mem)],historyStarts:{},activeGroupId:"g1",proxyPools:[],accountErrors:[],protocolCaptureEnabled:false,customProviders:[],promptTemplates:[],notes:[]};
 if(location.hash==="#few"){S.accounts=accts.slice(0,2);S.groupChats=[];S.activeGroupId=null}
 if(location.hash==="#home"){S.activeGroupId=null}
