@@ -33,6 +33,12 @@ sh("logcat -c");
 adb("install", "-r", apk(false));
 start();
 await sleep(45000);
+// 模拟器里的谷歌服务偶尔会自己重启，正在用它字体的软件都会被系统一起关掉。只有这一种才再开一次
+if (!pid() && sh(`dumpsys activity exit-info ${PKG}`).match(/process=com\.ethanfang\.yizhuo reason=.*/)?.[0].includes("DEPENDENCY DIED")) {
+  console.log("::notice title=android::谷歌服务重启，把一桌一起关了，再开一次");
+  start();
+  await sleep(45000);
+}
 if (!pid()) {
   fail("给人装的包打不开");
   console.log(sh(`logcat -d -v brief | grep -iE "yizhuo|ndk_translation|AndroidRuntime|DEBUG|libc |tombstone|SIG" | grep -v "^[VD]/" | cut -c1-240 | tail -90`));

@@ -14,16 +14,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        copy: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        copy: [1, 2, 3]
     env:
       ANDROID_AVD_HOME: /home/runner/.android/avd
       GH_TOKEN: ${{ github.token }}
     steps:
-      - run: |
-          mkdir old new
-          gh release download v0.1.8 -R "$GITHUB_REPOSITORY" --pattern "*android.apk" --dir old
-          gh run download 51314558187 -R "$GITHUB_REPOSITORY" -n android-aarch64 -D new
-          ls -l old new
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: 22 }
+      - run: for n in android-aarch64 android-x86_64; do gh run download 51314558187 -R "$GITHUB_REPOSITORY" -n $n -D apk; done; ls apk
       - name: Start an Android 14 phone
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
@@ -40,17 +40,5 @@ jobs:
             sleep 5
           done
           tail -40 emu.log; exit 1
-      - name: Open each one again and again
-        run: |
-          P=com.ethanfang.yizhuo
-          for i in $(seq 8); do for v in old new; do
-            adb logcat -c; adb install -r $(ls $v/*.apk | head -1) >/dev/null
-            adb shell am start -n $P/.MainActivity >/dev/null
-            sleep 9; p=$(adb shell pidof $P || true)
-            echo "::notice title=open::$v 第 $i 次 $([ -n "$p" ] && echo 开着 || echo 没开着)"
-            if [ -z "$p" ]; then
-              adb shell dumpsys activity exit-info $P | head -30 || true
-              adb logcat -d -v time > log.txt; grep -E "yizhuo|ndk_translation|lowmemorykiller|DEBUG|libc|tombstone|AndroidRuntime|Zygote" log.txt | cut -c1-260 | tail -80 || true
-            fi
-            adb uninstall $P >/dev/null || true
-          done; done
+      - run: sudo apt-get update -qq && sudo apt-get install -y imagemagick >/dev/null
+      - run: node scripts/mobile-android-e2e.mjs
