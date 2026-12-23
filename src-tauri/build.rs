@@ -112,6 +112,8 @@ const APP_COMMANDS: &[&str] = &[
   "append_group_shared_context",
   "upsert_external_agent",
   "get_claude_status",
+  "get_grok_status",
+  "start_grok_login",
   "delete_external_agent",
   "update_group_workflow",
   "reset_group_thread_binding",

@@ -539,6 +539,17 @@ type ModalMode =
     }
   | { kind: "delete-group"; group: GroupChatRecord }
   | { kind: "lite-claude"; joinGroupId: string | null; join: boolean; saving?: boolean; error?: string }
+  | {
+      kind: "lite-grok";
+      joinGroupId: string | null;
+      join: boolean;
+      /** 登录页打开了，正在等用户在浏览器里登录 */
+      waitingLogin?: boolean;
+      /** 网页可能让用户核对的代码 */
+      loginCode?: string | null;
+      saving?: boolean;
+      error?: string;
+    }
   | { kind: "notes-mobile"; query: string }
   | {
       kind: "note-editor";
@@ -3190,6 +3201,247 @@ function bindLiteClaudeModal(state: ManagerSnapshot): void {
   );
 }
 
+// 一桌：Grok 走本机的官方命令行，和 Claude 一样不是网页账号
+type LiteGrokStatus = { installed: boolean; loggedIn: boolean; wrongVersion: boolean; problem: string | null };
+let liteGrokStatus: LiteGrokStatus | null = null;
+let liteGrokChecking = false;
+
+function findLiteGrok(state: ManagerSnapshot): ExternalAgentRecord | undefined {
+  return (state.externalAgents ?? []).find((e) => e.providerPreset === "grok_build");
+}
+
+/** 群里能加的本机成员：Claude、Grok */
+function liteCliAgents(state: ManagerSnapshot): ExternalAgentRecord[] {
+  return [findLiteClaude(state), findLiteGrok(state)].filter((e): e is ExternalAgentRecord => Boolean(e));
+}
+
+function liteCliBrand(ext: ExternalAgentRecord | undefined): { id: string; label: string; letter: string; cls: string } {
+  return ext?.providerPreset === "grok_build"
+    ? { id: "grok", label: "Grok", letter: "G", cls: "lite-grok-avatar" }
+    : { id: "cli", label: "Claude", letter: "C", cls: "lite-claude-avatar" };
+}
+
+function liteGrokRowStatus(): LiteRowStatus {
+  const st = liteGrokStatus;
+  if (!st) return { text: "", tone: "" };
+  if (!st.installed) return { text: t("还没装"), tone: "warn" };
+  if (st.problem || st.wrongVersion) return { text: t("要检查"), tone: "warn" };
+  return st.loggedIn ? { text: "", tone: "" } : { text: t("要登录"), tone: "warn" };
+}
+
+/** quiet：等登录时每隔几秒看一次，窗口不闪 */
+async function refreshLiteGrokStatus(quiet = false): Promise<void> {
+  if (liteGrokChecking) return;
+  liteGrokChecking = true;
+  if (!quiet && modal.kind === "lite-grok") render();
+  const before = JSON.stringify(liteGrokStatus);
+  try {
+    liteGrokStatus = await invoke<LiteGrokStatus>("get_grok_status");
+  } catch (err) {
+    liteGrokStatus = { installed: true, loggedIn: false, wrongVersion: false, problem: String(err) };
+  } finally {
+    liteGrokChecking = false;
+    if (modal.kind === "lite-grok" && modal.waitingLogin && liteGrokStatus?.loggedIn) {
+      modal.waitingLogin = false;
+      modal.loginCode = null;
+    }
+    const changed = before !== JSON.stringify(liteGrokStatus);
+    if ((!quiet || changed) && (modal.kind === "lite-grok" || modal.kind === "none")) rerenderPreservingScroll();
+  }
+}
+
+async function openLiteGrokModal(state: ManagerSnapshot): Promise<void> {
+  const group = resolveEffectiveActiveGroup(state);
+  const grok = findLiteGrok(state);
+  const inGroup = Boolean(grok && group?.members.some((m) => m.uuid === grok.id));
+  await setModal({
+    kind: "lite-grok",
+    joinGroupId: group && !inGroup ? group.id : null,
+    join: true,
+  });
+  void refreshLiteGrokStatus();
+}
+
+// 官方安装脚本能指定版本，就装核对过的这一版
+const LITE_GROK_INSTALL_CMD = "$env:GROK_VERSION='1.0.116'; irm https://x.ai/cli/install.ps1 | iex";
+const LITE_GROK_INSTALL_CMD_MAC = "curl -fsSL https://x.ai/cli/install.sh | bash -s 1.0.116";
+
+function renderLiteGrokModal(state: ManagerSnapshot, m: Extract<ModalMode, { kind: "lite-grok" }>): string {
+  const st = liteGrokStatus;
+  const added = Boolean(findLiteGrok(state));
+  const ready = Boolean(st?.installed && st.loggedIn && !st.problem && !st.wrongVersion);
+  const needLogin = Boolean(st?.installed && !st.loggedIn && !st.problem && !st.wrongVersion);
+  const group = m.joinGroupId ? state.groupChats.find((g) => g.id === m.joinGroupId) : undefined;
+  const mac = state.platform === "macos";
+  const cmd = mac ? LITE_GROK_INSTALL_CMD_MAC : LITE_GROK_INSTALL_CMD;
+  const cmdRow = `<span class="lite-cmd"><code>${escapeHtml(cmd)}</code><button class="mini-btn" data-lite-copy="${escapeHtml(cmd)}" type="button">${tHtml("复制")}</button></span>`;
+  const installStep = `<li>${mac ? tHtml("按 ⌘ 加空格，搜「终端」并打开，粘贴下面这行，按回车。") : tHtml("在开始菜单搜 PowerShell 并打开，粘贴下面这行，按回车。")}${cmdRow}</li>`;
+  const link = (url: string, label: string) =>
+    `<button class="mini-link-btn" data-lite-open-url="${url}" type="button">${label}</button>`;
+  const codeRow = m.loginCode
+    ? `<div class="lite-steps">${tHtml("网页让你核对代码的话，应该是：")}<span class="lite-cmd"><code>${escapeHtml(m.loginCode)}</code></span></div>`
+    : "";
+  const loginLink = `<button id="lite-grok-relogin-btn" class="mini-link-btn" type="button" ${m.saving ? "disabled" : ""}>${tHtml("重新登录或换账号")}</button>`;
+  let body: string;
+  if (!st) {
+    body = `<div class="lite-claude-state">${tHtml("正在看这台电脑上有没有 Grok…")}</div>`;
+  } else if (!st.installed) {
+    body = `
+      <div class="lite-claude-state warn">${tHtml("这台电脑上还没有官方的命令行版 Grok，先装一下：")}</div>
+      <ol class="lite-steps">
+        ${installStep}
+        <li>${tHtml("等它跑完，回到这里，点「再检查一次」。")}</li>
+        <li>${tHtml("再按这里的提示登录你的 Grok 账号。")}</li>
+      </ol>
+      ${link("https://docs.x.ai/build/overview", tHtml("官方安装说明"))}`;
+  } else if (st.problem) {
+    body = `<div class="lite-claude-state warn">${escapeHtml(tBackend(st.problem))}</div>`;
+  } else if (st.wrongVersion) {
+    body = `
+      <div class="lite-claude-state warn">${tHtml("这台电脑上的 Grok 不是 1.0 版。一桌只核对过 1.0 版能锁成只聊天，要先换回去：")}</div>
+      <ol class="lite-steps">
+        ${installStep}
+        <li>${tHtml("等它跑完，回到这里，点「再检查一次」。")}</li>
+      </ol>
+      <div class="lite-steps">${tHtml("这会把整台电脑上的命令行 Grok 换成 1.0 版。你平时在用新版的话，先别换。")}</div>`;
+  } else if (needLogin) {
+    body = m.waitingLogin
+      ? `<div class="lite-claude-state">${tHtml("登录页已经在浏览器里打开。登录好以后，这里会自己变成「可以用了」。")}</div>${codeRow}`
+      : `<div class="lite-claude-state warn">${tHtml("Grok 装好了，还没登录。点下面的按钮，在浏览器里登录你自己的 Grok 账号。")}</div>`;
+    body += link("https://grok.com/pricing", tHtml("哪档会员能用，看官方说明"));
+  } else {
+    body = `<div class="lite-claude-state ok">${tHtml("可以用了，已登录你的 Grok 账号。")}</div>${codeRow}${loginLink}`;
+  }
+  const joinRow =
+    ready && group
+      ? `<label class="lite-check"><input id="lite-grok-join" type="checkbox" ${m.join ? "checked" : ""} ${m.saving ? "disabled" : ""} /><span>${tHtml("把它加进「{0}」", escapeHtml(group.name))}</span></label>`
+      : "";
+  const primary = needLogin
+    ? `<button id="lite-grok-login-btn" class="btn primary" type="button" ${m.saving ? "disabled" : ""}>${m.saving ? tHtml("正在打开…") : m.waitingLogin ? tHtml("再打开一次登录页") : tHtml("打开浏览器登录")}</button>`
+    : !ready
+      ? `<button id="lite-grok-check-btn" class="btn primary" type="button" ${liteGrokChecking || m.saving ? "disabled" : ""}>${liteGrokChecking ? tHtml("正在检查…") : tHtml("再检查一次")}</button>`
+      : added && !group
+        ? ""
+        : `<button id="lite-grok-add-btn" class="btn primary" type="button" ${m.saving || (added && !m.join) ? "disabled" : ""}>${m.saving ? tHtml("保存中...") : added ? tHtml("加进群") : tHtml("添加")}</button>`;
+  return `
+    <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
+      <div class="modal-card lite-claude-card">
+        <div class="modal-title">${added ? tHtml("Grok（测试）") : tHtml("加 Grok（测试）")}</div>
+        ${body}
+        ${joinRow}
+        <ul class="lite-claude-notes">
+          <li>${tHtml("它用的是你自己的 Grok 额度，每次 @ 它都会用掉一点，别的成员 @ 它也算。没 @ 它不会接话，除非群里只有它。")}</li>
+          <li>${tHtml("它在这里只聊天，看不到也动不了你电脑上的文件。发进群的文档它能看，图片看不了。")}</li>
+          <li>${tHtml("这是官方的命令行版 Grok，不带你在 Grokbot 里的记忆和设定。")}</li>
+          <li>${tHtml("还在测试：只支持官方 1.0 版，还没用真账号试过。遇到问题，可以在设置里导出日志告诉我们。")}</li>
+        </ul>
+        ${m.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(m.error))}</div>` : ""}
+        <div class="modal-footer">
+          ${added ? `<div class="modal-footer-left"><button id="lite-grok-remove-btn" class="btn danger-outline" type="button" ${m.saving ? "disabled" : ""}>${tHtml("移除 Grok")}</button></div>` : ""}
+          <button id="modal-cancel-btn" class="btn" type="button" ${m.saving ? "disabled" : ""}>${tHtml("关闭")}</button>
+          ${primary}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function bindLiteGrokModal(state: ManagerSnapshot): void {
+  document.querySelectorAll<HTMLElement>("[data-lite-open-grok]").forEach((el) => {
+    el.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      desktopQuickMenuOpen = false;
+      if (modal.kind !== "none") return;
+      await openLiteGrokModal(state);
+    });
+  });
+  if (modal.kind !== "lite-grok") return;
+  const current = modal;
+  document.querySelectorAll<HTMLElement>("[data-lite-copy]").forEach((btn) => {
+    btn.addEventListener("click", () => void copyTextWithFlash(btn.dataset.liteCopy ?? "", btn));
+  });
+  document.querySelector("#lite-grok-check-btn")?.addEventListener("click", () => void refreshLiteGrokStatus());
+  document.querySelector<HTMLInputElement>("#lite-grok-join")?.addEventListener("change", (ev) => {
+    current.join = (ev.target as HTMLInputElement).checked;
+    render();
+  });
+  // work 返回 true 就关掉窗口
+  const run = async (work: () => Promise<boolean>) => {
+    if (current.saving) return;
+    current.saving = true;
+    current.error = undefined;
+    render();
+    let done = false;
+    try {
+      done = await work();
+    } finally {
+      current.saving = false;
+      if (modal === current) {
+        if (done) await setModal({ kind: "none" });
+        else render();
+      }
+    }
+  };
+  const login = () =>
+    run(async () => {
+      try {
+        current.loginCode = await invoke<string | null>("start_grok_login");
+      } catch (err) {
+        current.error = String(err);
+        return false;
+      }
+      // 换账号时本来就登录着，看不出换没换好，不用等
+      if (current.waitingLogin || liteGrokStatus?.loggedIn) return false;
+      current.waitingLogin = true;
+      const watch = async () => {
+        if (modal !== current || !current.waitingLogin) return;
+        await refreshLiteGrokStatus(true);
+        setTimeout(() => void watch(), 3000);
+      };
+      setTimeout(() => void watch(), 1500);
+      return false;
+    });
+  document.querySelector("#lite-grok-login-btn")?.addEventListener("click", () => void login());
+  document.querySelector("#lite-grok-relogin-btn")?.addEventListener("click", () => void login());
+  document.querySelector("#lite-grok-add-btn")?.addEventListener("click", () =>
+    run(async () => {
+      if (!findLiteGrok(state)) {
+        const taken = new Set(state.accounts.map((a) => a.alias.trim().toLowerCase()));
+        const added = await callCommand("upsert_external_agent", {
+          id: null,
+          kind: "local_cli",
+          name: taken.has("grok") ? "Grok CLI" : "Grok",
+          baseUrl: "",
+          apiKey: "",
+          model: "",
+          command: "grok",
+          args: [],
+          workdir: null,
+          providerPreset: "grok_build",
+          supportsVision: false,
+          enableComputerUse: false,
+        });
+        if (!added) return false;
+      }
+      if (!current.join || !current.joinGroupId || !snapshot) return true;
+      const grok = findLiteGrok(snapshot);
+      const group = snapshot.groupChats.find((g) => g.id === current.joinGroupId);
+      if (!grok || !group) return true;
+      return callCommand("update_group_chat", {
+        groupId: group.id,
+        name: group.name,
+        members: [...group.members, { providerId: "cli", uuid: grok.id }],
+      });
+    })
+  );
+  document.querySelector("#lite-grok-remove-btn")?.addEventListener("click", () =>
+    run(async () => {
+      const grok = findLiteGrok(state);
+      return grok ? callCommand("delete_external_agent", { id: grok.id }) : true;
+    })
+  );
+}
+
 type LiteRowStatus = { text: string; sub?: string; title?: string; tone: "wait" | "warn" | "muted" | "" };
 
 function liteCountWaiting(group: GroupChatRecord): number {
@@ -3568,7 +3820,6 @@ function liteFileProblem(providerId: string, file: DirectDraftAttachment): strin
   const tooBig = (bytes: number) => t("太大，最多 {0}", `${Math.round(bytes / LITE_MB)}MB`);
   if (!file.isBinary) return ""; // 小的文字文件直接写进消息里
   if (providerId === "muse" || providerId === "api") return file.size > size ? tooBig(size) : "";
-  if (providerId === "grokbot") return t("收不了文件");
   const mime = file.mimeType.toLowerCase();
   const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
   const isDoc = mime.startsWith("text/") || LITE_DOC_EXTS.has(ext);
@@ -3577,6 +3828,7 @@ function liteFileProblem(providerId: string, file: DirectDraftAttachment): strin
     if (!/^image\/(png|jpe?g|gif|webp)$/.test(mime)) return t("只看图片和文档");
     return file.size > 3.7 * LITE_MB ? t("图片太大，最多 {0}", "3.7MB") : "";
   }
+  if (providerId === "grok" && mime.startsWith("image/")) return t("看不了图片");
   return t("只看得到文档里的字");
 }
 
@@ -3615,7 +3867,10 @@ function liteGroupReaders(state: ManagerSnapshot, group: GroupChatRecord, draft:
     const first = liteFirstResponder(members);
     readers = first ? [first] : [];
   }
-  return readers.filter((m) => !m.off).map((m) => ({ providerId: m.key.providerId, name: m.alias }));
+  return readers.filter((m) => !m.off).map((m) => {
+    const grok = m.key.providerId === "cli" && findExternalAgent(state, m.key)?.providerPreset === "grok_build";
+    return { providerId: grok ? "grok" : m.key.providerId, name: m.alias };
+  });
 }
 
 // 谁都收不到的，或者加起来太多的，不让加
@@ -6715,6 +6970,14 @@ function renderDesktopQuickMenu(state: ManagerSnapshot): string {
           <span>${tHtml("加 Claude")}</span>
         </button>`
       }
+      ${
+        findLiteGrok(state)
+          ? ""
+          : `<button class="wx-plus-item" data-lite-open-grok="1" type="button">
+          <span class="wx-plus-icon"><span class="avatar lite-grok-avatar mini">G</span></span>
+          <span>${tHtml("加 Grok（测试）")}</span>
+        </button>`
+      }
       <div class="wx-plus-divider"></div>
       <button class="wx-plus-item" data-desktop-quick-action="create-group" type="button">
         <span class="wx-plus-icon">${ICON_GROUP}</span>
@@ -7012,22 +7275,24 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
     });
   }
 
-  const liteClaude = effectiveFilter === "all" ? findLiteClaude(state) : undefined;
-  if (liteClaude && (!q || liteClaude.name.toLowerCase().includes(q))) {
-    const st = liteClaudeRowStatus();
+  for (const ext of effectiveFilter === "all" ? liteCliAgents(state) : []) {
+    if (q && !ext.name.toLowerCase().includes(q)) continue;
+    const brand = liteCliBrand(ext);
+    const isGrok = brand.id === "grok";
+    const st = isGrok ? liteGrokRowStatus() : liteClaudeRowStatus();
     entries.push({
-      id: `ext:${liteClaude.id}`,
+      id: `ext:${ext.id}`,
       pinned: false,
       active: false,
       orderRank: 2,
-      timeMs: liteClaude.createdAtMs,
+      timeMs: ext.createdAtMs,
       activityMs: 0,
       html: `
-        <div class="wx-chat-row" data-lite-open-claude="1" data-chat-entry-id="${escapeHtml(`ext:${liteClaude.id}`)}" data-chat-pinned="0">
-          <div class="wx-chat-avatar lite-claude-avatar"><span>C</span></div>
+        <div class="wx-chat-row" ${isGrok ? "data-lite-open-grok" : "data-lite-open-claude"}="1" data-chat-entry-id="${escapeHtml(`ext:${ext.id}`)}" data-chat-pinned="0">
+          <div class="wx-chat-avatar ${brand.cls}"><span>${brand.letter}</span></div>
           <div class="wx-chat-body">
             <div class="wx-chat-top">
-              <span class="wx-chat-name">${escapeHtml(liteClaude.name)}</span>
+              <span class="wx-chat-name">${escapeHtml(ext.name)}</span>
               ${st.text ? `<span class="lite-row-status ${st.tone}">${escapeHtml(st.text)}</span>` : ""}
             </div>
           </div>
@@ -8562,7 +8827,8 @@ function resolveMemberCategory(
     return { id: "api", label: "OpenAI API" };
   }
   if (key.providerId === "cli") {
-    return { id: "cli", label: "Claude" };
+    const brand = liteCliBrand(findExternalAgent(state, key));
+    return { id: brand.id, label: brand.label };
   }
   const pInfo = state.providers.find((p) => p.id === key.providerId);
   return {
@@ -8877,10 +9143,12 @@ function renderMemberAvatarNode(
   acc: AccountRecord | undefined,
   fallbackName: string,
   extraClass = "",
-  externalKind?: ExternalAgentKind
+  external?: ExternalAgentRecord
 ): string {
+  const externalKind = external?.kind;
   if (externalKind === "local_cli") {
-    return `<div class="avatar lite-claude-avatar ${escapeHtml(extraClass)}">C</div>`;
+    const brand = liteCliBrand(external);
+    return `<div class="avatar ${brand.cls} ${escapeHtml(extraClass)}">${brand.letter}</div>`;
   }
   if (externalKind) {
     const extCls = externalKind === "openai_api" ? "ext-api" : "ext-cli";
@@ -8923,6 +9191,9 @@ function renderCategoryIcon(
   }
   if (cat.id === "cli") {
     return `<span class="cat-ext-icon lite-claude-avatar" aria-hidden="true">C</span>`;
+  }
+  if (cat.id === "grok") {
+    return `<span class="cat-ext-icon lite-grok-avatar" aria-hidden="true">G</span>`;
   }
   const provider = state.providers.find((p) => p.id === cat.id);
   if (provider) {
@@ -9694,6 +9965,7 @@ function isModalCloseBlocked(m: ModalMode): boolean {
     m.kind === "brain" ||
     m.kind === "external-agents" ||
     m.kind === "lite-claude" ||
+    m.kind === "lite-grok" ||
     m.kind === "custom-provider" ||
     m.kind === "prompt-templates" ||
     m.kind === "note-editor"
@@ -9997,6 +10269,7 @@ async function callCommand(
       ((cmd === "upsert_external_agent" || cmd === "delete_external_agent") &&
         (modal.kind === "external-agents" || modal.kind === "brain")) ||
       modal.kind === "lite-claude" ||
+      modal.kind === "lite-grok" ||
       (cmd === "update_app_settings" && modal.kind === "settings")
     ) {
       modal.error = String(err);
@@ -10212,6 +10485,9 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
   }
   if (modal.kind === "lite-claude") {
     return renderLiteClaudeModal(state, modal);
+  }
+  if (modal.kind === "lite-grok") {
+    return renderLiteGrokModal(state, modal);
   }
   if (modal.kind === "sponsors") {
     const spPayload = welfareState.sponsors;
@@ -12568,8 +12844,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const gModal = modal;
     const editing = Boolean(gModal.group);
     const saving = Boolean(gModal.saving);
-    const liteClaude = findLiteClaude(state);
-    const extAgents = liteClaude ? [liteClaude] : [];
+    const extAgents = liteCliAgents(state);
     const eligibleCount =
       state.accounts.filter((a) => isAccountGroupEligible(state, a)).length + extAgents.length;
     const ineligibleCount = state.accounts.length + extAgents.length - eligibleCount;
@@ -12671,13 +12946,14 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       .filter(Boolean)
       .join("");
 
-    const extKindGroups: Array<{ kind: ExternalAgentKind; title: string; pid: "api" | "cli" }> = [
-      { kind: "openai_api", title: "OpenAI API", pid: "api" },
-      { kind: "local_cli", title: "Claude", pid: "cli" },
+    const extKindGroups: Array<{ id: string; title: string; pid: "api" | "cli" }> = [
+      { id: "api", title: "OpenAI API", pid: "api" },
+      { id: "cli", title: "Claude", pid: "cli" },
+      { id: "grok", title: "Grok", pid: "cli" },
     ];
     const externalGroupHtml = extKindGroups
-      .map(({ kind, title, pid }) => {
-        const list = extAgents.filter((e) => e.kind === kind);
+      .map(({ id, title, pid }) => {
+        const list = extAgents.filter((e) => (e.kind === "openai_api" ? "api" : liteCliBrand(e).id) === id);
         if (list.length === 0) return "";
         return `
           <div class="group-picker-section">
@@ -12702,7 +12978,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                       ${saving ? "disabled" : ""}
                     >
                       <span class="group-check-box">${checked ? "✓" : ""}</span>
-                      ${renderMemberAvatarNode(state, undefined, ext.name, "mini", ext.kind)}
+                      ${renderMemberAvatarNode(state, undefined, ext.name, "mini", ext)}
                       <span class="group-option-meta">
                         <span class="group-option-name">${escapeHtml(ext.name)}</span>
                         <span class="group-option-sub">${escapeHtml(sub)}</span>
@@ -12869,7 +13145,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           return `
             <div class="role-row">
               <div class="role-member-meta">
-                ${renderMemberAvatarNode(state, meta.acc, meta.alias, "mini", meta.ext?.kind)}
+                ${renderMemberAvatarNode(state, meta.acc, meta.alias, "mini", meta.ext)}
                 <span class="role-member-name">${escapeHtml(meta.alias)}</span>
                 <span class="group-provider-tag">${escapeHtml(meta.providerShort)}</span>
               </div>
@@ -13311,7 +13587,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
               return `
                 <div class="ext-agent-card">
                   <div class="ext-agent-main">
-                    ${renderMemberAvatarNode(state, undefined, ext.name, "mini", ext.kind)}
+                    ${renderMemberAvatarNode(state, undefined, ext.name, "mini", ext)}
                     <div class="ext-agent-meta">
                       <div class="ext-agent-name">${escapeHtml(ext.name)} ${badges}</div>
                       <div class="ext-agent-sub">${escapeHtml(desc)}</div>
@@ -15481,7 +15757,7 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
                               meta.acc,
                               meta.alias || t("成员"),
                               "group-mini-avatar",
-                              meta.ext?.kind
+                              meta.ext
                             );
                           })
                           .join("");
@@ -15612,7 +15888,7 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
                           .map(
                             (ext) => `
                             <div class="im-chat-row qq-ext-item" data-mobile-ext-chat-id="${escapeHtml(ext.id)}">
-                              <div class="avatar-wrap">${renderMemberAvatarNode(state, undefined, ext.name, "", ext.kind)}</div>
+                              <div class="avatar-wrap">${renderMemberAvatarNode(state, undefined, ext.name, "", ext)}</div>
                               <div class="im-chat-main">
                                 <div class="im-chat-top">
                                   <span class="im-chat-name">${escapeHtml(ext.name)}</span>
@@ -16672,7 +16948,7 @@ function renderExternalDirectStageCard(
           ? `<div class="wx-limit-banner warn">${tHtml("目标电脑「{0}」未开启「允许远程控制」，请在电脑端 设置 → 电脑控制 中勾选。", escapeHtml(remoteSt.hostName))}</div>`
           : ""
     : "";
-  const avatarHtml = renderMemberAvatarNode(state, undefined, ext.name, "mini", ext.kind);
+  const avatarHtml = renderMemberAvatarNode(state, undefined, ext.name, "mini", ext);
   return renderDirectChatShell(state, {
     providerId: pid,
     uuid: ext.id,
@@ -17425,7 +17701,7 @@ async function openCreateGroupModal(state: ManagerSnapshot): Promise<void> {
     selectedMembers: state.accounts
       .filter((a) => isLiteProviderId(a.providerId) && isAccountGroupEligible(state, a))
       .map((a) => ({ providerId: a.providerId, uuid: a.uuid }))
-      .concat(findLiteClaude(state) ? [{ providerId: "cli", uuid: findLiteClaude(state)!.id }] : []),
+      .concat(liteCliAgents(state).map((e) => ({ providerId: "cli", uuid: e.id }))),
   });
 }
 
@@ -17512,6 +17788,10 @@ async function openBrainModal(): Promise<void> {
 async function openExternalAgentsModal(editAgent?: ExternalAgentRecord): Promise<void> {
   if (editAgent?.providerPreset === "claude_code" && snapshot) {
     await openLiteClaudeModal(snapshot);
+    return;
+  }
+  if (editAgent?.providerPreset === "grok_build" && snapshot) {
+    await openLiteGrokModal(snapshot);
     return;
   }
   const targetModal: Extract<ModalMode, { kind: "external-agents" }> = {
@@ -18067,19 +18347,22 @@ function formatComposerHintText(
   return lead ? t("没 @ 人时由 {0} 先接，它可以再 @ 别人帮忙", lead.alias) : liteNoResponderHint(members);
 }
 
-// 和后端一致：没 @ 人时不找 Claude，群里只有它时除外
+// 和后端一致：没 @ 人时不找 Claude 和 Grok，群里只有它们时除外
 function liteFirstResponder<T extends { key: AccountKey; alias: string }>(members: T[]): T | undefined {
-  const onlyClaude = members.every((m) => m.key.providerId === "cli");
+  const onlyCli = members.every((m) => m.key.providerId === "cli");
   return members.find(
     (m) =>
-      (onlyClaude || m.key.providerId !== "cli") &&
+      (onlyCli || m.key.providerId !== "cli") &&
       (!snapshot || !resolveMemberMeta(snapshot, m.key).loggedOut)
   );
 }
 
 function liteNoResponderHint(members: Array<{ key: AccountKey }>): string {
-  return members.some((m) => m.key.providerId === "cli")
-    ? t("别的账号都没登录好，要问 Claude 就 @ 它")
+  const names = members
+    .filter((m) => m.key.providerId === "cli" && snapshot)
+    .map((m) => resolveMemberMeta(snapshot!, m.key).alias);
+  return names.length
+    ? t("别的账号都没登录好，要问 {0} 就 @ 它", names.join(" / "))
     : t("还没有登录好的成员");
 }
 
@@ -18558,7 +18841,7 @@ function renderGroupMessagesHtml(
               ${timeDividerHtml}
               <div class="group-msg assistant" data-msg-id="${escapeHtml(msg.id)}">
                 <button class="group-msg-avatar-btn" type="button" title="${meta?.isExternal ? t("点击编辑「{0}」配置", escapeHtml(senderDisplayName)) : t("点击切换到「{0}」原生会话页", escapeHtml(senderDisplayName))}" ${jumpAttrs}>
-                  ${renderMemberAvatarNode(state, meta?.acc, senderDisplayName, "", meta?.ext?.kind)}
+                  ${renderMemberAvatarNode(state, meta?.acc, senderDisplayName, "", meta?.ext)}
                 </button>
                 <div class="group-msg-col">
                   <div class="group-msg-head">
@@ -21035,6 +21318,10 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         await openLiteClaudeModal(state);
         return;
       }
+      if (ext.providerPreset === "grok_build") {
+        await openLiteGrokModal(state);
+        return;
+      }
       const pid: ProviderId = ext.kind === "openai_api" ? "api" : "cli";
       clearUnreadForTarget(unreadKeyForAccount(pid, ext.id));
       touchChatActivity(`ext:${ext.id}`);
@@ -21353,6 +21640,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   });
 
   bindLiteClaudeModal(state);
+  bindLiteGrokModal(state);
 
   document.querySelectorAll<HTMLElement>("[data-lite-open-url]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -28304,7 +28592,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       }
       const hintEl = document.querySelector<HTMLElement>("#modal-group-hint");
       if (hintEl) {
-        const extCount = findLiteClaude(state) ? 1 : 0;
+        const extCount = liteCliAgents(state).length;
         const eligibleCount =
           state.accounts.filter((a) => isAccountGroupEligible(state, a)).length + extCount;
         const ineligibleCount = state.accounts.length + extCount - eligibleCount;
@@ -32596,6 +32884,7 @@ async function bootstrap(): Promise<void> {
     void runCheckForUpdates(true);
   }, 3000);
   if (snapshot && findLiteClaude(snapshot)) void refreshLiteClaudeStatus();
+  if (snapshot && findLiteGrok(snapshot)) void refreshLiteGrokStatus();
   let lastWelfareFocusRefreshAt = 0;
   setTimeout(() => {
     lastWelfareFocusRefreshAt = Date.now();

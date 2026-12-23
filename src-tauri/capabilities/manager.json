@@ -119,6 +119,8 @@
     "allow-append-group-shared-context",
     "allow-upsert-external-agent",
     "allow-get-claude-status",
+    "allow-get-grok-status",
+    "allow-start-grok-login",
     "allow-delete-external-agent",
     "allow-update-group-workflow",
     "allow-reset-group-thread-binding",

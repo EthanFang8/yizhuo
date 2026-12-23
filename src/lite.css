@@ -65,9 +65,12 @@
 .lite-update-pill:hover { filter: brightness(1.06); }
 .lite-about-update { display: flex; align-items: center; gap: 10px; margin: 6px 0; }
 
-/* Claude */
+/* Claude、Grok */
 .avatar.lite-claude-avatar, .wx-chat-avatar.lite-claude-avatar, .cat-ext-icon.lite-claude-avatar {
   background: linear-gradient(135deg, #f59e5b, #e2603f); color: #fff;
+}
+.avatar.lite-grok-avatar, .wx-chat-avatar.lite-grok-avatar, .cat-ext-icon.lite-grok-avatar {
+  background: linear-gradient(135deg, #38bdf8, #6366f1); color: #fff;
 }
 .lite-claude-card { width: min(480px, calc(100vw - 32px)); }
 .lite-claude-state { font-size: 14px; line-height: 1.6; margin-bottom: 8px; }
@@ -81,6 +84,7 @@
   border-radius: 10px; border: 1px solid var(--glass-border); background: rgba(99, 102, 241, 0.09);
 }
 .lite-cmd code { flex: 1 1 auto; min-width: 0; font-size: 13px; overflow-wrap: anywhere; user-select: text; }
+.lite-cmd .mini-btn { flex: none; white-space: nowrap; }
 .lite-check { display: flex; align-items: center; gap: 8px; font-size: 13px; margin: 6px 0; cursor: pointer; }
 .lite-claude-notes { margin: 8px 0 0; padding-left: 18px; font-size: 12px; line-height: 1.7; opacity: 0.72; }
 

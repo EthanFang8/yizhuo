@@ -120,6 +120,16 @@ jobs:
           New-Item -ItemType Directory shots -Force | Out-Null
           $dir = Get-ChildItem "$env:LOCALAPPDATA","$env:ProgramFiles" -Directory | Where-Object { Test-Path (Join-Path $_.FullName "yizhuo.exe") } | Select-Object -First 1
           node scripts/claude-e2e.mjs (Join-Path $dir.FullName "yizhuo.exe")
+      # 装上官方的命令行 Grok，同样在群里 @ 一次；服务器由测试冒充，不耗额度
+      - name: Grok in a real group
+        shell: pwsh
+        timeout-minutes: 12
+        env:
+          SHOT_DIR: shots
+        run: |
+          New-Item -ItemType Directory shots -Force | Out-Null
+          $dir = Get-ChildItem "$env:LOCALAPPDATA","$env:ProgramFiles" -Directory | Where-Object { Test-Path (Join-Path $_.FullName "yizhuo.exe") } | Select-Object -First 1
+          node scripts/grok-e2e.mjs (Join-Path $dir.FullName "yizhuo.exe")
       # 总结、常用话、谁收不到文件：成员由测试冒充，不耗额度
       - name: Summary, saved lines and file notes
         shell: pwsh

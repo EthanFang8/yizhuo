@@ -17,11 +17,12 @@ Files changed from the original (Apache-2.0, section 4(b)):
 - src-tauri/nsis/installer.nsi: own install folder, moves out of the folder shared with 叠号, no uninstall question; scripts/install-e2e.mjs, scripts/click-installer.ps1: new files
 - src-tauri/src/updater.rs (macOS): reopens the old version when an update cannot be installed
 - src-tauri/tauri.conf.json, src-tauri/src/lib.rs, src-tauri/src/session_manager/mod.rs: new name, app identifier and data folder
-- src-tauri/src/session_manager/group_chat.rs: new groups use relay mode by default; Claude answers only when mentioned
+- src-tauri/src/session_manager/group_chat.rs: new groups use relay mode by default; Claude and Grok answer only when mentioned
 - src-tauri/src/claude_code.rs: new file, chat-only Claude member
 - src-tauri/src/session_manager/round_summary.rs, scripts/useful-e2e.mjs: new files, one member sums up a round
 - src-tauri/src/session_manager/media_cache.rs, src-tauri/src/storage.rs: full text of long documents in groups; which round a summary belongs to
-- src-tauri/src/group_transport.rs, src-tauri/src/session_manager/group_execution.rs, src-tauri/src/session_manager/tests.rs: Claude member
+- src-tauri/src/grok_cli.rs: new file, chat-only Grok member
+- src-tauri/src/group_transport.rs, src-tauri/src/session_manager/group_execution.rs, src-tauri/src/session_manager/tests.rs: Claude and Grok members
 - src-tauri/icons, public/logos/app-logo.svg: new icon
 - src/lite-mobile.css, scripts/prepare-android.py, scripts/mobile-*: new files, phone version
 - scripts/build-ios-ipa.sh, scripts/sync-android-resources.mjs: new name, simulator build, fewer permissions

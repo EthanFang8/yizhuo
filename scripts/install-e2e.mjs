@@ -29,7 +29,7 @@ const snap = (dir, skip = []) => JSON.stringify(ls(dir).filter((f) => !skip.incl
 const product = (f) => ps(`(Get-Item '${f}').VersionInfo.ProductName`);
 const reg = (name, value) => ps(`(Get-ItemProperty '${UNINST}/${name}' -ErrorAction SilentlyContinue).${value}`);
 const regAll = (name) => ps(`Get-ItemProperty '${UNINST}/${name}' -ErrorAction SilentlyContinue | Out-String`);
-const linkTarget = (f) => ps(`$l = (New-Object -ComObject WScript.Shell).CreateShortcut('${f}'); $l.TargetPath + '|' + $l.WorkingDirectory`);
+const linkTarget = (f) => ps(`$l = (New-Object -ComObject Shell.Application).Namespace('${dirname(f)}').ParseName('${basename(f)}').GetLink; $l.Path + '|' + $l.WorkingDirectory`);
 const appPaths = (name) => ps(`(Get-Process '${name}' -ErrorAction SilentlyContinue).Path -join ','`);
 const kill = (name) => ps(`Get-Process '${name}' -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2`);
 
@@ -88,7 +88,7 @@ async function seed() {
 let diehaoExe = "";
 const installDiehao = () => {
   run(DIEHAO, "/S");
-  diehaoExe ||= ls(shared).find((f) => f.endsWith(".exe") && !["yizhuo.exe", "sing-box.exe", "uninstall.exe"].includes(f));
+  diehaoExe ||= ls(shared).find((f) => f.endsWith(".exe") && !["yizhuo.exe", "sing-box.exe", "uninstall.exe"].includes(f) && !f.includes("bridge"));
 };
 async function diehaoOpens() {
   const exe = join(shared, diehaoExe);
@@ -136,7 +136,8 @@ async function scenario(setup, steps, old, how) {
   const links = [join(USERPROFILE, "Desktop/一桌.lnk"), join(startup, "../一桌.lnk"), join(startup, "一桌.lnk"), join(pins, "我的一桌.lnk")];
   if (!existsSync(links[0])) throw new Error("旧版没有桌面图标");
   for (const l of links.slice(1)) copyFileSync(links[0], l);
-  ps(`Set-ItemProperty '${RUN}' -Name '一桌' -Value '"${oldExe}" --hidden'`);
+  for (const l of links) if (linkTarget(l) !== `${oldExe}|${shared}`) throw new Error(`升级前 ${l} 指着 ${linkTarget(l)}`);
+  ps(`if (-not (Test-Path '${RUN}')) { New-Item '${RUN}' | Out-Null }; Set-ItemProperty '${RUN}' -Name '一桌' -Value '"${oldExe}" --hidden'`);
 
   const skip = [...OURS, ...(oldUninstaller === "一桌" ? ["uninstall.exe"] : [])];
   const diehaoFiles = snap(shared, skip);

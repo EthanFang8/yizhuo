@@ -1203,6 +1203,11 @@ impl SessionManager {
       {
         return Err("已经加过 Claude 了".to_string());
       }
+      if record.provider_preset == "grok_build"
+        && locked.store.external_agents.iter().any(|e| e.provider_preset == "grok_build")
+      {
+        return Err("已经加过 Grok 了".to_string());
+      }
       locked.store.external_agents.push(record);
     }
 
@@ -1753,15 +1758,15 @@ impl SessionManager {
         .group_chats
         .iter()
         .find(|g| g.id == group_id);
-      // 一桌：Claude 耗的是用户自己的额度，没 @ 它就不接话；群里只有它时除外
-      let only_claude = group.is_some_and(|g| g.members.iter().all(|m| m.provider_id.is_cli()));
+      // 一桌：Claude 和 Grok 耗的是用户自己的额度，没 @ 就不接话；群里只有它们时除外
+      let only_cli = group.is_some_and(|g| g.members.iter().all(|m| m.provider_id.is_cli()));
       let willing: Vec<(AccountKey, String)> = eligible_members
         .iter()
-        .filter(|(member, _)| only_claude || !member.provider_id.is_cli())
+        .filter(|(member, _)| only_cli || !member.provider_id.is_cli())
         .cloned()
         .collect();
       if willing.is_empty() {
-        return Err("没 @ 人时由别的账号先接，但它们现在都用不了。要问 Claude 就 @ 它".to_string());
+        return Err("没 @ 人时由别的账号先接，但它们现在都用不了。要问 Claude 或 Grok 就 @ 它".to_string());
       }
       let eligible_members = willing.as_slice();
       if let Some(group) = group.filter(|g| {
