@@ -829,12 +829,12 @@ pub fn diehao_studio_tools_to_mcp_list() -> Vec<Value> {
   vec![
     json!({
       "name": "diehao_studio_list_projects",
-      "description": "列出叠号创意工作台（Studio）的无限画布项目与能力池。",
+      "description": "列出一桌创意工作台（Studio）的无限画布项目与能力池。",
       "inputSchema": { "type": "object", "properties": {} }
     }),
     json!({
       "name": "diehao_studio_create_workflow",
-      "description": "在叠号创意工作台（无限画布）自动创建多节点工作流并自动排版连线，可选自动运行。节点类型支持 text/asset/ai_write/ai_image/pick_image/ai_video/export。",
+      "description": "在一桌创意工作台（无限画布）自动创建多节点工作流并自动排版连线，可选自动运行。节点类型支持 text/asset/ai_write/ai_image/pick_image/ai_video/export。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -908,7 +908,7 @@ pub fn diehao_tools_to_mcp_list() -> Vec<Value> {
   let mut list = vec![
     json!({
       "name": "diehao_list_accounts",
-      "description": "查询叠号中已登录的 AI 账号列表、在线状态、剩余额度与支持能力（严格脱敏，不包含 Cookie、Token 或代理凭证）。",
+      "description": "查询一桌中已登录的 AI 账号列表、在线状态、剩余额度与支持能力（严格脱敏，不包含 Cookie、Token 或代理凭证）。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -919,7 +919,7 @@ pub fn diehao_tools_to_mcp_list() -> Vec<Value> {
     }),
     json!({
       "name": "diehao_ask_account",
-      "description": "调用叠号中的指定 AI 账号（或按平台自动优选在线且额度充足的账号）发送消息并等待回复。支持传入本地附件路径（参考图/文档）。",
+      "description": "调用一桌中的指定 AI 账号（或按平台自动优选在线且额度充足的账号）发送消息并等待回复。支持传入本地附件路径（参考图/文档）。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -939,7 +939,7 @@ pub fn diehao_tools_to_mcp_list() -> Vec<Value> {
     }),
     json!({
       "name": "diehao_start_task",
-      "description": "异步提交耗时任务（如生图、图生视频）到叠号指定账号，立即返回 task_id，后续可用 diehao_get_task 轮询进度与本地成片路径。",
+      "description": "异步提交耗时任务（如生图、图生视频）到一桌指定账号，立即返回 task_id，后续可用 diehao_get_task 轮询进度与本地成片路径。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -969,7 +969,7 @@ pub fn diehao_tools_to_mcp_list() -> Vec<Value> {
     }),
     json!({
       "name": "diehao_list_groups",
-      "description": "列出叠号中的多 Agent 群聊及其脱敏成员信息。",
+      "description": "列出一桌中的多 Agent 群聊及其脱敏成员信息。",
       "inputSchema": {
         "type": "object",
         "properties": {}
@@ -977,7 +977,7 @@ pub fn diehao_tools_to_mcp_list() -> Vec<Value> {
     }),
     json!({
       "name": "diehao_send_group",
-      "description": "向叠号多 Agent 群聊发送消息并触发群内成员协作回复。wait_timeout_secs=0 时立即异步返回 task_id。",
+      "description": "向一桌多 Agent 群聊发送消息并触发群内成员协作回复。wait_timeout_secs=0 时立即异步返回 task_id。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -996,7 +996,7 @@ pub fn diehao_tools_to_mcp_list() -> Vec<Value> {
     }),
     json!({
       "name": "diehao_list_notes",
-      "description": "搜索或列出叠号笔记本中的笔记条目。",
+      "description": "搜索或列出一桌笔记本中的笔记条目。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1007,7 +1007,7 @@ pub fn diehao_tools_to_mcp_list() -> Vec<Value> {
     }),
     json!({
       "name": "diehao_upsert_note",
-      "description": "新建或更新叠号笔记本中的一条笔记（可用于跨 Agent 共享记忆与上下文）。",
+      "description": "新建或更新一桌笔记本中的一条笔记（可用于跨 Agent 共享记忆与上下文）。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1120,7 +1120,7 @@ fn resolve_target_account<'a>(
     .filter(|a| a.auth_state != AuthState::LoggedOut)
     .collect();
   if candidates.is_empty() {
-    return Err("未找到可用的在线账号，请先在叠号中登录账号".to_string());
+    return Err("未找到可用的在线账号，请先在一桌中登录账号".to_string());
   }
   candidates.sort_by_key(|a| {
     let online_rank = if a.auth_state == AuthState::Authenticated { 0u8 } else { 1u8 };
@@ -1692,7 +1692,7 @@ async fn execute_diehao_mcp_tool(
     | "diehao_studio_get_status" => {
       crate::extensions::execute_studio_mcp_tool(app, mgr, tool_name, args).await
     }
-    other => Err(format!("未知的叠号 MCP 工具: {other}")),
+    other => Err(format!("未知的一桌 MCP 工具: {other}")),
   }
 }
 
@@ -2042,13 +2042,13 @@ async fn handle_local_mcp_http(
             "jsonrpc": "2.0",
             "id": id,
             "result": {
-              "content": [{ "type": "text", "text": "叠号中尚未开启「允许 AI 助手控制当前电脑」开关。" }],
+              "content": [{ "type": "text", "text": "一桌中尚未开启「允许 AI 助手控制当前电脑」开关。" }],
               "isError": true
             }
           })
         } else if let Some(policy_err) = match (classify_tool_risk(tool_name, &tool_args), cu_settings.approval_mode) {
           (DesktopToolRisk::ReadOnly, _) => None,
-          (_, ComputerUseApprovalMode::AlwaysAsk) => Some("本地 MCP 通道处于「每次询问」安全模式，仅允许只读工具，请在叠号设置中调整权限策略后再调用。"),
+          (_, ComputerUseApprovalMode::AlwaysAsk) => Some("本地 MCP 通道处于「每次询问」安全模式，仅允许只读工具，请在一桌设置中调整权限策略后再调用。"),
           (DesktopToolRisk::HighRisk, ComputerUseApprovalMode::AutoGuiAskShell) => Some("本地 MCP 通道当前仅允许只读与常规桌面操作，高危操作（Shell/写文件）需要开启「完全自动」模式。"),
           _ => None,
         } {

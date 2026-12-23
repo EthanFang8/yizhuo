@@ -21,7 +21,7 @@ const UNINST = "HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall";
 const PORT = 9334;
 const OURS = ["yizhuo.exe", "notice.txt", "license.txt", "sing-box-license.txt", "sing-box-gpl-3.0.txt"];
 
-const ps = (cmd) => execFileSync("powershell", ["-NoProfile", "-Command", `[Console]::OutputEncoding=[Text.Encoding]::UTF8; ${cmd}`], { encoding: "utf8" }).trim();
+const ps = (cmd) => execFileSync("powershell", ["-NoProfile", "-Command", `[Console]::OutputEncoding=[Text.Encoding]::UTF8; ${cmd}; exit 0`], { encoding: "utf8" }).trim();
 const run = (exe, ...args) => execFileSync(exe, args, { stdio: "ignore", timeout: 180000 });
 const ls = (dir) => (existsSync(dir) ? readdirSync(dir).sort() : []);
 const hash = (f) => createHash("sha256").update(readFileSync(f)).digest("hex").slice(0, 12);

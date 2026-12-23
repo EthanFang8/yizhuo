@@ -18,7 +18,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with: { workspaces: "./src-tauri -> target", shared-key: tmp-unit }
       - run: New-Item -ItemType Directory dist -Force; Set-Content dist/index.html x
-      - run: cargo test --manifest-path src-tauri/Cargo.toml --lib storage
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --lib -- storage desktop_tools mcp_bridge group_transport im_channel round_summary self_hosted notes_desktop updater
   build:
     runs-on: windows-2025
     timeout-minutes: 70

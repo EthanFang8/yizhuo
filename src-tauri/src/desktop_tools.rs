@@ -236,15 +236,15 @@ pub fn build_desktop_control_prompt_with_hosts(
   format!(
     "[电脑控制协议]\n\
 {host_section}\n\
-重要：严禁只口头回复「我来看看/我来查一下」就结束！只要用户要求查看或操作电脑，必须在本次回复中直接输出 ```diehao-desktop 代码块，否则叠号不会执行任何工具。\n\
+重要：严禁只口头回复「我来看看/我来查一下」就结束！只要用户要求查看或操作电脑，必须在本次回复中直接输出 ```diehao-desktop 代码块，否则一桌不会执行任何工具。\n\
 查看目录或读写文件优先使用 desktop_file，仅在必要时使用与目标系统匹配的 desktop_shell。\n\
-你已连接用户授权的「叠号桌面控制器」，仅当用户明确要求查看或操作电脑时使用。如需调用工具，请在回复中输出一个或多个 ```diehao-desktop 代码块（每块内为 JSON，支持对象或对象数组），系统会自动执行并把结果/截图回传给你继续完成任务；普通问答请勿输出该代码块。\n\
+你已连接用户授权的「一桌桌面控制器」，仅当用户明确要求查看或操作电脑时使用。如需调用工具，请在回复中输出一个或多个 ```diehao-desktop 代码块（每块内为 JSON，支持对象或对象数组），系统会自动执行并把结果/截图回传给你继续完成任务；普通问答请勿输出该代码块。\n\
 非侵入优先原则：\n\
 - 能用后台工具（desktop_file、desktop_shell / CLI / AppleScript、desktop_clipboard、desktop_send_file）完成时，优先后台完成，尽量不抢占用户当前窗口焦点、鼠标和键盘。\n\
-- 严禁通过截屏、鼠标或键盘去操作「叠号」自身聊天窗口！需要将电脑文件/图片发回当前对话（或手机端）时，直接调用 desktop_send_file(path=\"...\")。\n\
+- 严禁通过截屏、鼠标或键盘去操作「一桌」自身聊天窗口！需要将电脑文件/图片发回当前对话（或手机端）时，直接调用 desktop_send_file(path=\"...\")。\n\
 - 仅在目标应用无后台/CLI 接口时才调用 desktop_open / desktop_mouse / desktop_keyboard，尽量用最少的快捷键步骤完成操作。\n\
 发送附件/图片说明：\n\
-- 用户的当前消息即明确指令（无需因截图中出现叠号聊天窗口而二次索要确认）。若消息附带 [本地附件文件路径]，表示用户发送的图片/文件已保存在这些绝对路径。\n\
+- 用户的当前消息即明确指令（无需因截图中出现一桌聊天窗口而二次索要确认）。若消息附带 [本地附件文件路径]，表示用户发送的图片/文件已保存在这些绝对路径。\n\
 - 向微信/聊天软件发送图片时：先调用 desktop_clipboard(action=\"write_image\", path=\"本地图片路径\") 将图片写入系统剪贴板，再用 desktop_open 打开应用并用快捷键（如 cmd+f 搜索联系人并回车）进入目标会话，最后粘贴（cmd+v / ctrl+v）并回车发送。\n\
 格式：\n\
 ```diehao-desktop\n\
@@ -572,7 +572,7 @@ pub fn build_webview_desktop_bridge_js(
       if (!postToNative(reqId, info.rawJson, approved)) {{
         pendingRequests.delete(reqId);
         inFlightJson.delete(info.rawJson);
-        card.textContent = '❌ 无法连接叠号原生控制桥';
+        card.textContent = '❌ 无法连接一桌原生控制桥';
       }}
     }}
 
@@ -1180,7 +1180,7 @@ pub fn desktop_tool_schemas() -> Vec<Value> {
       "type": "function",
       "function": {
         "name": "desktop_send_file",
-        "description": "Send a local file or image from this computer directly back into the current Diehao chat (automatically synced encrypted to mobile during remote control). NEVER use screenshot/mouse/keyboard to operate Diehao's own window.",
+        "description": "Send a local file or image from this computer directly back into the current Yizhuo chat (automatically synced encrypted to mobile during remote control). NEVER use screenshot/mouse/keyboard to operate Yizhuo's own window.",
         "parameters": {
           "type": "object",
           "properties": {
@@ -1812,7 +1812,7 @@ mod desktop_impl {
         Ok(w) => Some(w),
         Err(code) if code == K_AX_ERROR_API_DISABLED || (!trusted && code == K_AX_ERROR_CANNOT_COMPLETE) => {
           return Err(format!(
-            "读取控件树失败（辅助功能未生效，错误码 {code}）：请在系统设置 → 隐私与安全性 → 辅助功能中，先用「-」移除旧的「叠号」条目再重新添加并重启应用"
+            "读取控件树失败（辅助功能未生效，错误码 {code}）：请在系统设置 → 隐私与安全性 → 辅助功能中，先用「-」移除旧的「一桌」条目再重新添加并重启应用"
           ));
         }
         Err(_) => {
@@ -1841,7 +1841,7 @@ mod desktop_impl {
 
       if !trusted && win_owned.is_none() {
         return Err(
-          "读取控件树失败（辅助功能未授权或系统授权缓存失效）：请在系统设置 → 隐私与安全性 → 辅助功能中，先用「-」移除旧的「叠号」条目再重新添加并重启应用"
+          "读取控件树失败（辅助功能未授权或系统授权缓存失效）：请在系统设置 → 隐私与安全性 → 辅助功能中，先用「-」移除旧的「一桌」条目再重新添加并重启应用"
             .to_string(),
         );
       }
@@ -3468,7 +3468,7 @@ mod tests {
   fn parse_desktop_action_blocks_supports_single_array_and_aliases() {
     let text = r#"先看下控件树：
 ```diehao-desktop
-{"tool":"desktop_ui_tree","target":"Diehao macOS","args":{"max_nodes":40}}
+{"tool":"desktop_ui_tree","target":"Yizhuo macOS","args":{"max_nodes":40}}
 ```
 忽略普通代码块：
 ```json
@@ -3484,7 +3484,7 @@ mod tests {
     let parsed = parse_desktop_action_blocks(text);
     assert_eq!(parsed.len(), 3);
     assert_eq!(parsed[0].tool, "desktop_ui_tree");
-    assert_eq!(parsed[0].target.as_deref(), Some("Diehao macOS"));
+    assert_eq!(parsed[0].target.as_deref(), Some("Yizhuo macOS"));
     assert_eq!(parsed[0].args["max_nodes"], 40);
     assert_eq!(parsed[1].tool, "desktop_open");
     assert_eq!(parsed[1].target, None);

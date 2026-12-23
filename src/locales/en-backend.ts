@@ -66,7 +66,7 @@ export const backendEnglish: Readonly<Record<string, string>> = {
   "保存本地数据失败：{0}": "Couldn't save local data: {0}",
   "读取历史消息失败：{0}": "Couldn't load earlier messages: {0}",
   "无法加载本地账号数据，已停止写入并保留原文件：{0}": "Couldn't load your account data. Nothing was overwritten: {0}",
-  "数据库版本不兼容，请使用更新版本的叠号": "This data was saved by a newer version. Please update the app",
+  "数据库版本不兼容，请使用更新版本的一桌": "This data was saved by a newer version. Please update the app",
   "数据库完整性校验失败": "The local database failed its integrity check",
   "账号数据库未初始化且存在旧数据，已停止写入": "Older data was found, so nothing was overwritten",
   "数据迁移未完成，暂用原存储，下次启动自动重试：{0}": "Data upgrade didn't finish. It will retry next time you open the app: {0}",

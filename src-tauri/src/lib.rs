@@ -2725,7 +2725,7 @@ async fn account_auth(
   is_register: bool,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
-    return Err("仅账号管理页可以登录叠号账号".to_string());
+    return Err("仅账号管理页可以登录同步账号".to_string());
   }
   mgr
     .account_auth(&app, server_url, username, password, invite_code, is_register)
@@ -2776,7 +2776,7 @@ async fn account_logout(
   webview: tauri::Webview,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
-    return Err("仅账号管理页可以退出叠号账号".to_string());
+    return Err("仅账号管理页可以退出同步账号".to_string());
   }
   mgr.account_logout(&app).await
 }

@@ -158,8 +158,8 @@ internal object AndroidDownloads {
             PackageManager.PERMISSION_GRANTED && Environment.getExternalStorageState() == Environment.MEDIA_MOUNTED
         val usedGalleryKind = if (publicDownloads) galleryKind else GalleryKind.NONE
         val directory = when {
-            usedGalleryKind == GalleryKind.IMAGE -> File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "Diehao")
-            usedGalleryKind == GalleryKind.VIDEO -> File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "Diehao")
+            usedGalleryKind == GalleryKind.IMAGE -> File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "Yizhuo")
+            usedGalleryKind == GalleryKind.VIDEO -> File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "Yizhuo")
             publicDownloads -> Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
             else -> context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: File(context.filesDir, "Download")
         }

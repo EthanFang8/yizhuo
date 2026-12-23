@@ -192,6 +192,10 @@ if [ -z "$APP_PATH" ] || [ ! -d "$APP_PATH" ]; then
   exit 1
 fi
 
+# 安装包里要带许可证和出处
+cp -f "$ROOT_DIR/LICENSE" "$APP_PATH/LICENSE.txt"
+cp -f "$ROOT_DIR/NOTICE" "$APP_PATH/NOTICE.txt"
+
 ICON_SRC_DIR="$ROOT_DIR/src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset"
 cp -f "$ICON_SRC_DIR/AppIcon-60x60@2x.png" "$APP_PATH/AppIcon60x60@2x.png"
 cp -f "$ICON_SRC_DIR/AppIcon-60x60@3x.png" "$APP_PATH/AppIcon60x60@3x.png"
