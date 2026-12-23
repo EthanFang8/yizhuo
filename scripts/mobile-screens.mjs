@@ -5,6 +5,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { extname, join } from "node:path";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// 换个 PORT 就能几份同时跑，用 ONLY 分开
+const PORT = Number(process.env.PORT) || 4178;
 mkdirSync("shots", { recursive: true });
 const mime = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png" };
 createServer((q, r) => {
@@ -16,13 +18,13 @@ createServer((q, r) => {
   let b = readFileSync(f);
   if (u === "/index.html") b = String(b).replace("<head>", '<head><script src="/mock.js"></script>');
   r.end(b);
-}).listen(4178);
+}).listen(PORT);
 
-const chrome = spawn(process.env.CHROME || "google-chrome", ["--headless=new", "--no-sandbox", "--remote-debugging-port=9333", "--user-data-dir=/tmp/ch", "about:blank"], { stdio: "ignore" });
+const chrome = spawn(process.env.CHROME || "google-chrome", ["--headless=new", "--no-sandbox", `--remote-debugging-port=${PORT + 5000}`, `--user-data-dir=/tmp/ch${PORT}`, "about:blank"], { stdio: "ignore" });
 let page;
 for (let i = 0; i < 40 && !page; i++) {
   await sleep(500);
-  page = await fetch("http://127.0.0.1:9333/json").then((r) => r.json()).then((l) => l.find((x) => x.type === "page")).catch(() => null);
+  page = await fetch(`http://127.0.0.1:${PORT + 5000}/json`).then((r) => r.json()).then((l) => l.find((x) => x.type === "page")).catch(() => null);
 }
 const ws = new WebSocket(page.webSocketDebuggerUrl);
 await new Promise((r) => (ws.onopen = r));
@@ -62,7 +64,7 @@ const grab = async (name) => {
 const open = async (hash = "", theme = "light", ready = ".lite-mobile") => {
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: theme }] });
   await send("Page.navigate", { url: "about:blank" });
-  await send("Page.navigate", { url: `http://127.0.0.1:4178/${hash}` });
+  await send("Page.navigate", { url: `http://127.0.0.1:${PORT}/${hash}` });
   for (let i = 0; i < 40; i++) { await sleep(150); if (await js(`Boolean(document.querySelector('${ready}'))`)) break; }
   await sleep(400);
 };
@@ -82,7 +84,7 @@ await step("few", async () => { await open("#few"); await grab("02-members-only"
 await step("home", async () => { await open("#home"); await grab("03-home"); await go("04-plus", "#mobile-quick-menu-btn"); await open("#home", "dark"); await grab("05-home-dark"); });
 await step("group", async () => {
   await open("#home"); await go("06-group", '[data-select-group-id="g1"]');
-  await go("07-pick", "#wx-group-target-popover-btn"); await go("08-group-settings", "#wx-target-popover-close", "#group-edit-members-btn");
+  await go("07-pick", "#wx-group-target-popover-btn"); await go("08-group-settings", "#wx-target-popover-close", ".lite-dots", '[data-lite-do="members"]');
   await open("#home", "dark"); await go("09-group-dark", '[data-select-group-id="g1"]');
   await open("#home"); await go("10-group-empty", '[data-select-group-id="g2"]');
 });
@@ -90,7 +92,7 @@ await step("newgroup", async () => { await open("#home"); await go("11-newgroup"
 await step("add", async () => { for (const p of ["muse", "dot", "xiaodou"]) { await open("#empty"); await go(`12-add-${p}`, `[data-quick-add-provider="${p}"]`); } });
 await step("account", async () => {
   for (const u of ["m1", "d1", "d2", "x1"]) { await open("#home"); await go(`13-open-${u}`, `[data-switch-uuid="${u}"]`); }
-  await open("#home"); await go("14-account-settings", '[data-rename-uuid="m1"]');
+  await open("#home"); await go("14-account-settings", '.lm-member .lm-more', '[data-rename-uuid="m1"]');
 });
 await step("settings", async () => {
   for (const t of ["general", "appearance", "notifications", "network"]) { await open("#home"); await go(`15-settings-${t}`, "#settings-btn", `[data-settings-tab="${t}"]`); }
@@ -146,6 +148,18 @@ await step("media", async () => {
   await go("29-grok-2-other-way", '[data-lite-grok-login="direct"]');
   same("换一种方式后不再写代码", await js(`document.querySelectorAll(".lite-claude-card .lite-cmd code").length`), 0);
 });
+// 「···」、怎么聊、群公告、图片文件、搜索、笔记、解散群
+await step("rich", async () => {
+  const group = '[data-select-group-id="g1"]', panel = (a) => [".lite-dots", `[data-lite-do="${a}"]`];
+  await open("#rich"); await go("30-phone-1-row-menu", ".lm-group .lm-more");
+  await open("#rich"); await go("30-phone-2-panel", group, ".lite-dots");
+  for (const a of ["notice", "roles", "files", "disband"]) { await open("#rich"); await go(`30-phone-3-${a}`, group, ...panel(a)); }
+  await open("#rich"); await go("30-phone-4-mode", group, '[data-lite-panel="mode"]');
+  await open("#rich"); await go("30-phone-5-direct", '[data-switch-uuid="d1"]', ".lite-dots");
+  await open("#rich"); await js(`(()=>{const e=document.querySelector("#mobile-messages-search");e.value="封面";e.dispatchEvent(new Event("input",{bubbles:true}))})()`);
+  await sleep(700); await grab("30-phone-6-search");
+  same("搜得到以前的话", await js(`document.querySelectorAll("[data-lite-hit]").length>0`), true);
+});
 // 电脑版：正在答的群、新话题的确认、四页设置、账号设置
 await step("pc", async () => {
   await send("Emulation.setTouchEmulationEnabled", { enabled: false });
@@ -161,7 +175,7 @@ await step("pc", async () => {
   }
   await open("?windows=1", "light", ".wx-stage"); await go("24-pc-direct", '[data-switch-uuid="x1"]');
   await open("?windows=1", "light", ".wx-stage"); await go("25-pc-login", '[data-switch-uuid="d2"]');
-  await open("?windows=1", "light", ".wx-stage"); await go("26-pc-account", '[data-switch-uuid="d1"]', '[data-rename-uuid="d1"]');
+  await open("?windows=1", "light", ".wx-stage"); await go("26-pc-account", '[data-switch-uuid="d1"]', ".lite-dots", '[data-rename-uuid="d1"]');
 });
 console.log("problems", bad);
 chrome.kill();

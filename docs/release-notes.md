@@ -1,26 +1,32 @@
 **这一版改了什么**
 
-- 群里的图片和文件能互相传了。引用一条带图片或文件的消息再 `@` 别人，或者直接说「把工作号的图改一下」，图片和文件会一起带过去。
-- 图片和文件下面多了「转发」：点一下放进输入框，再 `@` 要给谁。
-- 只有图片、没有字的消息，现在也能引用。
-- 小豆画的图、做的视频会同步到群里。生成得慢没等到的，点那条消息的同步按钮再取一次。
-- Grok 登录不容易卡住了：网页说验证不了时，可以点「复制网址」换个浏览器或在手机上打开，也可以点「换一种方式登录」，不用填代码。
+- 群聊和单独聊天右上角多了「···」：置顶、搜索、导出、清空都在里面。群里还能看成员、改名、换人，不要的群可以「解散群」，账号不受影响。
+- 群里有四种聊法：一起答、轮流点评、一个接一个、一人带队。点输入框上方的小按钮换。新建的群默认一起答，原来的群不变。
+- 群公告：写一次，大家每次回答都会参考。
+- 图片文件：群里传过的集中看，能存，也能转给别人。
+- 聊天列表可以自己排：按住一行拖动，手机上长按再拖。右键一行（手机点「···」）能置顶、改名、解散或移除。
+- 列表顶上能搜聊天，也能搜以前说过的话，点一下跳到那一条。
+- 好的回答能存成笔记，在列表顶上的笔记按钮里找。
+- 修好了：小豆头像空白；安卓开着一桌时改字体或显示大小，再按返回会闪退。
 
-各家能看到的不一样：Muse 图片和文件都收得到，Claude 看图片和文档，ChatGPT、小豆和 Grok 只看得到文档里的字。
+一起答和轮流点评会让几个账号同时耗额度。Claude 和 Grok 还是 `@` 它才回答，除非你让它带队，或带队的派活给它。
 
 **English**
 
-- Pictures and files can now travel between members of a group. Quote a message that has a picture or file and `@` someone, or just mention whose picture you mean, and it goes along.
-- "Forward" under pictures and files: click it to add the file to the message box, then `@` who should get it.
-- Messages with only a picture can now be quoted.
-- Pictures and videos made by Xiaodou now show up in the group. If one took too long, click the sync button on that message to fetch it.
-- Signing in to Grok gets stuck less often. If the page can't verify the request, click "Copy link" and open it in another browser or on your phone, or click "Sign in another way", which needs no code.
+- A "···" button in every chat: pin, search, export and clear. In groups you can also see members, rename, change who's in, or delete the group. Accounts are not affected.
+- Four ways for a group to talk: everyone answers, answer then review, one after another, or one leads. Switch with the small button above the message box. New groups start with everyone answering; existing groups stay as they were.
+- Group notice: write it once and every answer takes it into account.
+- Pictures and files: everything shared in a group in one place, to save or forward.
+- Sort your chat list by dragging a row (long-press on a phone). Right-click a row, or tap "···" on a phone, to pin, rename or remove it.
+- Search chats and past messages from the top of the list, and jump to the one you want.
+- Save good answers as notes, and find them from the notes button at the top of the list.
+- Fixed: blank Xiaodou avatar; a crash on Android after changing font or display size and pressing back.
 
-Members see different things: Muse gets pictures and files, Claude sees pictures and documents, and ChatGPT, Xiaodou and Grok only see the text in documents.
+"Everyone answers" and "answer then review" use quota on several accounts at once. Claude and Grok still answer only when you `@` them, unless one leads the group or the leader hands them work.
 
 **怎么装**
 
-1. 下载下面的 `yizhuo_0.1.9_x64-setup.exe`，双击安装。已经装了 0.1.4 或更新的，点右上角的「有新版」就能更新，账号和聊天都会保留。
+1. 下载下面的 `yizhuo_0.1.10_x64-setup.exe`，双击安装。已经装了 0.1.4 或更新的，点右上角的「有新版」就能更新，账号和聊天都会保留。
 2. 安装包没有代码签名，Windows 可能会弹出提醒。文件的校验值在 `SHA256.txt` 里。
 3. 打开后点左上角的 `+` 加账号，再建一个群。
 

@@ -8455,11 +8455,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
     }
     return `
       <div class="wx-empty-col">
-        <div class="wx-empty-text">${tHtml("暂无账号或群聊")}</div>
-        <div class="wx-empty-actions">
-          <button class="wx-pill-btn primary" data-desktop-quick-action="create-group" type="button">${tHtml("+ 发起群聊")}</button>
-          <button class="wx-pill-btn" data-desktop-quick-add="muse" type="button">${tHtml("+ 添加账号")}</button>
-        </div>
+        <div class="wx-empty-text">${tHtml("加了账号，就会列在这里")}</div>
       </div>
     `;
   }
@@ -11436,6 +11432,12 @@ function supportsAccountProxy(platform: ManagerSnapshot["platform"]): boolean {
   );
 }
 
+// 勾选框里写第几个，顺序就是群里的顺序
+function liteOrderMark(picked: AccountKey[], providerId: string, uuid: string): string {
+  const at = picked.findIndex((m) => m.providerId === providerId && m.uuid === uuid);
+  return at < 0 ? "" : String(at + 1);
+}
+
 function formatGroupPickerHint(
   eligibleCount: number,
   ineligibleCount: number,
@@ -11443,12 +11445,12 @@ function formatGroupPickerHint(
   hasPickerContent: boolean
 ): string {
   if (eligibleCount === 0 && !hasPickerContent) {
-    return t("暂无可用成员，请先登录网页账号或添加 API / CLI 成员。");
+    return t("还没有登录好的账号，先加账号并登录。");
   }
   if (ineligibleCount > 0) {
     return t("已选 {1} 个。还有 {0} 个号没登录，登录后才能进群。", ineligibleCount, selectedCount);
   }
-  return t("支持网页账号与 API / CLI 混合协同（已选 {0}/30）。", selectedCount);
+  return t("已选 {0} 个，最多 30 个。", selectedCount);
 }
 
 function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
@@ -13704,7 +13706,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       ? (state.providers.find((p) => p.id === targetProviderId) ?? provider)
       : provider;
     const title = creating
-      ? t("新增 {0} 账号", escapeHtml(localizeProviderShortName(targetProvider)))
+      ? t("新增 {0} 账号", escapeHtml(liteProviderName(targetProvider)))
       : t("账号设置");
     const aliasPlaceholder = creating
       ? t("备注名称（留空则自动获取登录邮箱）")
@@ -13911,7 +13913,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         if (accs.length === 0) return "";
         return `
           <div class="group-picker-section">
-            <div class="group-picker-provider">${renderProviderLogo(p, "group-picker-plogo")}<span>${escapeHtml(localizeProviderShortName(p))}</span></div>
+            <div class="group-picker-provider">${renderProviderLogo(p, "group-picker-plogo")}<span>${escapeHtml(liteProviderName(p))}</span></div>
             <div class="group-member-list">
               ${accs
                 .map((acc) => {
@@ -13929,7 +13931,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                     return `
                     <div class="group-member-wrap lite-need-login">
                       <button class="group-member-option ${checked ? "selected" : ""}" ${wasMember ? memberAttrs : loginAttrs} type="button" ${saving ? "disabled" : ""}>
-                        <span class="group-check-box">${checked ? "✓" : ""}</span>
+                        <span class="group-check-box">${liteOrderMark(gModal.selectedMembers, acc.providerId, acc.uuid)}</span>
                         ${renderMemberAvatarNode(state, acc, acc.alias, "mini")}
                         <span class="group-option-meta">
                           <span class="group-option-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
@@ -13981,7 +13983,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                         type="button"
                         ${saving ? "disabled" : ""}
                       >
-                        <span class="group-check-box">${checked ? "✓" : ""}</span>
+                        <span class="group-check-box">${liteOrderMark(gModal.selectedMembers, acc.providerId, acc.uuid)}</span>
                         ${renderMemberAvatarNode(state, acc, acc.alias, "mini")}
                         <span class="group-option-meta">
                           <span class="group-option-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
@@ -14031,7 +14033,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                       type="button"
                       ${saving ? "disabled" : ""}
                     >
-                      <span class="group-check-box">${checked ? "✓" : ""}</span>
+                      <span class="group-check-box">${liteOrderMark(gModal.selectedMembers, "cli", ext.id)}</span>
                       ${renderMemberAvatarNode(state, undefined, ext.name, "mini", ext)}
                       <span class="group-option-meta">
                         <span class="group-option-name">${escapeHtml(ext.name)}</span>
@@ -14200,7 +14202,6 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
               <div class="role-member-meta">
                 ${renderMemberAvatarNode(state, meta.acc, meta.alias, "mini", meta.ext)}
                 <span class="role-member-name">${escapeHtml(meta.alias)}</span>
-                <span class="group-provider-tag">${escapeHtml(meta.providerShort)}</span>
               </div>
               <input
                 class="modal-input role-input"
@@ -18755,13 +18756,24 @@ function renderRightStage(state: ManagerSnapshot, provider: ProviderInfo): strin
     `;
   }
 
+  const mine = state.providers.filter((p) => p.enabled && isLiteProviderId(p.id));
+  const hasAccounts = state.accounts.some((a) => mine.some((p) => p.id === a.providerId));
+  const needGroup = hasAccounts && state.groupChats.length === 0;
   return `
     <main class="right-placeholder">
-      <div class="stage-card">
-        <div class="stage-logo-tile">${renderProviderLogo(provider)}</div>
-        <div class="placeholder-title">${escapeHtml(localizeProviderName(provider))}</div>
-        <div class="placeholder-desc">${tHtml("从左侧选择一个账号进入对话，或新建账号开启独立隔离登录。")}</div>
-        <button id="stage-add-btn" class="btn primary" type="button">${tHtml("+ 新增 {0} 账号", escapeHtml(localizeProviderShortName(provider)))}</button>
+      <div class="stage-card lite-welcome">
+        ${renderAppLogoSvg("lite-welcome-logo")}
+        <div class="placeholder-title">${hasAccounts ? (needGroup ? tHtml("把它们拉到一起聊") : tHtml("点左边一行就能聊")) : tHtml("先加一个账号")}</div>
+        <div class="placeholder-desc">${hasAccounts ? (needGroup ? tHtml("建一个群，一句话同时问好几个。") : tHtml("点群就是群聊，点名字就是单独聊。")) : tHtml("用你自己的账号登录，然后把它们拉进一个群，一起聊。")}</div>
+        <div class="lite-welcome-adds">
+          ${
+            hasAccounts
+              ? `<button class="btn primary" data-desktop-quick-action="create-group" type="button">${tHtml("建一个群")}</button>`
+              : mine
+                  .map((p) => `<button class="lite-welcome-add" data-desktop-quick-add="${escapeHtml(p.id)}" type="button">${renderProviderLogo(p, "lite-welcome-plogo")}<span>${escapeHtml(liteProviderName(p))}</span></button>`)
+                  .join("")
+          }
+        </div>
       </div>
     </main>
   `;
@@ -29450,7 +29462,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       btn.classList.toggle("selected", nowChecked);
       const checkBoxEl = btn.querySelector<HTMLElement>(".group-check-box");
       if (checkBoxEl) {
-        checkBoxEl.textContent = nowChecked ? "✓" : "";
+        // 去掉一个，后面的号码都往前挪
+        const picked = modal.selectedMembers;
+        document.querySelectorAll<HTMLElement>("[data-toggle-group-member] .group-check-box").forEach((box) => {
+          const d = box.closest<HTMLElement>("[data-toggle-group-member]")!.dataset;
+          box.textContent = liteOrderMark(picked, d.memberProvider ?? "", d.memberUuid ?? "");
+        });
       }
       const subCheckEl = btn.querySelector<HTMLElement>(".cue-subrole-check");
       if (subCheckEl) {

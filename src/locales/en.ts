@@ -2349,4 +2349,13 @@ export const english = {
   "{0} 先答": "{0} answers first",
   "刷新额度和登录状态": "Refresh quota and sign-in",
   "刷新好了": "Refreshed",
+  "把它们拉到一起聊": "Bring them together",
+  "点左边一行就能聊": "Pick a chat on the left",
+  "先加一个账号": "Add an account to start",
+  "建一个群，一句话同时问好几个。": "Make a group and ask several of them at once.",
+  "点群就是群聊，点名字就是单独聊。": "Open a group to chat with everyone, or a name to chat one-on-one.",
+  "用你自己的账号登录，然后把它们拉进一个群，一起聊。": "Sign in with your own accounts, then bring them into one group.",
+  "加了账号，就会列在这里": "Your accounts will show up here",
+  "已选 {0} 个，最多 30 个。": "{0} selected, up to 30.",
+  "还没有登录好的账号，先加账号并登录。": "No signed-in accounts yet. Add one and sign in first.",
 } as const;

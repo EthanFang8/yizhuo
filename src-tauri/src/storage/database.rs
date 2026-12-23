@@ -753,7 +753,7 @@ pub struct HistoryHit {
   pub role: String,
   pub sender_name: String,
   pub snippet: String,
-  pub created_at_ms: i64,
+  pub created_at_ms: u64,
 }
 
 /// 命中的那几个字，前面带 14 个字、后面带 60 个字

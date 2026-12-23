@@ -275,3 +275,17 @@ body.lite-sorting [data-lite-sort]:not(.lite-dragging) { transition: transform 0
 .lite-mode-note { margin-top: 10px; font-size: 12px; color: var(--wx-text-sub); }
 .lite-stage-pill { padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; color: var(--wx-accent); background: rgba(59, 130, 246, 0.12); }
 :root[data-theme="dark"] .lite-stage-pill, :root[data-theme="dark"] .lite-mode.active strong { color: #93c5fd; }
+
+/* 第一次打开 */
+.lite-welcome .lite-welcome-logo { width: 60px; height: 60px; margin-bottom: 4px; }
+.lite-welcome-adds { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 16px; }
+.lite-welcome-add {
+  width: 112px; padding: 16px 8px 12px; display: flex; flex-direction: column; align-items: center; gap: 9px; border-radius: 18px;
+  border: 1px solid var(--glass-border); background: rgba(255, 255, 255, 0.72); color: var(--wx-text); font-size: 14px; font-weight: 600; cursor: pointer;
+  box-shadow: 0 6px 18px rgba(60, 90, 160, 0.1); transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+:root[data-theme="dark"] .lite-welcome-add { background: rgba(255, 255, 255, 0.08); }
+.lite-welcome-add:hover { transform: translateY(-2px); box-shadow: 0 10px 26px rgba(60, 90, 160, 0.18); }
+.lite-welcome-add .lite-welcome-plogo { width: 34px; height: 34px; }
+/* 窗口窄时，输入框里的提示不折行 */
+.group-chat-input::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
