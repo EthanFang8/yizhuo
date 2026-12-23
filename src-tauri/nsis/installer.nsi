@@ -40,7 +40,9 @@ ${StrLoc}
 
 !define MANUFACTURER "{{manufacturer}}"
 !define PRODUCTNAME "{{product_name}}"
-!define INSTALLDIRNAME "Diehao"
+!define INSTALLDIRNAME "Yizhuo"
+; 0.1.7 和更早的一桌装在叠号的文件夹里，两个软件共用一个 uninstall.exe，谁后装就是谁的
+!define SHAREDDIRNAME "Diehao"
 !define VERSION "{{version}}"
 !define VERSIONWITHBUILD "{{version_with_build}}"
 !define HOMEPAGE "{{homepage}}"
@@ -77,6 +79,7 @@ Var UpdateMode
 Var NoShortcutMode
 Var WixMode
 Var OldMainBinaryName
+Var OldDir ; 以前和叠号共用的文件夹，空的表示不用搬
 
 Name "${PRODUCTNAME}"
 BrandingText "${COPYRIGHT}"
@@ -222,23 +225,16 @@ Function PageReinstall
   Call FindWixInstall
   ${If} $R6 != ""
     StrCpy $WixMode 1
-    Goto compare_version
+  ${Else}
+    ; 装过一桌就直接覆盖，不问也不先卸载：
+    ; 登记的 uninstall.exe 可能已经是叠号的，运行它会把叠号删掉
+    Abort
   ${EndIf}
-
-  ; Check if there is an existing installation, if not, abort the reinstall page
-  ReadRegStr $R0 SHCTX "${UNINSTKEY}" ""
-  ReadRegStr $R1 SHCTX "${UNINSTKEY}" "UninstallString"
-  ${IfThen} "$R0$R1" == "" ${|} Abort ${|}
 
   ; Compare this installar version with the existing installation
   ; and modify the messages presented to the user accordingly
-  compare_version:
   StrCpy $R4 "$(older)"
-  ${If} $WixMode = 1
-    ReadRegStr $R0 HKLM "$R6" "DisplayVersion"
-  ${Else}
-    ReadRegStr $R0 SHCTX "${UNINSTKEY}" "DisplayVersion"
-  ${EndIf}
+  ReadRegStr $R0 HKLM "$R6" "DisplayVersion"
   ${IfThen} $R0 == "" ${|} StrCpy $R4 "$(unknown)" ${|}
 
   nsis_tauri_utils::SemverCompare "${VERSION}" $R0
@@ -328,98 +324,28 @@ FunctionEnd
 Function PageLeaveReinstall
   ${NSD_GetState} $R2 $R1
 
-  ; If migrating from Wix, always uninstall
-  ${If} $WixMode = 1
-    Goto reinst_uninstall
-  ${EndIf}
+  ; 只有从 msi 版换过来才会走到这里，先卸载 msi 版
+  HideWindow
+  ClearErrors
+  ReadRegStr $R1 HKLM "$R6" "UninstallString"
+  ExecWait '$R1' $0
+  BringToFront
 
-  ; In update mode, always proceeds without uninstalling
-  ${If} $UpdateMode = 1
-    Goto reinst_done
-  ${EndIf}
+  ${IfThen} ${Errors} ${|} StrCpy $0 2 ${|} ; ExecWait failed, set fake exit code
 
-  ; $R0 holds whether same(0)/upgrading(1)/downgrading(-1) version
-  ; $R1 holds the radio buttons state:
-  ;   1 => first choice was selected
-  ;   0 => second choice was selected
-  ${If} $R0 = 0 ; Same version, proceed
-    ${If} $R1 = 1              ; User chose to add/reinstall
-      Goto reinst_done
-    ${Else}                    ; User chose to uninstall
-      Goto reinst_uninstall
-    ${EndIf}
-  ${ElseIf} $R0 = 1 ; Upgrading
-    ${If} $R1 = 1              ; User chose to uninstall
-      Goto reinst_uninstall
-    ${Else}
-      Goto reinst_done         ; User chose NOT to uninstall
-    ${EndIf}
-  ${ElseIf} $R0 = -1 ; Downgrading
-    ${If} $R1 = 1              ; User chose to uninstall
-      Goto reinst_uninstall
-    ${Else}
-      Goto reinst_done         ; User chose NOT to uninstall
-    ${EndIf}
-  ${EndIf}
-
-  reinst_uninstall:
-    HideWindow
-    ClearErrors
-
-    ${If} $WixMode = 1
-      ReadRegStr $R1 HKLM "$R6" "UninstallString"
-      ExecWait '$R1' $0
-    ${Else}
-      ReadRegStr $4 SHCTX "${MANUPRODUCTKEY}" ""
-      ReadRegStr $R1 SHCTX "${UNINSTKEY}" "UninstallString"
-      ${IfThen} $UpdateMode = 1 ${|} StrCpy $R1 "$R1 /UPDATE" ${|} ; append /UPDATE
-      ${IfThen} $PassiveMode = 1 ${|} StrCpy $R1 "$R1 /P" ${|} ; append /P
-      StrCpy $R1 "$R1 _?=$4" ; append uninstall directory
-      ExecWait '$R1' $0
-    ${EndIf}
-
-    BringToFront
-
-    ${IfThen} ${Errors} ${|} StrCpy $0 2 ${|} ; ExecWait failed, set fake exit code
-
-    ${If} $0 <> 0
-    ${OrIf} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
-      ; User cancelled wix uninstaller? return to select un/reinstall page
-      ${If} $WixMode = 1
-      ${AndIf} $0 = 1602
-        Abort
-      ${EndIf}
-
-      ; User cancelled NSIS uninstaller? return to select un/reinstall page
-      ${If} $0 = 1
-        Abort
-      ${EndIf}
-
-      ; Other errors? show generic error message and return to select un/reinstall page
-      MessageBox MB_ICONEXCLAMATION "$(unableToUninstall)"
+  ${If} $0 <> 0
+    ; User cancelled wix uninstaller? return to select un/reinstall page
+    ${If} $0 = 1602
       Abort
     ${EndIf}
-
-    ; The NSIS uninstaller was run in place (`_?=`), so it cannot delete itself
-    ; and the install directory, clean them up here once the uninstall succeeded
-    ; https://nsis.sourceforge.io/Docs/Chapter3.html#:~:text=path%20contains%20spaces.-,3.2.3%20Examples,-installer.exe%20/NCRC
-    ${If} $WixMode = 0
-    ${AndIf} $4 != ""
-      Delete "$4\uninstall.exe"
-      RMDir "$4"
-    ${EndIf}
-    ${If} $INSTDIR == "$LOCALAPPDATA\${PRODUCTNAME}"
-      StrCpy $INSTDIR "$LOCALAPPDATA\${INSTALLDIRNAME}"
-    ${ElseIf} $INSTDIR == "$PROGRAMFILES64\${PRODUCTNAME}"
-      StrCpy $INSTDIR "$PROGRAMFILES64\${INSTALLDIRNAME}"
-    ${ElseIf} $INSTDIR == "$PROGRAMFILES\${PRODUCTNAME}"
-      StrCpy $INSTDIR "$PROGRAMFILES\${INSTALLDIRNAME}"
-    ${EndIf}
-  reinst_done:
+    MessageBox MB_ICONEXCLAMATION "$(unableToUninstall)"
+    Abort
+  ${EndIf}
 FunctionEnd
 
 ; 5. Choose install directory page
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE LeaveSharedDir
 !insertmacro MUI_PAGE_DIRECTORY
 
 ; 6. Start menu shortcut page
@@ -557,7 +483,8 @@ Function .onInit
 
     Call RestorePreviousInstallLocation
   ${EndIf}
-
+  Call FindOldDir
+  Call LeaveSharedDir
 
   !if "${INSTALLMODE}" == "both"
     !insertmacro MULTIUSER_INIT
@@ -696,6 +623,9 @@ Section Install
   !endif
 
   !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  ${If} $OldDir != ""
+    !insertmacro CheckIfAppIsRunning "$OldDir\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  ${EndIf}
 
   ${If} ${FileExists} "$INSTDIR\sing-box.exe"
     nsExec::ExecToLog 'powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command "Get-Process -Name sing-box -ErrorAction SilentlyContinue | Where-Object { $$_.Path -ieq $\'$INSTDIR\sing-box.exe$\' } | Stop-Process -Force -ErrorAction SilentlyContinue"'
@@ -773,6 +703,12 @@ Section Install
     WriteRegStr SHCTX "${UNINSTKEY}" "URLUpdateInfo" "${HOMEPAGE}"
     WriteRegStr SHCTX "${UNINSTKEY}" "HelpLink" "${HOMEPAGE}"
   !endif
+
+  ${If} $OldDir != ""
+    Call MoveShortcuts
+    Call MoveAutostart
+    Call CleanOldDir
+  ${EndIf}
 
   ; Create start menu shortcut
   !insertmacro MUI_STARTMENU_WRITE_BEGIN Application
@@ -959,6 +895,158 @@ Function RestorePreviousInstallLocation
   ReadRegStr $4 SHCTX "${MANUPRODUCTKEY}" ""
   StrCmp $4 "" +2 0
     StrCpy $INSTDIR $4
+FunctionEnd
+
+; ---- 一桌：从和叠号共用的文件夹搬到自己的文件夹 ----
+
+; 找出以前装一桌的共用文件夹，记在 $OldDir
+Function FindOldDir
+  StrCpy $OldDir ""
+  ReadRegStr $4 SHCTX "${MANUPRODUCTKEY}" ""
+  ${GetFileName} "$4" $R0
+  ${If} $R0 == "${SHAREDDIRNAME}"
+    StrCpy $OldDir $4
+  ${ElseIf} ${FileExists} "$LOCALAPPDATA\${SHAREDDIRNAME}\${MAINBINARYNAME}.exe"
+    StrCpy $OldDir "$LOCALAPPDATA\${SHAREDDIRNAME}" ; 上次没清干净
+  ${EndIf}
+FunctionEnd
+
+; 要装的位置是叠号的文件夹时，改成旁边一桌自己的文件夹
+Function LeaveSharedDir
+  ${GetFileName} "$INSTDIR" $R0
+  ${If} $R0 == "${SHAREDDIRNAME}"
+    ${GetParent} "$INSTDIR" $R0
+    StrCpy $INSTDIR "$R0\${INSTALLDIRNAME}"
+  ${EndIf}
+FunctionEnd
+
+; $R9 文件夹里，指着旧位置的快捷方式都改指到新位置
+!macro MoveShortcutsIn folder
+  StrCpy $R9 "${folder}"
+  Call MoveShortcutsInFolder
+!macroend
+Function MoveShortcutsInFolder
+  FindFirst $R7 $R8 "$R9\*.lnk"
+  ${DoWhile} $R8 != ""
+    !insertmacro IsShortcutTarget "$R9\$R8" "$OldDir\${MAINBINARYNAME}.exe"
+    Pop $0
+    ${If} $0 = 1
+      !insertmacro ComHlpr_CreateInProcInstance ${CLSID_ShellLink} ${IID_IShellLink} r0 ""
+      ${If} $0 P<> 0
+        ${IUnknown::QueryInterface} $0 '("${IID_IPersistFile}",.r1)'
+        ${If} $1 P<> 0
+          ${IPersistFile::Load} $1 '("$R9\$R8", ${STGM_READWRITE})'
+          ${IShellLink::SetPath} $0 '(w "$INSTDIR\${MAINBINARYNAME}.exe")'
+          ${IShellLink::SetWorkingDirectory} $0 '(w "$INSTDIR")'
+          ${IPersistFile::Save} $1 '("$R9\$R8",1)'
+          ${IUnknown::Release} $1 ""
+        ${EndIf}
+        ${IUnknown::Release} $0 ""
+      ${EndIf}
+    ${EndIf}
+    FindNext $R7 $R8
+  ${Loop}
+  FindClose $R7
+FunctionEnd
+Function MoveShortcuts
+  !insertmacro MoveShortcutsIn "$DESKTOP"
+  !insertmacro MoveShortcutsIn "$SMPROGRAMS"
+  !insertmacro MoveShortcutsIn "$SMSTARTUP"
+  !insertmacro MoveShortcutsIn "$APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"
+  !insertmacro MoveShortcutsIn "$APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\StartMenu"
+FunctionEnd
+
+; 开机自启里写着旧位置的，改成新位置
+Function MoveAutostart
+  StrCpy $R7 0
+  ${Do}
+    ClearErrors
+    EnumRegValue $R8 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" $R7
+    ${If} ${Errors}
+    ${OrIf} $R8 == ""
+      ${Break}
+    ${EndIf}
+    IntOp $R7 $R7 + 1
+    ReadRegStr $R9 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" $R8
+    ${WordReplace} "$R9" "$OldDir\${MAINBINARYNAME}.exe" "$INSTDIR\${MAINBINARYNAME}.exe" "+" $R6
+    ${If} $R6 != $R9
+      WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" $R8 $R6
+    ${EndIf}
+  ${Loop}
+  ClearErrors
+FunctionEnd
+
+; 清掉旧文件夹里一桌自己的文件。sing-box.exe 叠号也带：里面没有别的软件、
+; 又有自用版附的那份许可证，才算是一桌的；分不清就留着。
+; uninstall.exe 从不运行，文件属性里写明是一桌的才删
+Function CleanOldDir
+  StrCpy $R9 0 ; 1：里面还有别的软件（叠号）
+  FindFirst $R7 $R8 "$OldDir\*.exe"
+  ${DoWhile} $R8 != ""
+    ${If} $R8 != "${MAINBINARYNAME}.exe"
+    ${AndIf} $R8 != "sing-box.exe"
+    ${AndIf} $R8 != "uninstall.exe"
+      StrCpy $R9 1
+    ${EndIf}
+    FindNext $R7 $R8
+  ${Loop}
+  FindClose $R7
+
+  Delete "$OldDir\${MAINBINARYNAME}.exe"
+
+  ; 说明文件第一行是「一桌 (Yizhuo)」才是我们的
+  StrCpy $R7 ""
+  ClearErrors
+  FileOpen $R8 "$OldDir\NOTICE.txt" r
+  ${IfNot} ${Errors}
+    FileRead $R8 $R7
+    FileClose $R8
+  ${EndIf}
+  ${StrLoc} $R7 "$R7" "(Yizhuo)" ">"
+  ${If} $R7 != ""
+    ${If} $R9 = 0
+    ${AndIf} ${FileExists} "$OldDir\sing-box-GPL-3.0.txt"
+      Delete "$OldDir\sing-box.exe"
+    ${EndIf}
+    Delete "$OldDir\NOTICE.txt"
+    Delete "$OldDir\LICENSE.txt"
+    Delete "$OldDir\sing-box-LICENSE.txt"
+    Delete "$OldDir\sing-box-GPL-3.0.txt"
+  ${EndIf}
+
+  Call ReadOldUninstallerName
+  ${If} $R7 == "${PRODUCTNAME}"
+    Delete "$OldDir\uninstall.exe"
+  ${EndIf}
+  RMDir "$OldDir" ; 空了才删得掉
+  ClearErrors
+FunctionEnd
+
+; 旧文件夹里 uninstall.exe 的产品名，读不出来是空的 -> $R7
+Function ReadOldUninstallerName
+  StrCpy $R7 ""
+  StrCpy $R8 "$OldDir\uninstall.exe"
+  System::Call 'version::GetFileVersionInfoSizeW(w R8, p 0) i .r0'
+  ${If} $0 > 0
+    System::Alloc $0
+    Pop $1
+    System::Call 'version::GetFileVersionInfoW(w R8, i 0, i r0, p r1) i .r2'
+    ${If} $2 <> 0
+      System::Call 'version::VerQueryValueW(p r1, w "\VarFileInfo\Translation", *p .r3, *i .r4) i .r2'
+      ${If} $2 <> 0
+        System::Call '*$3(&i2 .r5, &i2 .r6)'
+        IntOp $5 $5 & 0xFFFF
+        IntOp $6 $6 & 0xFFFF
+        IntFmt $5 "%04x" $5
+        IntFmt $6 "%04x" $6
+        System::Call 'version::VerQueryValueW(p r1, w "\StringFileInfo\$5$6\ProductName", *p .r3, *i .r4) i .r2'
+        ${If} $2 <> 0
+          System::Call 'kernel32::lstrcpynW(w .R7, p r3, i ${NSIS_MAX_STRLEN})'
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
+    System::Free $1
+  ${EndIf}
 FunctionEnd
 
 Function Skip

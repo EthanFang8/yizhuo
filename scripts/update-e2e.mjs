@@ -54,8 +54,11 @@ async function until(fn, what, seconds = 60) {
 const POLICY = "HKLM:/SOFTWARE/Policies/Microsoft/Edge/WebView2/AdditionalBrowserArguments";
 ps(`New-Item -Path '${POLICY}' -Force | Out-Null; Set-ItemProperty -Path '${POLICY}' -Name 'yizhuo.exe' -Value '--remote-debugging-port=${PORT} --remote-allow-origins=*'`);
 
+// 更新后可能换了文件夹，以系统里登记的为准
+const INSTALLED = "Get-ItemProperty 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/*','HKLM:/Software/Microsoft/Windows/CurrentVersion/Uninstall/*' -ErrorAction SilentlyContinue | Where-Object { $_.MainBinaryName -eq 'yizhuo.exe' }";
+let exe = appExe;
 function start() {
-  spawn(appExe, [], { detached: true, stdio: "ignore" }).unref();
+  spawn(exe, [], { detached: true, stdio: "ignore" }).unref();
 }
 
 async function connect() {
@@ -143,12 +146,14 @@ try {
   }, "装好后自己重开", 150);
   await sleep(8000);
   check(pids().join() === pidAfter, `装好后自己重开（用了 ${Math.round((Date.now() - installedAt - 8000) / 1000)} 秒）`);
-  const version = ps("(Get-ItemProperty 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/*','HKLM:/Software/Microsoft/Windows/CurrentVersion/Uninstall/*' -ErrorAction SilentlyContinue | Where-Object { $_.UninstallString -like '*Diehao*' -or $_.MainBinaryName -eq 'yizhuo.exe' }).DisplayVersion -join ','");
+  const version = ps(`(${INSTALLED}).DisplayVersion -join ','`);
   check(version === manifest.version, `系统里登记的版本是 ${version}`);
 
   // 4. 数据还在
   ps(`Stop-Process -Id ${pidAfter} -Force`);
   await sleep(3000);
+  exe = join(ps(`(${INSTALLED}).InstallLocation`).replaceAll('"', ""), "yizhuo.exe");
+  check(existsSync(exe), `更新后装在 ${exe}`);
   start();
   ui = await connect();
   await until(() => ui.js(`Boolean(document.querySelector("#settings-btn"))`), "更新后的主界面");

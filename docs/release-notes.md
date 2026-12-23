@@ -4,6 +4,7 @@
 - 加了「常用话」：常发的话存起来，点一下填进输入框，不会直接发。
 - 加文件时会写明谁收不到。谁都收不到的大文件不让加。
 - 群里发长文档，ChatGPT、小豆和 Claude 以前只看得到前 1500 字，现在能看到更多，每份最多约 3.6 万字。
+- 修了 Windows 上的安装毛病：以前一桌和叠号装在同一个文件夹，装一桌时选「先卸载」会把叠号卸掉。现在一桌会自己搬到单独的文件夹，不碰叠号，账号和聊天都还在。叠号要是已经被卸掉了，更新完一桌再装一次叠号就好。
 
 **English**
 
@@ -11,6 +12,7 @@
 - "Saved lines": keep lines you often send and click to fill them in. They aren't sent until you send them.
 - When you add a file, Yizhuo tells you which members won't get it. Files too large for everyone can't be added.
 - ChatGPT, Xiaodou and Claude used to see only the first 1,500 characters of a long document in a group. They now see up to about 36,000 per document.
+- Fixed a Windows installer problem: Yizhuo shared a folder with Diehao, so choosing "Uninstall before installing" removed Diehao. Yizhuo now moves to its own folder and leaves Diehao alone. Your accounts and chats stay. If Diehao was removed, update Yizhuo first, then install Diehao again.
 
 **怎么装**
 

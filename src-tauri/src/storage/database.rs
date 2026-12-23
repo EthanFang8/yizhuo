@@ -262,6 +262,15 @@ impl Writer<'_> {
   }
 }
 
+/// 自用版 0.1.7 能加 Grokbot，公开版没有；换成公开版时跳过它，不能让整份账号数据都读不出来
+fn known_agent(payload: &str) -> bool {
+  !serde_json::from_str::<Value>(payload).is_ok_and(|row| row["kind"] == "grok_bot")
+}
+
+fn known_member(payload: &str) -> bool {
+  !serde_json::from_str::<Value>(payload).is_ok_and(|row| row["providerId"] == "grokbot")
+}
+
 struct Reader<'a> {
   connection: &'a Connection,
   index: Index,
@@ -270,6 +279,13 @@ struct Reader<'a> {
 
 impl Reader<'_> {
   fn collection<T: DeserializeOwned>(&mut self, table: &'static str, owner: &str) -> DbResult<Vec<T>> {
+    self.collection_where(table, owner, |_| true)
+  }
+
+  /// usable 说不能用的行只跳过，不登记，所以保存时也不会删掉它
+  fn collection_where<T: DeserializeOwned>(
+    &mut self, table: &'static str, owner: &str, usable: fn(&str) -> bool,
+  ) -> DbResult<Vec<T>> {
     let mut statement = self.connection.prepare_cached(&format!(
       "SELECT id,position,payload FROM {table} WHERE owner=?1 ORDER BY position"
     ))?;
@@ -279,6 +295,9 @@ impl Reader<'_> {
       let id = row.get(0)?;
       let position = row.get(1)?;
       let payload: String = row.get(2)?;
+      if !usable(&payload) {
+        continue;
+      }
       self.index.rows.insert((table, owner.to_owned(), id), (position, Sha256::digest(payload.as_bytes()).into()));
       items.push(serde_json::from_str(&payload)?);
     }
@@ -345,7 +364,7 @@ impl Reader<'_> {
       accounts: reader.collection("accounts", "")?,
       group_chats: reader.collection("groups", "")?,
       cue_direct_chats: reader.collection("conversations", "")?,
-      external_agents: reader.collection("external_agents", "")?,
+      external_agents: reader.collection_where("external_agents", "", known_agent)?,
       proxy_pools: reader.collection("proxy_pools", "")?,
       custom_providers: reader.collection("custom_providers", "")?,
       prompt_templates: reader.collection("prompt_templates", "")?,
@@ -356,7 +375,7 @@ impl Reader<'_> {
       pool.subscription_nodes = reader.collection("proxy_nodes", &pool.id)?;
     }
     for group in &mut store.group_chats {
-      group.members = reader.collection("group_members", &group.id)?;
+      group.members = reader.collection_where("group_members", &group.id, known_member)?;
       group.messages = reader.messages(format!("group:{}", group.id))?;
     }
     for chat in &mut store.cue_direct_chats {
@@ -778,6 +797,43 @@ mod tests {
     assert!(notice2.is_none());
     assert!(reopened.error().is_none());
     assert_eq!(restored, store);
+  }
+
+  #[test]
+  fn grokbot_from_the_self_use_build_is_skipped_and_kept() {
+    let dir = TempDir::new("grokbot");
+    let legacy = dir.0.join("accounts.json");
+    let (mut storage, mut store, _) = AccountStorage::open(&legacy);
+    let mut group = make_group("g1", vec![make_msg("m1", "user", "你好", GroupReplyStatus::Done)]);
+    let member = AccountKey { provider_id: ProviderId::cli(), uuid: Uuid::new_v4().to_string() };
+    group.members.push(member.clone());
+    store.group_chats.push(group);
+    storage.save(&mut store, MessageWrites::All).unwrap();
+    drop(storage);
+
+    let raw = Connection::open(dir.0.join("accounts.db")).unwrap();
+    raw.execute(
+      "INSERT INTO external_agents(owner,id,position,payload) VALUES('','gb',0,?1)",
+      [r#"{"id":"gb","kind":"grok_bot","name":"Grokbot"}"#],
+    ).unwrap();
+    raw.execute(
+      "INSERT INTO group_members(owner,id,position,payload) VALUES('g1','grokbot:gb',1,?1)",
+      [r#"{"providerId":"grokbot","uuid":"gb"}"#],
+    ).unwrap();
+    drop(raw);
+
+    let (mut storage, mut store, notice) = AccountStorage::open(&legacy);
+    assert!(notice.is_none(), "{notice:?}");
+    assert!(store.external_agents.is_empty());
+    assert_eq!(store.group_chats[0].members, vec![member]);
+    assert_eq!(store.group_chats[0].messages.len(), 1);
+    store.group_chats[0].name = "改名".to_string();
+    storage.save(&mut store, MessageWrites::All).unwrap();
+    drop(storage);
+
+    let raw = Connection::open(dir.0.join("accounts.db")).unwrap();
+    let kept: i64 = raw.query_row("SELECT COUNT(*) FROM external_agents WHERE id='gb'", [], |row| row.get(0)).unwrap();
+    assert_eq!(kept, 1);
   }
 
   #[test]

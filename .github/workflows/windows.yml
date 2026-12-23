@@ -104,6 +104,12 @@ jobs:
             Write-Output "::notice title=after upgrade::data kept: $((Get-ChildItem $data -File | ForEach-Object Name) -join ', '); installed: $(($entries | ForEach-Object { "$($_.DisplayName) $($_.DisplayVersion)" }) -join ', ')"
           }
           Stop-Process -Id $p.Id -Force
+      # 以前和叠号装在同一个文件夹；确认现在搬走了、没碰叠号
+      - name: Check it has its own folder
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe")) { throw "not in its own folder" }
+          if (Test-Path "$env:LOCALAPPDATA/Diehao/yizhuo.exe") { throw "old copy left behind" }
       # 装上官方的 Claude Code，在群里 @ 一次；Claude 的服务器由测试冒充，不耗额度
       - name: Claude in a real group
         shell: pwsh
