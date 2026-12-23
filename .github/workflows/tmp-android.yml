@@ -46,11 +46,11 @@ jobs:
           for i in 1 2 3 4; do for v in old new; do
             adb logcat -c; adb install -r $(ls $v/*.apk | head -1) >/dev/null
             adb shell am start -n $P/.MainActivity >/dev/null
-            sleep 25; p=$(adb shell pidof $P)
+            sleep 25; p=$(adb shell pidof $P || true)
             echo "::notice title=open::$v 第 $i 次 $([ -n "$p" ] && echo 开着 || echo 没开着)"
             if [ -z "$p" ]; then
-              adb shell dumpsys activity exit-info $P | head -30
-              adb logcat -d -v time > log.txt; grep -E "yizhuo|ndk_translation|lowmemorykiller|DEBUG|libc|tombstone|AndroidRuntime|Zygote" log.txt | cut -c1-260 | tail -80
+              adb shell dumpsys activity exit-info $P | head -30 || true
+              adb logcat -d -v time > log.txt; grep -E "yizhuo|ndk_translation|lowmemorykiller|DEBUG|libc|tombstone|AndroidRuntime|Zygote" log.txt | cut -c1-260 | tail -80 || true
             fi
-            adb uninstall $P >/dev/null
+            adb uninstall $P >/dev/null || true
           done; done
