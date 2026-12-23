@@ -147,8 +147,12 @@
 :root[data-platform="android"] .lite-mobile { padding-top: calc(var(--lm-top, 32px) + 4px); }
 :root[data-platform="android"] .lite-mobile .direct-fullscreen-overlay .wx-mob-chat-header { padding-top: calc(var(--lm-top, 32px) + 6px); }
 
-/* 总结和常用话 */
-.lite-mobile .lite-summary-who span { max-width: 18vw; }
+/* 总结和常用话：四个按钮排一行，字太长（英文）才换行 */
+.lite-mobile .wx-composer-toolbar { flex-wrap: wrap; }
+.lite-mobile .wx-composer-toolbar .wx-toolbar-left { flex: 1 1 64px; }
+.lite-mobile .wx-composer-toolbar .wx-toolbar-right { flex: 0 1 auto; gap: 6px; }
+.lite-mobile .wx-composer-toolbar .wx-toolbar-chip { padding: 0 9px; }
+.lite-mobile .lite-summary-who span { max-width: 16vw; }
 .lite-mobile .lite-phrase-use { min-height: 42px; font-size: 14px; }
 .lite-mobile .lite-phrases .mini-btn { min-height: 38px; padding: 0 12px; }
 .lite-mobile .lite-phrase-edit textarea { font-size: 16px; }

@@ -90,6 +90,7 @@
 /* 总结和常用话 */
 .lite-summary-split { display: inline-flex; }
 .lite-summary-split .wx-toolbar-chip { color: var(--wx-accent); border-color: var(--wx-accent); font-weight: 600; }
+:root[data-theme="dark"] .lite-summary-split .wx-toolbar-chip { color: #93c5fd; }
 .lite-summary-split .wx-toolbar-chip:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .lite-summary-split .lite-summary-who {
   border-left: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; font-weight: 400;

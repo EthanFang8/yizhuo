@@ -233,7 +233,7 @@ try {
   await until(async () => (await ui.text("#lite-file-notes")) === "", "换成收得到的人，提醒就没了");
   check(true, "改成只 @ 收得到的人，提醒马上消失");
   await pickFile(ui, "大片.mp4", "video/mp4", 60);
-  await until(() => ui.js(`document.body.textContent.includes("最大只能 50MB")`), "太大的提示");
+  await until(() => ui.js(`document.body.textContent.includes("最大 50MB")`), "太大的提示");
   check((await ui.js(`document.querySelectorAll("[data-remove-group-attach-idx]").length`)) === 1, "谁都收不到的大文件加不进来，并写明上限");
   await ui.shot("useful-6-too-big");
   await ui.click("[data-remove-group-attach-idx]");

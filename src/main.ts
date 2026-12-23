@@ -3568,16 +3568,16 @@ function liteFileProblem(providerId: string, file: DirectDraftAttachment): strin
   const tooBig = (bytes: number) => t("太大，最多 {0}", `${Math.round(bytes / LITE_MB)}MB`);
   if (!file.isBinary) return ""; // 小的文字文件直接写进消息里
   if (providerId === "muse" || providerId === "api") return file.size > size ? tooBig(size) : "";
-  if (providerId === "grokbot") return t("它收不了文件");
+  if (providerId === "grokbot") return t("收不了文件");
   const mime = file.mimeType.toLowerCase();
   const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
   const isDoc = mime.startsWith("text/") || LITE_DOC_EXTS.has(ext);
   if (isDoc) return file.size > size ? tooBig(size) : "";
   if (providerId === "cli") {
-    if (!/^image\/(png|jpe?g|gif|webp)$/.test(mime)) return t("它只看图片和文档");
+    if (!/^image\/(png|jpe?g|gif|webp)$/.test(mime)) return t("只看图片和文档");
     return file.size > 3.7 * LITE_MB ? t("图片太大，最多 {0}", "3.7MB") : "";
   }
-  return t("它只看得到文档里的字");
+  return t("只看得到文档里的字");
 }
 
 function renderLiteFileNotes(files: DirectDraftAttachment[], readers: Array<{ providerId: string; name: string }>): string {
@@ -3621,11 +3621,11 @@ function liteGroupReaders(state: ManagerSnapshot, group: GroupChatRecord, draft:
 // 谁都收不到的，或者加起来太多的，不让加
 function liteRefuseFile(name: string, size: number, inline: boolean, current: DirectDraftAttachment[], limit: number): string {
   if (size > limit) {
-    return t("「{0}」有 {1}，最大只能 {2}，没有加进来", name, formatFileBytes(size), `${limit / LITE_MB}MB`);
+    return t("没加「{0}」：{1}，最大 {2}", name, formatFileBytes(size), `${limit / LITE_MB}MB`);
   }
   const total = current.reduce((sum, f) => sum + (f.dataBase64 ? f.size : 0), 0);
   return inline && total + size > 64 * LITE_MB
-    ? t("这几个文件加起来超过 64MB，「{0}」没有加进来，请分两次发", name)
+    ? t("没加「{0}」：加起来超过 64MB，请分两次发", name)
     : "";
 }
 
