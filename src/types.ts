@@ -710,6 +710,7 @@ export interface GroupChatMessage {
     dotReceipt?: object;
     awaitDispatch?: boolean;
     hasDispatch?: boolean;
+    summaryOf?: string;
   };
 }
 

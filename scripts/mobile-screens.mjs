@@ -42,7 +42,8 @@ const send = (method, params = {}) => new Promise((r) => { const n = ++id; waiti
 const js = async (expression) => (await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })).result?.result?.value;
 await send("Runtime.enable");
 await send("Page.enable");
-await send("Emulation.setDeviceMetricsOverride", { width: 393, height: 852, deviceScaleFactor: 2, mobile: true });
+const phone = () => send("Emulation.setDeviceMetricsOverride", { width: 393, height: 852, deviceScaleFactor: 2, mobile: true });
+await phone();
 await send("Emulation.setTouchEmulationEnabled", { enabled: true });
 
 const CHECK = `(()=>{const o=[];const vis=e=>e.offsetParent!==null||getComputedStyle(e).position==='fixed';
@@ -58,11 +59,11 @@ const grab = async (name) => {
   const s = await send("Page.captureScreenshot", { format: "jpeg", quality: 60 });
   writeFileSync(`shots/${name}.jpg`, Buffer.from(s.result.data, "base64"));
 };
-const open = async (hash = "", theme = "light") => {
+const open = async (hash = "", theme = "light", ready = ".lite-mobile") => {
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: theme }] });
   await send("Page.navigate", { url: "about:blank" });
   await send("Page.navigate", { url: `http://127.0.0.1:4178/${hash}` });
-  for (let i = 0; i < 40; i++) { await sleep(150); if (await js("Boolean(document.querySelector('.lite-mobile'))")) break; }
+  for (let i = 0; i < 40; i++) { await sleep(150); if (await js(`Boolean(document.querySelector('${ready}'))`)) break; }
   await sleep(400);
 };
 const go = async (name, ...sel) => {
@@ -94,6 +95,26 @@ await step("account", async () => {
 await step("settings", async () => {
   for (const t of ["general", "appearance", "notifications", "network"]) { await open("#home"); await go(`15-settings-${t}`, "#settings-btn", `[data-settings-tab="${t}"]`); }
   await go("16-update", "#about-check-update-btn", "#about-open-update-btn");
+});
+// 总结、常用话、谁收不到文件。手机一遍，电脑一遍
+const FILE = `(()=>{const e=document.querySelector("#group-file-input"),d=new DataTransfer();
+for(const [n,m,mb] of [["旅行.mp4","video/mp4",3],["长片.mp4","video/mp4",210]])d.items.add(new File([new Uint8Array(mb*1048576)],n,{type:m}));
+e.files=d.files;e.dispatchEvent(new Event("change",{bubbles:true}))})()`;
+const DRAFT = `(()=>{const e=document.querySelector("#group-chat-input");e.value="@全体成员 看看这个";e.dispatchEvent(new Event("input",{bubbles:true}))})()`;
+const useful = async (n, enter) => {
+  await enter(); await go(`${n}-1-round`, ".group-chat-title");
+  await go(`${n}-2-who`, '[data-lite-panel="who"]');
+  await go(`${n}-3-phrases`, '[data-lite-panel="phrases"]');
+  await go(`${n}-4-summary`, '[data-lite-panel="phrases"]', "[data-lite-summarize]");
+  await js(DRAFT); await js(FILE); await sleep(1500); await grab(`${n}-5-files`);
+  console.log(n, "提醒：", await js(`document.querySelector("#lite-file-notes")?.innerText`), "|", await js(`document.querySelector("#wx-top-toast,.wx-top-toast,.notice-bar")?.innerText`));
+};
+await step("useful", async () => {
+  await useful("17-phone", async () => { await open("#team"); await js(`document.querySelector('[data-select-group-id="g1"]').click()`); await sleep(500); });
+  await send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  await send("Emulation.setDeviceMetricsOverride", { width: 1180, height: 760, deviceScaleFactor: 1.5, mobile: false });
+  await useful("18-pc", () => open("?windows=1#team", "light", ".group-chat-stage"));
+  await open("?windows=1#team", "dark", ".group-chat-stage"); await go("19-pc-dark", '[data-lite-panel="phrases"]');
 });
 console.log("problems", bad);
 chrome.kill();

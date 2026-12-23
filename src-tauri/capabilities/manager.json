@@ -103,6 +103,7 @@
     "allow-update-group-chat",
     "allow-delete-group-chat",
     "allow-send-group-message",
+    "allow-summarize-group-round",
     "allow-retry-group-message",
     "allow-resolve-group-approval",
     "allow-load-cached-media",

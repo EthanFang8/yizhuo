@@ -96,6 +96,7 @@ mod group_chat;
 mod group_execution;
 mod media_cache;
 mod notes_desktop_tools;
+mod round_summary;
 mod webview_lifecycle;
 
 #[cfg(test)]

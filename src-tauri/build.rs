@@ -96,6 +96,7 @@ const APP_COMMANDS: &[&str] = &[
   "update_group_chat",
   "delete_group_chat",
   "send_group_message",
+  "summarize_group_round",
   "retry_group_message",
   "resolve_group_approval",
   "load_cached_media",

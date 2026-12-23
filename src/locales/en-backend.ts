@@ -25,6 +25,11 @@ export const backendEnglish: Readonly<Record<string, string>> = {
   "打开更新文件失败: {0}": "Couldn't open the update: {0}",
   "仅支持打开 HTTPS 链接": "Only HTTPS links can be opened",
 
+  // 总结这一轮
+  "这个成员现在用不了，换一个来总结": "This member isn't available right now. Choose someone else to sum up",
+  "还有人没答完，等他们答完再总结": "Some members are still answering. Sum up when they finish",
+  "这一轮还没有两个回答，不用总结": "This round has fewer than two answers, so there's nothing to sum up",
+
   // 附件和图片
   "读取剪贴板图片失败: {0}": "Couldn't read the image from the clipboard: {0}",
   "编码剪贴板图片失败: {0}": "Couldn't read the image from the clipboard: {0}",

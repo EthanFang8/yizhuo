@@ -3293,6 +3293,342 @@ async function liteSyncApprovedReplies(groupId: string): Promise<void> {
   }
 }
 
+// ---------- 一桌：总结这一轮 ----------
+
+// 输入框上方一次只展开一块：换谁来总结，或者常用话
+let liteComposerPanel: "" | "who" | "phrases" = "";
+let liteSummaryBusy = false;
+const LITE_SUMMARY_BY_KEY = "yizhuo_summary_by";
+
+function liteSummaryPicks(): Record<string, string> {
+  try {
+    return JSON.parse(localStorage.getItem(LITE_SUMMARY_BY_KEY) ?? "{}") as Record<string, string>;
+  } catch {
+    return {};
+  }
+}
+
+// 这一轮都答完、至少两个人答了、还没总结过，才返回这一轮用户消息的编号
+function liteRoundToSummarize(group: GroupChatRecord): string | null {
+  if (group.messages.some((m) => m.role === "assistant" && ["queued", "sending", "streaming"].includes(m.status))) {
+    return null;
+  }
+  const last = [...group.messages].reverse().find((m) => m.role === "user");
+  if (!last) return null;
+  let roundId = last.id;
+  const summary = group.messages.find((m) => m.task?.userMsgId === last.id && m.task.summaryOf);
+  if (summary?.task?.summaryOf) {
+    // 总结没成的话，可以换个人再来
+    if (summary.status !== "error" && summary.status !== "needs_auth") return null;
+    roundId = summary.task.summaryOf;
+  }
+  const start = group.messages.findIndex((m) => m.id === roundId);
+  if (start < 0) return null;
+  const speakers = new Set(
+    group.messages
+      .slice(start + 1)
+      .filter(
+        (m) =>
+          m.role === "assistant" &&
+          m.status === "done" &&
+          m.content.trim() &&
+          (!m.task || m.task.userMsgId === roundId)
+      )
+      .map((m) => (m.sender ? `${m.sender.providerId}:${m.sender.uuid}` : m.id))
+  );
+  return speakers.size >= 2 ? roundId : null;
+}
+
+// 用过的人选优先；没选过就挑额度剩得最多的。Claude 这类耗用户自己额度的，没别人时才轮到
+function liteSummarizer(state: ManagerSnapshot, group: GroupChatRecord): AccountKey | null {
+  const picked = liteSummaryPicks()[group.id];
+  const usable = group.members
+    .map((key) => {
+      const meta = resolveMemberMeta(state, key);
+      const acc = meta.acc;
+      const waiting = group.messages.some(
+        (m) => (m.status === "waiting_approval" || m.status === "needs_auth") && m.sender && sameAccountKey(m.sender, key)
+      );
+      const limited = acc ? resolveAccountPresence(state, acc).state === "limited" : false;
+      return {
+        key,
+        off: meta.loggedOut || Boolean(meta.pageError),
+        score: (meta.isExternal ? -1000 : 0) + (limited ? -500 : 0) + (waiting ? -200 : 0) + (acc?.quotaPercent ?? 50),
+      };
+    })
+    .filter((m) => !m.off);
+  const chosen = usable.find((m) => `${m.key.providerId}:${m.key.uuid}` === picked);
+  if (chosen) return chosen.key;
+  return usable.reduce<(typeof usable)[number] | null>((best, m) => (!best || m.score > best.score ? m : best), null)?.key ?? null;
+}
+
+function renderLiteSummaryHtml(state: ManagerSnapshot, group: GroupChatRecord): string {
+  const who = liteRoundToSummarize(group) ? liteSummarizer(state, group) : null;
+  if (!who) return "";
+  const name = resolveMemberMeta(state, who).alias;
+  return `<span class="lite-summary-split">
+    <button class="wx-toolbar-chip" data-lite-summarize="1" type="button" title="${tHtml("请 {0} 把这一轮收成几句，只耗它一个的额度", escapeHtml(name))}" ${liteSummaryBusy ? "disabled" : ""}>${tHtml("总结")}</button>
+    <button class="wx-toolbar-chip lite-summary-who ${liteComposerPanel === "who" ? "active" : ""}" data-lite-panel="who" type="button" title="${tHtml("换谁来总结")}"><span>${escapeHtml(name)}</span> ▾</button>
+  </span>`;
+}
+
+function renderLiteComposerPanelHtml(state: ManagerSnapshot, group: GroupChatRecord): string {
+  if (liteComposerPanel === "phrases") return renderLitePhrasesHtml(state);
+  if (liteComposerPanel !== "who" || !liteRoundToSummarize(group)) return "";
+  const who = liteSummarizer(state, group);
+  const chips = group.members
+    .map((key) => {
+      const meta = resolveMemberMeta(state, key);
+      if (meta.loggedOut) return "";
+      const on = Boolean(who && sameAccountKey(who, key));
+      return `<button class="group-target-chip ${on ? "active" : ""}" data-lite-summary-by="${escapeHtml(`${key.providerId}:${key.uuid}`)}" type="button">${escapeHtml(meta.alias)}</button>`;
+    })
+    .join("");
+  return `<div class="wx-target-popover">
+    <div class="wx-target-popover-head">
+      <span>${tHtml("换谁来总结？只耗它一个的额度")}</span>
+      <button class="wx-drawer-close" data-lite-panel="" type="button" aria-label="${tHtml("关闭")}">×</button>
+    </div>
+    <div class="group-target-chips">${chips}</div>
+  </div>`;
+}
+
+async function runLiteSummary(): Promise<void> {
+  const state = snapshot;
+  const group = state ? resolveEffectiveActiveGroup(state) : undefined;
+  if (!state || !group || liteSummaryBusy) return;
+  const roundMsgId = liteRoundToSummarize(group);
+  const member = liteSummarizer(state, group);
+  if (!roundMsgId || !member) return;
+  liteSummaryBusy = true;
+  liteComposerPanel = "";
+  forceChatScrollBottomKeys.add(`group:${group.id}`);
+  try {
+    await callCommand("summarize_group_round", {
+      groupId: group.id,
+      roundMsgId,
+      member,
+      content: t("总结一下这一轮"),
+    });
+  } finally {
+    liteSummaryBusy = false;
+    rerenderPreservingScroll();
+  }
+}
+
+// ---------- 一桌：常用话 ----------
+
+let litePhraseDraft = "";
+let litePhraseEditingId: string | null = null;
+let litePhraseDeletingId: string | null = null;
+let litePhraseError = "";
+let litePhraseSaving = false;
+const LITE_PHRASE_PREFIX = "say-";
+
+// 存在原来的模板里，自带的四条英文缩写模板不列出来
+function litePhrases(state: ManagerSnapshot): PromptTemplate[] {
+  return (state.promptTemplates ?? []).filter((p) => !p.id.startsWith("builtin-"));
+}
+
+function renderLitePhrasesHtml(state: ManagerSnapshot): string {
+  const phrases = litePhrases(state);
+  const off = litePhraseSaving ? "disabled" : "";
+  const rows = phrases
+    .map((p) => {
+      const id = escapeHtml(p.id);
+      const ops =
+        litePhraseDeletingId === p.id
+          ? `<button class="mini-btn danger" data-lite-phrase-delete="${id}" type="button" ${off}>${tHtml("确定删")}</button>
+             <button class="mini-btn" data-lite-phrase-ask-delete="" type="button">${tHtml("不删")}</button>`
+          : `<button class="mini-btn" data-lite-phrase-edit="${id}" type="button" ${off}>${tHtml("改")}</button>
+             <button class="mini-btn" data-lite-phrase-ask-delete="${id}" type="button" ${off}>${tHtml("删")}</button>`;
+      return `<div class="lite-phrase-row ${litePhraseEditingId === p.id ? "editing" : ""}">
+        <button class="lite-phrase-use" data-lite-phrase-use="${id}" type="button" title="${escapeHtml(p.content)}">${escapeHtml(p.content.replace(/\s+/g, " "))}</button>
+        ${ops}
+      </div>`;
+    })
+    .join("");
+  return `<div class="wx-target-popover lite-phrases">
+    <div class="wx-target-popover-head">
+      <span>${phrases.length > 0 ? tHtml("点一句，填进输入框，不会直接发") : tHtml("把常发的话存在这里，以后点一下就填进输入框")}</span>
+      <button class="wx-drawer-close" data-lite-panel="" type="button" aria-label="${tHtml("关闭")}">×</button>
+    </div>
+    ${rows ? `<div class="lite-phrase-list">${rows}</div>` : ""}
+    <div class="lite-phrase-edit">
+      <textarea id="lite-phrase-input" class="modal-textarea" rows="2" maxlength="2000" placeholder="${tHtml("写一句常发的话")}" ${off}>${escapeHtml(litePhraseDraft)}</textarea>
+      <button class="mini-btn primary-text" data-lite-phrase-save="1" type="button" ${off}>${litePhraseEditingId ? tHtml("改好了") : tHtml("存起来")}</button>
+      ${litePhraseEditingId ? `<button class="mini-btn" data-lite-phrase-edit="" type="button" ${off}>${tHtml("取消")}</button>` : ""}
+    </div>
+    ${litePhraseError ? `<div class="update-error-box" role="alert">${escapeHtml(tBackend(litePhraseError))}</div>` : ""}
+  </div>`;
+}
+
+function useLitePhrase(id: string): void {
+  const group = snapshot ? resolveEffectiveActiveGroup(snapshot) : undefined;
+  const phrase = snapshot && litePhrases(snapshot).find((p) => p.id === id);
+  if (!group || !phrase) return;
+  const cur = groupDrafts[group.id] ?? "";
+  groupDrafts[group.id] = !cur.trim() ? phrase.content : `${cur}${/\s$/.test(cur) ? "" : "\n"}${phrase.content}`;
+  liteComposerPanel = "";
+  rerenderPreservingScroll();
+  const input = document.querySelector<HTMLTextAreaElement>("#group-chat-input");
+  input?.focus();
+  input?.setSelectionRange(input.value.length, input.value.length);
+}
+
+async function changeLitePhrases(cmd: "save_prompt_template" | "delete_prompt_template", args: Record<string, unknown>): Promise<void> {
+  litePhraseSaving = true;
+  litePhraseError = "";
+  rerenderPreservingScroll();
+  try {
+    acceptSnapshot(await invoke<ManagerSnapshot>(cmd, args));
+    litePhraseDraft = "";
+    litePhraseEditingId = null;
+    litePhraseDeletingId = null;
+  } catch (err) {
+    litePhraseError = String(err);
+  } finally {
+    litePhraseSaving = false;
+    rerenderPreservingScroll();
+  }
+}
+
+async function saveLitePhrase(): Promise<void> {
+  const content = litePhraseDraft.trim();
+  const list = snapshot ? litePhrases(snapshot) : [];
+  if (!content || litePhraseSaving) return;
+  const editing = list.find((p) => p.id === litePhraseEditingId);
+  await changeLitePhrases("save_prompt_template", {
+    id: editing?.id ?? null,
+    shortcut: editing?.shortcut ?? `${LITE_PHRASE_PREFIX}${Date.now().toString(36)}`,
+    title: content.split("\n")[0].trim().slice(0, 40),
+    content,
+  });
+}
+
+// 按钮会随消息刷新重画，所以在整页上接一次点击
+function initLiteComposerPanels(): void {
+  document.addEventListener("input", (ev) => {
+    const el = ev.target as HTMLElement | null;
+    if (el instanceof HTMLTextAreaElement && el.id === "lite-phrase-input") litePhraseDraft = el.value;
+  });
+  document.addEventListener("click", (ev) => {
+    const btn = (ev.target as HTMLElement | null)?.closest<HTMLButtonElement>(
+      "[data-lite-panel],[data-lite-summarize],[data-lite-summary-by],[data-lite-phrase-use],[data-lite-phrase-edit],[data-lite-phrase-ask-delete],[data-lite-phrase-delete],[data-lite-phrase-save]"
+    );
+    if (!btn || btn.disabled || modal.kind !== "none") return;
+    const d = btn.dataset;
+    if (d.liteSummarize) return void runLiteSummary();
+    if (d.litePhraseUse) return useLitePhrase(d.litePhraseUse);
+    if (d.litePhraseSave) return void saveLitePhrase();
+    if (d.litePhraseDelete) return void changeLitePhrases("delete_prompt_template", { id: d.litePhraseDelete });
+    if (d.liteSummaryBy !== undefined) {
+      const group = snapshot ? resolveEffectiveActiveGroup(snapshot) : undefined;
+      if (group) localStorage.setItem(LITE_SUMMARY_BY_KEY, JSON.stringify({ ...liteSummaryPicks(), [group.id]: d.liteSummaryBy }));
+      liteComposerPanel = "";
+    } else if (d.litePhraseEdit !== undefined) {
+      const phrase = snapshot && litePhrases(snapshot).find((p) => p.id === d.litePhraseEdit);
+      litePhraseEditingId = phrase ? phrase.id : null;
+      litePhraseDraft = phrase ? phrase.content : "";
+      litePhraseDeletingId = null;
+    } else if (d.litePhraseAskDelete !== undefined) {
+      litePhraseDeletingId = d.litePhraseAskDelete || null;
+    } else {
+      const next = d.litePanel === "who" || d.litePanel === "phrases" ? d.litePanel : "";
+      liteComposerPanel = next === liteComposerPanel ? "" : next;
+      if (liteComposerPanel) groupTargetPopoverOpen = false;
+      litePhraseEditingId = null;
+      litePhraseDeletingId = null;
+      litePhraseError = "";
+      // 输入框里正好有话，多半就是想存它
+      const gid = snapshot ? resolveEffectiveActiveGroup(snapshot)?.id : undefined;
+      const typed = (gid ? groupDrafts[gid] : "")?.trim() ?? "";
+      const saved = snapshot ? litePhrases(snapshot).some((p) => p.content === typed) : false;
+      litePhraseDraft = saved ? "" : typed;
+    }
+    rerenderPreservingScroll();
+  });
+}
+
+// ---------- 一桌：谁收不到这个文件 ----------
+
+const LITE_MB = 1024 * 1024;
+// 和后端 doc_extract.rs 的 is_document_attachment 一致：能抽出文字的文档
+const LITE_DOC_EXTS = new Set("pdf docx doc xlsx xls xlsb ods csv tsv txt md markdown json xml yaml yml log html htm".split(" "));
+
+// 单个文件最大多少。Muse 在电脑上能边读边传到 200MB，其余一律 50MB
+function liteMaxFileBytes(providerIds: string[]): number {
+  const big = !isMobilePlatform(snapshot?.platform) && providerIds.includes("muse");
+  return (big ? 200 : 50) * LITE_MB;
+}
+
+// 收不到的原因；收得到返回空
+function liteFileProblem(providerId: string, file: DirectDraftAttachment): string {
+  const size = liteMaxFileBytes([providerId]);
+  const tooBig = (bytes: number) => t("太大，最多 {0}", `${Math.round(bytes / LITE_MB)}MB`);
+  if (!file.isBinary) return ""; // 小的文字文件直接写进消息里
+  if (providerId === "muse" || providerId === "api") return file.size > size ? tooBig(size) : "";
+  if (providerId === "grokbot") return t("它收不了文件");
+  const mime = file.mimeType.toLowerCase();
+  const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+  const isDoc = mime.startsWith("text/") || LITE_DOC_EXTS.has(ext);
+  if (isDoc) return file.size > size ? tooBig(size) : "";
+  if (providerId === "cli") {
+    if (!/^image\/(png|jpe?g|gif|webp)$/.test(mime)) return t("它只看图片和文档");
+    return file.size > 3.7 * LITE_MB ? t("图片太大，最多 {0}", "3.7MB") : "";
+  }
+  return t("它只看得到文档里的字");
+}
+
+function renderLiteFileNotes(files: DirectDraftAttachment[], readers: Array<{ providerId: string; name: string }>): string {
+  if (files.length === 0 || readers.length === 0) return "";
+  const lines: string[] = [];
+  for (const file of files) {
+    const byReason = new Map<string, string[]>();
+    for (const r of readers) {
+      const why = liteFileProblem(r.providerId, file);
+      if (why) byReason.set(why, [...(byReason.get(why) ?? []), r.name]);
+    }
+    for (const [why, names] of byReason) {
+      const who = names.length > 3 ? t("{0} 等 {1} 个", names.slice(0, 3).join(t("、")), names.length) : names.join(t("、"));
+      lines.push(t("{0} 收不到「{1}」：{2}", who, file.name, why));
+    }
+  }
+  return lines.map((line) => `<div class="lite-file-note">${escapeHtml(line)}</div>`).join("");
+}
+
+// 这条消息会先发给谁
+function liteGroupReaders(state: ManagerSnapshot, group: GroupChatRecord, draft: string): Array<{ providerId: string; name: string }> {
+  const members = group.members.map((key) => {
+    const meta = resolveMemberMeta(state, key);
+    return { key, alias: meta.alias, providerShort: memberProviderTag(key.providerId), off: meta.loggedOut };
+  });
+  const inline = extractComposerAtMentions(draft, members);
+  const picked = inline.hasMention ? inline.targets : (groupTargets[group.id] ?? []);
+  const autos = inline.isAll ? [] : (groupAutoChannels[group.id] ?? []);
+  let readers = inline.isAll
+    ? members
+    : members.filter(
+        (m) => picked.some((k) => sameAccountKey(k, m.key)) || autos.includes(resolveMemberCategory(state, m.key).id)
+      );
+  if (readers.length === 0) {
+    const first = liteFirstResponder(members);
+    readers = first ? [first] : [];
+  }
+  return readers.filter((m) => !m.off).map((m) => ({ providerId: m.key.providerId, name: m.alias }));
+}
+
+// 谁都收不到的，或者加起来太多的，不让加
+function liteRefuseFile(name: string, size: number, inline: boolean, current: DirectDraftAttachment[], limit: number): string {
+  if (size > limit) {
+    return t("「{0}」有 {1}，最大只能 {2}，没有加进来", name, formatFileBytes(size), `${limit / LITE_MB}MB`);
+  }
+  const total = current.reduce((sum, f) => sum + (f.dataBase64 ? f.size : 0), 0);
+  return inline && total + size > 64 * LITE_MB
+    ? t("这几个文件加起来超过 64MB，「{0}」没有加进来，请分两次发", name)
+    : "";
+}
+
 function getEffectiveListWidth(): number {
   const raw = desktopSidebarLayout.listVisible ? desktopSidebarLayout.listWidth : 0;
   if (raw <= 0) return 0;
@@ -16168,9 +16504,7 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
     ? "modal-card cue-stage-modal cue-direct-modal"
     : "group-chat-stage cue-direct-stage";
   const attachTrayHtml = renderComposerAttachTray(attached, "data-remove-attach-idx");
-  const attachTitle = isMobile
-    ? t("附加图片或文件（单次最多 6 个，单文件 ≤ 50MB）")
-    : t("附加图片或文件（≤ 50MB 直接上传，> 50MB 自动按本地路径引用；最多 6 个）");
+  const attachTitle = t("加图片或文件，一次最多 6 个，单个最大 {0}", `${liteMaxFileBytes([cfg.providerId]) / LITE_MB}MB`);
   const inputPlaceholder = isMobile
     ? t("给 {0} 发消息…", cfg.displayName)
     : t("给 {0} 发消息（支持图片/文件拖入或粘贴，Enter 发送，Shift+Enter 换行）", cfg.displayName);
@@ -16279,6 +16613,7 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
           <button id="direct-attach-btn" class="btn direct-attach-btn" type="button" title="${escapeHtml(attachTitle)}" ${cueDirectSending ? "disabled" : ""}>+</button>
           <div class="composer-input-box">
             ${attachTrayHtml}
+            ${renderLiteFileNotes(attached, [{ providerId: cfg.providerId, name: cfg.displayName }])}
             <textarea
               id="cue-direct-input"
               class="group-chat-input"
@@ -18109,7 +18444,9 @@ function renderGroupMessagesHtml(
                         : msg.status === "error"
                           ? `<span class="group-status-pill err">${unconfirmed ? tHtml("提交待确认") : tHtml("发送受阻")}</span>`
                           : "";
-            const stagePill = msg.stageLabel
+            const stagePill = msg.task?.summaryOf
+              ? `<span class="lite-summary-pill">${tHtml("总结")}</span>`
+              : msg.stageLabel
               ? `<span class="group-stage-pill">${escapeHtml(msg.stageLabel)}</span>`
               : "";
 
@@ -18628,11 +18965,14 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
                       <button id="group-new-topic-cancel-btn" class="btn" type="button">${tHtml("取消")}</button>
                     </div>`
                   : `<span class="wx-toolbar-stop-wrap">${renderGroupStopButtonHtml(activeGroup)}</span>
+                     <span id="lite-summary-slot">${renderLiteSummaryHtml(state, activeGroup)}</span>
+                     <button class="wx-toolbar-chip ${liteComposerPanel === "phrases" ? "active" : ""}" data-lite-panel="phrases" type="button" title="${tHtml("存几句常发的话，点一下填进输入框")}">${tHtml("常用话")}</button>
                      ${hasActiveGroupRelay(activeGroup) ? "" : `<button id="group-new-topic-btn" class="wx-toolbar-chip" type="button" title="${tHtml("清空记录，让每个号新开对话")}">${tHtml("新话题")}</button>`}`
               }
             </div>
           </div>
           ${harkWorkflowHintHtml}
+          ${renderLiteComposerPanelHtml(state, activeGroup)}
           ${
             groupTargetPopoverOpen
               ? `<div class="wx-target-popover">
@@ -18739,7 +19079,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
           <div id="group-slash-menu" class="group-mention-menu slash-menu" hidden></div>
           <input id="group-file-input" type="file" multiple hidden />
           <div class="group-input-row">
-            <button id="group-attach-btn" class="btn direct-attach-btn" type="button" title="${tHtml(isMobilePlatform(state.platform) ? "附加图片或文件（单次最多 6 个，单文件 ≤ 50MB）" : "附加图片或文件（≤ 50MB 直接上传，> 50MB 自动按本地路径引用；最多 6 个）")}" ${groupSending ? "disabled" : ""}>+</button>
+            <button id="group-attach-btn" class="btn direct-attach-btn" type="button" title="${tHtml("加图片或文件，一次最多 6 个，单个最大 {0}", `${liteMaxFileBytes(activeGroup.members.map((m) => m.providerId)) / LITE_MB}MB`)}" ${groupSending ? "disabled" : ""}>+</button>
             
             <div class="composer-input-box">
               ${
@@ -18751,6 +19091,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
                   : ""
               }
               ${renderComposerAttachTray(groupAttachedFiles[activeGroup.id] ?? [], "data-remove-group-attach-idx")}
+              <div id="lite-file-notes">${renderLiteFileNotes(groupAttachedFiles[activeGroup.id] ?? [], liteGroupReaders(state, activeGroup, draftVal))}</div>
               <textarea
                 id="group-chat-input"
                 class="group-chat-input"
@@ -18828,6 +19169,7 @@ function render(): void {
     "ext-agent-args-input",
     "ext-agent-workdir-input",
     "group-chat-input",
+    "lite-phrase-input",
     "group-search-input",
     "cue-direct-input",
     "direct-search-input",
@@ -21001,6 +21343,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelector("#wx-group-target-popover-btn")?.addEventListener("click", (ev) => {
     ev.stopPropagation();
     groupTargetPopoverOpen = !groupTargetPopoverOpen;
+    if (groupTargetPopoverOpen) liteComposerPanel = "";
     rerenderPreservingScroll();
   });
 
@@ -22324,6 +22667,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     files: FileList | File[] | null,
     store: Record<string, DirectDraftAttachment[]>,
     key: string,
+    limit: number,
     onError: (msg: string) => void
   ) => {
     if (!files || files.length === 0) return;
@@ -22334,55 +22678,53 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         onError(t("单次最多附加 6 个文件"));
         break;
       }
+      const refused = liteRefuseFile(file.name, file.size, file.size <= maxSize, current, limit);
+      if (refused) {
+        onError(refused);
+        showInlineNotice(refused);
+        continue;
+      }
       if (file.size > maxSize) {
-        if (!isMobilePlatform(state.platform) && file.size <= 500 * 1024 * 1024) {
-          try {
-            showInlineNotice(t("正在暂存大文件「{0}」…", file.name));
-            const uploadId = `drop-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-            const chunkSize = 4 * 1024 * 1024;
-            const inferredMime = (file.type || "").trim() || inferImageMimeFromName(file.name) || "application/octet-stream";
-            let staged: PickedLocalAttachment | null = null;
-            for (let offset = 0; offset < file.size; offset += chunkSize) {
-              const end = Math.min(file.size, offset + chunkSize);
-              const ab = await file.slice(offset, end).arrayBuffer();
-              const bytes = new Uint8Array(ab);
-              let binary = "";
-              for (let i = 0; i < bytes.length; i += 0x8000) {
-                binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-              }
-              const chunkBase64 = btoa(binary);
-              const isLast = end >= file.size;
-              staged = await invoke<PickedLocalAttachment | null>("stage_dropped_attachment_chunk", {
-                uploadId,
-                fileName: file.name || `video-${Date.now()}.bin`,
-                mimeType: inferredMime,
-                chunkBase64,
-                append: offset > 0,
-                isLast,
-              });
+        try {
+          showInlineNotice(t("正在暂存大文件「{0}」…", file.name));
+          const uploadId = `drop-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+          const chunkSize = 4 * 1024 * 1024;
+          const inferredMime = (file.type || "").trim() || inferImageMimeFromName(file.name) || "application/octet-stream";
+          let staged: PickedLocalAttachment | null = null;
+          for (let offset = 0; offset < file.size; offset += chunkSize) {
+            const end = Math.min(file.size, offset + chunkSize);
+            const ab = await file.slice(offset, end).arrayBuffer();
+            const bytes = new Uint8Array(ab);
+            let binary = "";
+            for (let i = 0; i < bytes.length; i += 0x8000) {
+              binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
             }
-            if (staged) {
-              current.push({
-                name: staged.name,
-                mimeType: staged.mimeType,
-                size: staged.size,
-                isBinary: true,
-                localPath: staged.localPath,
-              });
-              showInlineNotice(t("已附加本地文件：{0}", staged.name));
-            }
-          } catch (err) {
-            const msg = t("附加文件「{0}」失败：{1}", file.name, String(err));
-            onError(msg);
-            showInlineNotice(msg);
+            const chunkBase64 = btoa(binary);
+            const isLast = end >= file.size;
+            staged = await invoke<PickedLocalAttachment | null>("stage_dropped_attachment_chunk", {
+              uploadId,
+              fileName: file.name || `video-${Date.now()}.bin`,
+              mimeType: inferredMime,
+              chunkBase64,
+              append: offset > 0,
+              isLast,
+            });
           }
-          continue;
+          if (staged) {
+            current.push({
+              name: staged.name,
+              mimeType: staged.mimeType,
+              size: staged.size,
+              isBinary: true,
+              localPath: staged.localPath,
+            });
+            showInlineNotice(t("已附加本地文件：{0}", staged.name));
+          }
+        } catch (err) {
+          const msg = t("附加文件「{0}」失败：{1}", file.name, String(err));
+          onError(msg);
+          showInlineNotice(msg);
         }
-        const msg = isMobilePlatform(state.platform)
-          ? t("文件「{0}」超过 {1} 限制", file.name, "50MB")
-          : t("文件「{0}」超过 500MB 上限", file.name);
-        onError(msg);
-        showInlineNotice(msg);
         continue;
       }
       const rawMime = (file.type || "").trim();
@@ -22498,10 +22840,13 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     }
   };
 
+  const liteGroupFileLimit = () =>
+    liteMaxFileBytes((resolveEffectiveActiveGroup(snapshot ?? state)?.members ?? []).map((m) => m.providerId));
+
   const appendGroupFiles = async (files: FileList | File[] | null) => {
     const gid = state.activeGroupId;
     if (!gid) return;
-    await appendComposerFiles(files, groupAttachedFiles, gid, (msg) => {
+    await appendComposerFiles(files, groupAttachedFiles, gid, liteGroupFileLimit(), (msg) => {
       if (snapshot) snapshot.notice = msg;
     });
   };
@@ -22510,6 +22855,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     store: Record<string, DirectDraftAttachment[]>,
     key: string,
     fallbackInputSel: string,
+    limit: number,
     onError: (msg: string) => void
   ) => {
     if (isMobilePlatform(state.platform)) {
@@ -22530,6 +22876,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (!picked || picked.length === 0) return;
       for (const item of picked) {
         if (current.length >= 6) break;
+        const refused = liteRefuseFile(item.name, item.size, Boolean(item.dataBase64), current, limit);
+        if (refused) {
+          onError(refused);
+          continue;
+        }
         current.push({
           name: item.name,
           mimeType: item.mimeType,
@@ -22552,7 +22903,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelector("#group-attach-btn")?.addEventListener("click", () => {
     const gid = state.activeGroupId;
     if (!gid) return;
-    void pickDesktopComposerFiles(groupAttachedFiles, gid, "#group-file-input", (msg) => {
+    void pickDesktopComposerFiles(groupAttachedFiles, gid, "#group-file-input", liteGroupFileLimit(), (msg) => {
       if (snapshot) snapshot.notice = msg;
     });
   });
@@ -22706,7 +23057,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           .map(
             (t, i) => `
           <button class="group-mention-item ${i === activeIdx ? "active" : ""}" data-slash-idx="${i}" type="button">
-            <span class="group-mention-item-label">/${escapeHtml(t.shortcut)} · ${escapeHtml(t.title)}</span>
+            <span class="group-mention-item-label">${t.shortcut.startsWith(LITE_PHRASE_PREFIX) ? "" : `/${escapeHtml(t.shortcut)} · `}${escapeHtml(t.title)}</span>
             <span class="group-mention-item-sub">${escapeHtml(t.content.slice(0, 48))}</span>
           </button>
         `
@@ -22937,6 +23288,13 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           return cat ? { id: cat.id, label: cat.label } : null;
         })
         .filter((x): x is { id: string; label: string } => Boolean(x));
+      const fileNotesEl = document.querySelector<HTMLElement>("#lite-file-notes");
+      if (fileNotesEl) {
+        fileNotesEl.innerHTML = renderLiteFileNotes(
+          groupAttachedFiles[activeGid] ?? [],
+          liteGroupReaders(snapshot ?? state, activeGroup, groupInputEl.value)
+        );
+      }
       targetHintEl.textContent = formatComposerHintText(
         groupInputEl.value,
         validSelected,
@@ -25773,13 +26131,14 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       await openExternalAgentsModal(ext);
     });
 
+    const directFileLimit = liteMaxFileBytes([activeDraftKey.split(":")[0]]);
     const appendDirectFiles = async (files: FileList | File[] | null) => {
-      await appendComposerFiles(files, directAttachedFiles, activeDraftKey, (msg) => {
+      await appendComposerFiles(files, directAttachedFiles, activeDraftKey, directFileLimit, (msg) => {
         cueStageError = msg;
       });
     };
     document.querySelector("#direct-attach-btn")?.addEventListener("click", () => {
-      void pickDesktopComposerFiles(directAttachedFiles, activeDraftKey, "#direct-file-input", (msg) => {
+      void pickDesktopComposerFiles(directAttachedFiles, activeDraftKey, "#direct-file-input", directFileLimit, (msg) => {
         cueStageError = msg;
       });
     });
@@ -31548,6 +31907,8 @@ async function bootstrap(): Promise<void> {
         if (stopWrap) {
           stopWrap.innerHTML = renderGroupStopButtonHtml(nextGroup);
         }
+        const summarySlot = document.querySelector<HTMLElement>("#lite-summary-slot");
+        if (summarySlot) summarySlot.innerHTML = renderLiteSummaryHtml(snapshot!, nextGroup);
         bindGroupLiveStatusEvents();
         bindChatMessageScrollTracking();
         restoreScrollPosition();
@@ -31786,6 +32147,7 @@ async function bootstrap(): Promise<void> {
     ),
   ]);
 
+  initLiteComposerPanels();
   document.addEventListener("click", (ev) => {
     const target = ev.target as HTMLElement | null;
     if (target?.closest(".group-round-toggle")) {

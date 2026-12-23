@@ -152,7 +152,12 @@ impl SessionManager {
         .load_turn_attachments_for_msg(group_id, msg_id, user_msg_id, hop_depth, needs_binary_uploads)
         .await
         .into_iter()
-        .map(|(att, _)| att)
+        .map(|(mut att, _)| {
+          if !needs_binary_uploads {
+            Self::restore_full_text(&mut att);
+          }
+          att
+        })
         .collect()
     };
     let doc_block_opt = if !user_uploads.is_empty() {
@@ -1366,7 +1371,7 @@ impl SessionManager {
       return None;
     };
 
-    let user_uploads_with_paths = self
+    let mut user_uploads_with_paths = self
       .load_turn_attachments_for_msg(
         group_id,
         msg_id,
@@ -1375,6 +1380,9 @@ impl SessionManager {
         agent.kind == ExternalAgentKind::OpenaiApi || agent.provider_preset == "claude_code",
       )
       .await;
+    for (att, _) in &mut user_uploads_with_paths {
+      Self::restore_full_text(att);
+    }
 
     if !self
       .update_group_message_state(

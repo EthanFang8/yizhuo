@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-summarize-group-round"
+description = "Enables the summarize_group_round command without any pre-configured scope."
+commands.allow = ["summarize_group_round"]
+
+[[permission]]
+identifier = "deny-summarize-group-round"
+description = "Denies the summarize_group_round command without any pre-configured scope."
+commands.deny = ["summarize_group_round"]

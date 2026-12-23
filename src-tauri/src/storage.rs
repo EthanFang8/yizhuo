@@ -1492,6 +1492,9 @@ pub struct GroupReplyTask {
   pub task_card_id: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub source_msg_id: Option<String>,
+  /// 一桌：这条是在总结哪一轮，记那一轮用户消息的编号
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub summary_of: Option<String>,
 }
 
 impl GroupReplyTask {
@@ -1512,6 +1515,7 @@ impl GroupReplyTask {
       worker_label: None,
       task_card_id: None,
       source_msg_id: None,
+      summary_of: None,
     }
   }
 }

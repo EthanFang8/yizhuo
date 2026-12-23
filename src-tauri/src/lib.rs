@@ -2951,6 +2951,24 @@ async fn send_group_message(
 }
 
 #[tauri::command]
+async fn summarize_group_round(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  group_id: String,
+  round_msg_id: String,
+  member: AccountKey,
+  content: String,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以发送群聊消息".to_string());
+  }
+  mgr
+    .summarize_group_round(&app, group_id, round_msg_id, member, content)
+    .await
+}
+
+#[tauri::command]
 async fn retry_group_message(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -4442,6 +4460,7 @@ pub fn run() {
       update_group_chat,
       delete_group_chat,
       send_group_message,
+      summarize_group_round,
       retry_group_message,
       resolve_group_approval,
       load_cached_media,

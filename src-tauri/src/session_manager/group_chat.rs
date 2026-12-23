@@ -4113,6 +4113,18 @@ impl SessionManager {
     let needs_full_sync = member_key.provider_id.is_external()
       || context_sync.is_none_or(|(_, synced_fingerprint)| *synced_fingerprint != fingerprint);
 
+    if let Some(round_msg_id) = group
+      .messages
+      .iter()
+      .find(|m| m.id == msg_id)
+      .and_then(|m| m.task.as_deref())
+      .and_then(|t| t.summary_of.as_deref())
+    {
+      let prompt = Self::build_round_summary_prompt(&locked, group, round_msg_id)?;
+      // 这次没带背景资料，不能记成已经带过
+      let synced = if needs_full_sync { !fingerprint } else { fingerprint };
+      return Some((String::new(), prompt.clone(), prompt, synced, Vec::new()));
+    }
     let member_pairs: Vec<(AccountKey, String)> = group
       .members
       .iter()
@@ -4424,7 +4436,7 @@ impl SessionManager {
               && m.sender.as_ref().is_some_and(|s| s != member_key)
           })
           .filter_map(|m| {
-            let snip = Self::sanitize_history_assistant_text_with_limit(&m.content, 400)?;
+            let snip = Self::sanitize_history_assistant_text_with_limit(&m.content, Self::history_chars_for(m))?;
             let raw_speaker = m
               .sender
               .as_ref()
@@ -4496,7 +4508,7 @@ impl SessionManager {
               Some((&m.id, format!("- 提问: {snip}")))
             }
           } else {
-            let snip = Self::sanitize_history_assistant_text_with_limit(&m.content, 400)?;
+            let snip = Self::sanitize_history_assistant_text_with_limit(&m.content, Self::history_chars_for(m))?;
             let raw_speaker = m
               .sender
               .as_ref()

@@ -1,16 +1,20 @@
 **这一版改了什么**
 
-- 加了手机测试版，安卓和 iPhone 都有。手机上有群聊、审批，成员可以加 Muse、ChatGPT 和小豆。
-- 电脑版的功能没有变化。
+- 一轮答完后，输入框上方会出现「总结」。点一下，请一个成员把大家的回答收成几句，只耗它一个的额度，可以换人。
+- 加了「常用话」：常发的话存起来，点一下填进输入框，不会直接发。
+- 加文件时会写明谁收不到。谁都收不到的大文件不让加。
+- 群里发长文档，ChatGPT、小豆和 Claude 以前只看得到前 1500 字，现在能看到更多，每份最多约 3.6 万字。
 
 **English**
 
-- Yizhuo now has test versions for Android and iPhone, with group chats, approvals, and Muse, ChatGPT and Xiaodou members.
-- Nothing changes on Windows or Mac.
+- When a round of answers is done, "Sum up" appears above the input box. One member you choose sums up everyone's answers, using only its own quota.
+- "Saved lines": keep lines you often send and click to fill them in. They aren't sent until you send them.
+- When you add a file, Yizhuo tells you which members won't get it. Files too large for everyone can't be added.
+- ChatGPT, Xiaodou and Claude used to see only the first 1,500 characters of a long document in a group. They now see up to about 36,000 per document.
 
 **怎么装**
 
-1. 下载下面的 `yizhuo_0.1.7_x64-setup.exe`，双击安装。已经装了 0.1.4 或更新的，点右上角的「有新版」就能更新，账号和聊天都会保留。
+1. 下载下面的 `yizhuo_0.1.8_x64-setup.exe`，双击安装。已经装了 0.1.4 或更新的，点右上角的「有新版」就能更新，账号和聊天都会保留。
 2. 安装包没有代码签名，Windows 可能会弹出提醒。文件的校验值在 `SHA256.txt` 里。
 3. 打开后点左上角的 `+` 加账号，再建一个群。
 

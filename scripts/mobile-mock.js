@@ -18,7 +18,7 @@ const accts=[
 ];
 const g=(id,name,msgs,mem)=>({id,name,members:mem,createdAtMs:now,messages:msgs,sharedContext:"",sharedSkills:[],memberRoles:[],workflowMode:"a2a_relay",maxRelayHops:6,taskCards:[],relayTemplates:[]});
 const mem=[k("muse","m1"),k("dot","d1"),k("xiaodou","x1")];
-const S=window.__snap={stateVersion:1,platform:location.search.includes("ios")?"ios":"android",providers:[P("muse","Muse · Meta","Muse"),P("dot","ChatGPT · Dot","Dot"),P("xiaodou","小豆 · 豆包","小豆"),P("hark","Hark","Hark")],accounts:accts,selectedProviderId:"muse",activeAccount:null,switchingAccount:null,warmAccounts:[],lastCommitted:null,pendingCleanup:[],conflicts:[],notice:null,modalActive:false,
+const S=window.__snap={stateVersion:1,platform:location.search.includes("ios")?"ios":location.search.includes("windows")?"windows":"android",providers:[P("muse","Muse · Meta","Muse"),P("dot","ChatGPT · Dot","Dot"),P("xiaodou","小豆 · 豆包","小豆"),P("hark","Hark","Hark")],accounts:accts,selectedProviderId:"muse",activeAccount:null,switchingAccount:null,warmAccounts:[],lastCommitted:null,pendingCleanup:[],conflicts:[],notice:null,modalActive:false,
  settings:{minimizeToTray:true,preventSleep:false,telemetryEnabled:false,globalShortcut:"",autoApprove:false,isolateSameProxyKeepAlive:false,silentSyncIntervalMins:10,enableProtocolTransport:true,uiZoomPercent:100,replyNotificationEnabled:true,replySoundEnabled:true,replySoundPreset:"crystal",replySoundVolume:60,notifyOnlyWhenBackground:true},
  globalShortcutActive:false,globalShortcutError:null,externalAgents:[],cueDirectChats:[
   {providerId:"dot",accountUuid:"d1",messages:[M("q1","user",null,"","Hello"),M("q2","assistant",k("dot","d1"),"家里的 GPT","Hi there"),M("q3","assistant",k("dot","d1"),"家里的 GPT","",{status:"error",error:"ChatGPT Dot 鉴权已过期，请重新登录"})]},
@@ -35,6 +35,16 @@ const S=window.__snap={stateVersion:1,platform:location.search.includes("ios")?"
 if(location.hash==="#few"){S.accounts=accts.slice(0,2);S.groupChats=[];S.activeGroupId=null}
 if(location.hash==="#home"){S.activeGroupId=null}
 if(location.hash==="#empty"){S.accounts=[];S.groupChats=[];S.cueDirectChats=[];S.activeGroupId=null}
+if(location.hash==="#team"){ // 一轮答完：12 个 Muse，再加 ChatGPT 和小豆
+ const names=["工作号","备用号","老号","新号","资料号","文案号","图片号","翻译号","表格号","选题号","复盘号","打杂号"];
+ S.accounts=names.map((n,i)=>A("muse","t"+i,n,{quotaPercent:i===4?96:60-i,quotaText:"已用 "+(i===4?4:40+i)+"%"})).concat([A("dot","d1","家里的 GPT",{lightweightChat:true}),A("xiaodou","x1","小豆",{lightweightChat:true})]);
+ const team=S.accounts.map(a=>k(a.providerId,a.uuid));
+ S.groupChats=[g("g1","选题会",[M("r1","user",null,"","@全体成员 下周发什么选题？",{targets:team}),
+  M("r2","assistant",team[0],"工作号","先做**工具对比**，搜的人多。",{task:{userMsgId:"r1",kind:"a2a_relay"}}),
+  M("r3","assistant",team[1],"备用号","我觉得先做**新手教程**，对比类已经很多了。",{task:{userMsgId:"r1",kind:"a2a_relay"}}),
+  M("r4","assistant",team[4],"资料号","两个都行，要看你想涨粉还是想卖课，这个得你定。",{task:{userMsgId:"r1",kind:"a2a_relay"}})],team)];
+ S.promptTemplates=[{id:"p1",shortcut:"say-1",title:"每人一句话",content:"每人一句话，先说结论。"},{id:"p2",shortcut:"say-2",title:"别重复",content:"别重复别人说过的，只说不一样的地方。"}];
+ S.activeGroupId=location.search.includes("windows")?"g1":null}
 const upd={currentVersion:"0.1.4",latestVersion:"0.1.5",hasUpdate:true,releaseNotes:"",pubDate:null,downloadUrl:"https://x",sha256:"x",filename:"a.exe",size:9000000,releasePageUrl:"https://x",channel:"public"};
 let cb=0;
 const inv=async(c,a={})=>{window.__calls.push(c);
@@ -45,6 +55,8 @@ const inv=async(c,a={})=>{window.__calls.push(c);
  if(c==="build_diagnostic_preview")return {reportServerConfigured:false,platform:"windows",appVersion:"0.1.5",osInfo:"Windows 11",logLines:12,byteSize:2048,meta:{},logsPreview:"log line"};
  if(c==="export_diagnostic_bundle")throw "写入本地诊断日志失败: disk full";
  if(c==="download_and_install_update")throw "更新包 SHA-256 校验失败，请重试";
+ if(c==="summarize_group_round")S.groupChats[0].messages.push(M("s1","user",null,"",a.content,{targets:[a.member]}),
+  M("s2","assistant",a.member,"","**结论**：下周两条都做，先发教程。\n\n**说法不一样**：\n- 工作号要先做工具对比，说搜的人多\n- 备用号要先做新手教程，说对比类太多\n\n**要你拍板**：下周先涨粉，还是先卖课？\n\n**接着做**：你定了以后，资料号找素材。",{task:{userMsgId:"s1",kind:"reply",summaryOf:a.roundMsgId}}));
  if(c==="switch_account"){S.activeAccount=k(a.providerId,a.uuid);S.activeGroupId=null;S.selectedProviderId=a.providerId}
  if(c==="select_group_chat"||c==="select_group"||c==="set_active_group"||c==="switch_group_chat"){S.activeGroupId=a.groupId;S.activeAccount=null}
  if(/^get_(sponsors|special_thanks|my_wins|current_lottery)$/.test(c))return null;

@@ -1,5 +1,8 @@
 use super::*;
 
+/// 消息记录里，每个附件留多少字的文字内容
+const UPLOAD_PREVIEW_CHARS: usize = 1_500;
+
 impl SessionManager {
   pub(super) fn safe_media_cache_ext(mime: Option<&str>, name: Option<&str>, url: &str) -> &'static str {
     for raw in [name.unwrap_or(""), url.split(['?', '#']).next().unwrap_or("")] {
@@ -741,10 +744,16 @@ impl SessionManager {
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(|s| s.chars().take(1_500).collect::<String>())
+        .map(|s| s.chars().take(UPLOAD_PREVIEW_CHARS).collect::<String>())
         .or_else(|| Self::extract_utf8_text_preview(&bytes, mime_opt, Some(&att.name), &att.name))
         .or_else(|| crate::doc_extract::extract_attachment_text(att))
-        .map(|s| s.chars().take(1_500).collect::<String>());
+        .map(|s| s.chars().take(UPLOAD_PREVIEW_CHARS).collect::<String>());
+      // 记录里只留开头一小段，长文档的全文另存一份，给只看得到文字的成员用
+      if text_preview.as_deref().is_some_and(|s| s.chars().count() >= UPLOAD_PREVIEW_CHARS) {
+        if let Some(full) = crate::doc_extract::extract_attachment_text(att) {
+          let _ = std::fs::write(Self::full_text_path(&cache_path), full);
+        }
+      }
       let resolved_mime = mime_opt
         .map(ToString::to_string)
         .unwrap_or_else(|| Self::mime_from_cache_filename(&cache_name).to_string());
@@ -772,6 +781,22 @@ impl SessionManager {
       Self::prune_media_cache_dir(&cache_dir);
     }
     Ok(out)
+  }
+
+  fn full_text_path(cache_path: &std::path::Path) -> std::path::PathBuf {
+    let mut raw = cache_path.as_os_str().to_os_string();
+    raw.push(".txt");
+    std::path::PathBuf::from(raw)
+  }
+
+  /// 把长文档换回全文。Muse 收得到文件本身，不用这一步
+  pub(super) fn restore_full_text(att: &mut crate::protocol_client::DirectUploadAttachment) {
+    let Some(path) = att.local_path.as_deref().filter(|_| att.extracted_text.is_some()) else {
+      return;
+    };
+    if let Ok(full) = std::fs::read_to_string(Self::full_text_path(std::path::Path::new(path))) {
+      att.extracted_text = Some(full);
+    }
   }
 
   fn is_attachable_media(m: &GroupMediaAttachment) -> bool {

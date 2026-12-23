@@ -114,6 +114,16 @@ jobs:
           New-Item -ItemType Directory shots -Force | Out-Null
           $dir = Get-ChildItem "$env:LOCALAPPDATA","$env:ProgramFiles" -Directory | Where-Object { Test-Path (Join-Path $_.FullName "yizhuo.exe") } | Select-Object -First 1
           node scripts/claude-e2e.mjs (Join-Path $dir.FullName "yizhuo.exe")
+      # 总结、常用话、谁收不到文件：成员由测试冒充，不耗额度
+      - name: Summary, saved lines and file notes
+        shell: pwsh
+        timeout-minutes: 10
+        env:
+          SHOT_DIR: shots
+        run: |
+          New-Item -ItemType Directory shots -Force | Out-Null
+          $dir = Get-ChildItem "$env:LOCALAPPDATA","$env:ProgramFiles" -Directory | Where-Object { Test-Path (Join-Path $_.FullName "yizhuo.exe") } | Select-Object -First 1
+          node scripts/useful-e2e.mjs (Join-Path $dir.FullName "yizhuo.exe")
       # 同一个安装包换成 99.0.0 的版本号当「新版」，在软件里点一次更新
       - name: Pack a pretend newer version
         shell: pwsh
