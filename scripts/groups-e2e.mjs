@@ -175,8 +175,9 @@ try {
   const row = (name) => `[data-chat-entry-id="ext:${agents.find((a) => a.name === name).id}"]`;
   const order = () => ui.js(`[...document.querySelectorAll("[data-lite-sort]")].map((e) => e.dataset.chatEntryId).join()`);
   const first = await order();
-  await ui.drag(row("Grok"), `[data-chat-entry-id="group:${groupId}"]`);
+  await ui.drag(row("Grok"), `[data-chat-entry-id="${first.split(",")[0]}"]`);
   const sorted = await order();
+  console.log("拖之前", first, "拖之后", sorted);
   check(sorted !== first && sorted.startsWith(`ext:${agents.find((a) => a.name === "Grok").id}`), "Grok 也能拖，拖到了最上面");
   await ui.rightClick(`[data-chat-entry-id="group:${otherId}"]`);
   await until(() => has(ui, ".lite-menu"), "右键菜单");
