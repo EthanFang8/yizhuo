@@ -547,8 +547,9 @@ type ModalMode =
       join: boolean;
       /** 登录页打开了，正在等用户在浏览器里登录 */
       waitingLogin?: boolean;
-      /** 网页可能让用户核对的代码 */
+      /** 网页可能让用户核对的代码；没有代码的那种登录要在这台电脑上打开 */
       loginCode?: string | null;
+      loginUrl?: string | null;
       saving?: boolean;
       error?: string;
     }
@@ -1247,8 +1248,9 @@ async function buildUploadAttachmentsWithPdfText(
       let extractedText = f.extractedText;
       const isPdf =
         f.mimeType.toLowerCase().includes("pdf") || f.name.toLowerCase().endsWith(".pdf");
-      if (isPdf && !extractedText && b64) {
-        const txt = await extractPdfTextFromBase64(b64);
+      if (isPdf && !extractedText && (b64 || f.localPath?.startsWith("cache:"))) {
+        const raw = b64 || (await fetchCachedMediaPayload(f.localPath!.slice("cache:".length)).catch(() => null))?.dataBase64;
+        const txt = raw ? await extractPdfTextFromBase64(raw) : "";
         if (txt.trim()) {
           extractedText = txt;
           f.extractedText = txt;
@@ -1498,11 +1500,11 @@ function renderComposerAttachTray(files: DirectDraftAttachment[], removeAttr: st
       });
       const sizeText = formatFileBytes(f.size);
       const sizeLabel =
-        f.localPath && !f.dataBase64
+        f.localPath && !f.dataBase64 && !f.localPath.startsWith("cache:")
           ? `${sizeText ? `${sizeText} · ` : ""}${t("路径")}`
           : sizeText;
       return `
-        <div class="composer-attach-file-card" title="${escapeHtml(f.localPath || f.name)}">
+        <div class="composer-attach-file-card" title="${escapeHtml(f.localPath?.startsWith("cache:") ? f.name : f.localPath || f.name)}">
           <span class="composer-attach-file-ext">${escapeHtml(extBadge)}</span>
           <div class="composer-attach-file-meta">
             <span class="composer-attach-file-name">${escapeHtml(f.name)}</span>
@@ -1526,7 +1528,7 @@ function renderMessageMediaHtml(
     textPreview?: string | null;
     sizeBytes?: number | null;
   }>,
-  ctx?: { providerId?: string | null; accountUuid?: string | null }
+  ctx?: { providerId?: string | null; accountUuid?: string | null; inGroup?: boolean }
 ): string {
   if (!mediaItems || mediaItems.length === 0) return "";
   const isMobile = isMobilePlatform(snapshot?.platform);
@@ -1548,6 +1550,11 @@ function renderMessageMediaHtml(
       const safeMime = m.mimeType ? escapeHtml(m.mimeType) : "";
       const safePreview = m.textPreview ? escapeHtml(m.textPreview.slice(0, 1500)) : "";
       const sizeStr = formatFileBytes(m.sizeBytes);
+      const forwardKey = ctx?.inGroup ? liteForwardKey(m) : "";
+      const forwardBtn = (cls: string) =>
+        forwardKey
+          ? `<button class="${cls}" type="button" data-lite-forward="${escapeHtml(forwardKey)}" title="${tHtml("放进输入框，再 @ 要给谁")}">${tHtml("转发")}</button>`
+          : "";
       const readyBlob = m.localPath ? mediaObjectUrlCache.get(m.localPath) ?? "" : "";
       const imgSrc = readyBlob || m.url;
       const dimKey = m.localPath || m.url;
@@ -1575,7 +1582,7 @@ function renderMessageMediaHtml(
             >${imgTag}</button>
             ${
               m.localPath
-                ? `<div class="group-media-doc-ops"><button class="mini-link-btn" data-media-save-cache="${safeCache}" data-media-save-name="${safeName}" type="button">${imgSaveLabel}</button></div>`
+                ? `<div class="group-media-doc-ops"><button class="mini-link-btn" data-media-save-cache="${safeCache}" data-media-save-name="${safeName}" type="button">${imgSaveLabel}</button>${forwardBtn("mini-link-btn")}</div>`
                 : canSaveRawUrl(m.url)
                   ? `<div class="group-media-doc-ops"><button class="mini-link-btn" ${saveMediaUrlAttrs(safeUrl, safeName, safeMime)} type="button">${imgSaveLabel}</button></div>`
                   : ""
@@ -1605,6 +1612,7 @@ function renderMessageMediaHtml(
                     : ""
               }
               ${!m.localPath && isSafeExternalHttpUrl(m.url) ? `<a class="mini-btn" href="${safeUrl}" target="_blank" rel="noopener noreferrer">${tHtml("打开链接")}</a>` : ""}
+              ${forwardBtn("mini-btn")}
             </div>
           </div>
         `;
@@ -1618,6 +1626,7 @@ function renderMessageMediaHtml(
           <div class="group-media-audio-wrap">
             <audio class="group-media-audio" ${srcAttr} controls preload="metadata"></audio>
             ${m.localPath ? `<button class="mini-btn" data-media-save-cache="${safeCache}" data-media-save-name="${safeName}" type="button">${tHtml("保存")}</button>` : ""}
+            ${forwardBtn("mini-btn")}
           </div>
         `;
       }
@@ -1654,6 +1663,7 @@ function renderMessageMediaHtml(
                 ? `<a class="mini-btn" href="${safeUrl}" target="_blank" rel="noopener noreferrer">${tHtml("打开")}</a>`
                 : ""
             }
+            ${forwardBtn("mini-btn")}
           </div>
         </div>
       `;
@@ -1661,6 +1671,57 @@ function renderMessageMediaHtml(
     .join("");
   return `<div class="group-msg-media">${cards}</div>`;
 }
+
+// ---------- 一桌：把群里的图片、文件转给别的成员 ----------
+
+const LITE_BIG_FILE_MARK = "本地大文件路径：";
+
+// 存在这台电脑上的才转得了
+function liteForwardKey(m: { localPath?: string | null; textPreview?: string | null }): string {
+  if (m.localPath?.trim()) return `cache:${m.localPath.trim()}`;
+  return m.textPreview?.startsWith(LITE_BIG_FILE_MARK) ? m.textPreview.slice(LITE_BIG_FILE_MARK.length).trim() : "";
+}
+
+/** 只有图片、没有字的消息，引用时显示成「[图片] 名字」 */
+function liteQuoteText(msg: GroupChatMessage): string {
+  const text = msg.content.replace(/\s+/g, " ").trim();
+  if (text) return text.slice(0, 120);
+  const first = msg.media?.[0];
+  if (!first) return "";
+  const kind = first.kind === "image" ? t("图片") : first.kind === "video" ? t("视频") : t("文件");
+  return `[${kind}] ${first.name ?? ""}`.trim();
+}
+
+function liteForwardMedia(key: string): void {
+  const group = snapshot ? resolveEffectiveActiveGroup(snapshot) : undefined;
+  const found = group?.messages.flatMap((m) => m.media ?? []).find((m) => liteForwardKey(m) === key);
+  if (!group || !found) return;
+  const files = groupAttachedFiles[group.id] ?? [];
+  if (files.some((f) => f.localPath === key)) return showInlineNotice(t("已经在输入框里了"));
+  if (files.length >= 6) return showInlineNotice(t("单次最多附加 6 个文件"));
+  const text = found.textPreview?.startsWith(LITE_BIG_FILE_MARK) ? "" : found.textPreview?.trim();
+  const picture = found.kind === "image"
+    ? (found.localPath && mediaObjectUrlCache.get(found.localPath)) || (found.url.startsWith("data:") ? found.url : "")
+    : "";
+  files.push({
+    name: found.name?.trim() || t("附件"),
+    mimeType: found.mimeType?.trim() || (found.kind === "image" ? "image/png" : "application/octet-stream"),
+    size: found.sizeBytes ?? 0,
+    isBinary: true,
+    dataBase64: "",
+    localPath: key,
+    ...(picture ? { previewDataUrl: picture } : {}),
+    ...(text ? { extractedText: text } : {}),
+  });
+  groupAttachedFiles[group.id] = files;
+  rerenderPreservingScroll();
+  document.querySelector<HTMLTextAreaElement>("#group-chat-input")?.focus();
+}
+
+document.addEventListener("click", (ev) => {
+  const btn = (ev.target as HTMLElement | null)?.closest<HTMLElement>("[data-lite-forward]");
+  if (btn?.dataset.liteForward && modal.kind === "none") liteForwardMedia(btn.dataset.liteForward);
+});
 
 let directTopicsOpen = false;
 let pendingScrollMessageId: string | null = null;
@@ -3283,6 +3344,14 @@ function renderLiteGrokModal(state: ManagerSnapshot, m: Extract<ModalMode, { kin
   const codeRow = m.loginCode
     ? `<div class="lite-steps">${tHtml("网页让你核对代码的话，应该是：")}<span class="lite-cmd"><code>${escapeHtml(m.loginCode)}</code></span></div>`
     : "";
+  // 网页有时会说「验证不了这次请求」，多半是浏览器没过它的检查，换个浏览器就行
+  const stuckRow = m.loginUrl
+    ? `<div class="lite-steps">${
+        m.loginCode
+          ? tHtml("网页说验证不了的话，把网址换个浏览器打开，或者发到手机上打开，再填上面的代码。")
+          : tHtml("登录完会自动跳回来，不用填代码。网页说验证不了的话，把网址换到这台电脑的另一个浏览器里打开。")
+      }<div class="lite-login-ops"><button class="mini-btn" data-lite-copy="${escapeHtml(m.loginUrl)}" type="button">${tHtml("复制网址")}</button><button class="mini-link-btn" data-lite-grok-login="${m.loginCode ? "direct" : "code"}" type="button" ${m.saving ? "disabled" : ""}>${m.loginCode ? tHtml("换一种方式登录") : tHtml("换回填代码的方式")}</button></div></div>`
+    : "";
   const loginLink = `<button id="lite-grok-relogin-btn" class="mini-link-btn" type="button" ${m.saving ? "disabled" : ""}>${tHtml("重新登录或换账号")}</button>`;
   let body: string;
   if (!st) {
@@ -3308,11 +3377,11 @@ function renderLiteGrokModal(state: ManagerSnapshot, m: Extract<ModalMode, { kin
       <div class="lite-steps">${tHtml("这会把整台电脑上的命令行 Grok 换成 1.0 版。你平时在用新版的话，先别换。")}</div>`;
   } else if (needLogin) {
     body = m.waitingLogin
-      ? `<div class="lite-claude-state">${tHtml("登录页已经在浏览器里打开。登录好以后，这里会自己变成「可以用了」。")}</div>${codeRow}`
+      ? `<div class="lite-claude-state">${tHtml("登录页已经在浏览器里打开。登录好以后，这里会自己变成「可以用了」。")}</div>${codeRow}${stuckRow}`
       : `<div class="lite-claude-state warn">${tHtml("Grok 装好了，还没登录。点下面的按钮，在浏览器里登录你自己的 Grok 账号。")}</div>`;
     body += link("https://grok.com/pricing", tHtml("哪档会员能用，看官方说明"));
   } else {
-    body = `<div class="lite-claude-state ok">${tHtml("可以用了，已登录你的 Grok 账号。")}</div>${codeRow}${loginLink}`;
+    body = `<div class="lite-claude-state ok">${tHtml("可以用了，已登录你的 Grok 账号。")}</div>${codeRow}${stuckRow}${loginLink}`;
   }
   const joinRow =
     ready && group
@@ -3335,7 +3404,7 @@ function renderLiteGrokModal(state: ManagerSnapshot, m: Extract<ModalMode, { kin
           <li>${tHtml("它用的是你自己的 Grok 额度，每次 @ 它都会用掉一点，别的成员 @ 它也算。没 @ 它不会接话，除非群里只有它。")}</li>
           <li>${tHtml("它在这里只聊天，看不到也动不了你电脑上的文件。发进群的文档它能看，图片看不了。")}</li>
           <li>${tHtml("这是官方的命令行版 Grok，不带你在 Grokbot 里的记忆和设定。")}</li>
-          <li>${tHtml("还在测试：只支持官方 1.0 版，还没用真账号试过。遇到问题，可以在设置里导出日志告诉我们。")}</li>
+          <li>${tHtml("还在测试：只支持官方 1.0 版，Mac 上还没试过。遇到问题，可以在设置里导出日志告诉我们。")}</li>
         </ul>
         ${m.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(m.error))}</div>` : ""}
         <div class="modal-footer">
@@ -3384,10 +3453,12 @@ function bindLiteGrokModal(state: ManagerSnapshot): void {
       }
     }
   };
-  const login = () =>
+  const login = (withoutCode = false) =>
     run(async () => {
       try {
-        current.loginCode = await invoke<string | null>("start_grok_login");
+        const page = await invoke<{ code: string | null; url: string | null }>("start_grok_login", { withoutCode });
+        current.loginCode = page.code;
+        current.loginUrl = page.url;
       } catch (err) {
         current.error = String(err);
         return false;
@@ -3405,6 +3476,9 @@ function bindLiteGrokModal(state: ManagerSnapshot): void {
     });
   document.querySelector("#lite-grok-login-btn")?.addEventListener("click", () => void login());
   document.querySelector("#lite-grok-relogin-btn")?.addEventListener("click", () => void login());
+  document.querySelector<HTMLElement>("[data-lite-grok-login]")?.addEventListener("click", (ev) =>
+    void login((ev.currentTarget as HTMLElement).dataset.liteGrokLogin === "direct")
+  );
   document.querySelector("#lite-grok-add-btn")?.addEventListener("click", () =>
     run(async () => {
       if (!findLiteGrok(state)) {
@@ -18666,23 +18740,23 @@ function renderGroupMessagesHtml(
               const quotedRefMsg = msg.replyToId
                 ? activeGroup.messages.find((m) => m.id === msg.replyToId)
                 : undefined;
-              const quotedRefHtml = quotedRefMsg?.content.trim()
+              const quotedRefHtml = quotedRefMsg && liteQuoteText(quotedRefMsg)
                 ? (() => {
                     const qSender =
                       quotedRefMsg.role === "user"
                         ? t("我")
                         : resolveGroupMessageSenderName(state, quotedRefMsg);
-                    const qSnippet = quotedRefMsg.content.replace(/\s+/g, " ").trim().slice(0, 120);
+                    const qSnippet = liteQuoteText(quotedRefMsg);
                     return `<div class="group-msg-quote-ref"><span class="group-msg-quote-sender">${escapeHtml(qSender)}${tHtml("：")}</span>${escapeHtml(qSnippet)}</div>`;
                   })()
                 : "";
-              const userMediaHtml = renderMessageMediaHtml(msg.media ?? []);
+              const userMediaHtml = renderMessageMediaHtml(msg.media ?? [], { inGroup: true });
               const userTextHtml = msg.content.trim()
                 ? `<div class="group-msg-text md-rendered">${renderMessageTextWithMentions(msg.content, memberAliases)}</div>`
                 : !userMediaHtml
                   ? `<div class="group-msg-text md-rendered"></div>`
                   : "";
-              const quoteUserBtnHtml = msg.content.trim()
+              const quoteUserBtnHtml = liteQuoteText(msg)
                 ? `<button class="group-pin-icon-btn" data-quote-group-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("引用回复")}" aria-label="${tHtml("引用回复")}" type="button">${ICON_QUOTE}</button>`
                 : "";
               return `
@@ -18754,7 +18828,7 @@ function renderGroupMessagesHtml(
               : "";
 
             const mediaItems = msg.media ?? [];
-            const mediaHtml = renderMessageMediaHtml(mediaItems, senderKey ? { providerId: senderKey.providerId, accountUuid: senderKey.uuid } : undefined);
+            const mediaHtml = renderMessageMediaHtml(mediaItems, { providerId: senderKey?.providerId, accountUuid: senderKey?.uuid, inGroup: true });
 
             const hasNoteActions = (msg.noteActions?.length ?? 0) > 0;
             const displayGroupContent = hasNoteActions
@@ -18784,7 +18858,7 @@ function renderGroupMessagesHtml(
                 !meta?.isExternal &&
                 !isRunning(msg) && msg.status !== "waiting_approval" &&
                 (isDot ? msg.task?.dotReceipt && unconfirmed
-                  : !isMobilePlatform(state.platform) && senderKey.providerId !== "cue")
+                  : senderKey.providerId === "xiaodou" || (!isMobilePlatform(state.platform) && senderKey.providerId !== "cue"))
             );
             const isSyncing = syncingMsgIds.has(msg.id);
             const syncBtnHtml = canSyncReply
@@ -18793,12 +18867,12 @@ function renderGroupMessagesHtml(
             const pinBtnHtml = msg.content.trim()
               ? ``
               : "";
-            const quoteBtnHtml = msg.content.trim()
+            const quoteBtnHtml = liteQuoteText(msg)
               ? `<button class="group-pin-icon-btn" data-quote-group-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("引用回复")}" aria-label="${tHtml("引用回复")}" type="button">${ICON_QUOTE}</button>`
               : "";
             const copyBtnHtml = msg.content.trim()
               ? `${quoteBtnHtml}<button class="group-pin-icon-btn" data-copy-group-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("复制消息")}" aria-label="${tHtml("复制消息")}" type="button">${ICON_COPY}</button>`
-              : "";
+              : quoteBtnHtml;
             const pinHoverAction =
               syncBtnHtml || pinBtnHtml || copyBtnHtml
                 ? `<div class="group-save-ctx-wrap ${isSyncing ? "is-active" : ""}">${copyBtnHtml}${syncBtnHtml}${pinBtnHtml}</div>`
@@ -18946,7 +19020,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
   const draftVal = groupDrafts[activeGroup.id] ?? "";
   const activeQuoteId = groupReplyToMsgId[activeGroup.id] ?? null;
   const activeQuoteMsg = activeQuoteId
-    ? activeGroup.messages.find((m) => m.id === activeQuoteId && Boolean(m.content.trim()))
+    ? activeGroup.messages.find((m) => m.id === activeQuoteId && Boolean(liteQuoteText(m)))
     : undefined;
   if (activeQuoteId && !activeQuoteMsg) {
     groupReplyToMsgId[activeGroup.id] = null;
@@ -19387,7 +19461,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
               ${
                 activeQuoteMsg
                   ? `<div class="group-quote-bar">
-                      <span class="group-quote-bar-text">${tHtml("引用")} <strong>${escapeHtml(activeQuoteMsg.role === "user" ? t("我") : resolveGroupMessageSenderName(state, activeQuoteMsg))}</strong>${tHtml("：")}${escapeHtml(activeQuoteMsg.content.replace(/\s+/g, " ").trim().slice(0, 120))}</span>
+                      <span class="group-quote-bar-text">${tHtml("引用")} <strong>${escapeHtml(activeQuoteMsg.role === "user" ? t("我") : resolveGroupMessageSenderName(state, activeQuoteMsg))}</strong>${tHtml("：")}${escapeHtml(liteQuoteText(activeQuoteMsg))}</span>
                       <button id="group-quote-clear-btn" class="group-quote-clear" type="button" title="${tHtml("取消引用")}" aria-label="${tHtml("取消引用")}">×</button>
                     </div>`
                   : ""

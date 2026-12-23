@@ -110,10 +110,24 @@ try {
   await sleep(4000);
   check(!(await ui.text(".lite-update-pill")) && !(await ui.js(`Boolean(document.querySelector(".inline-modal"))`)), "查不到更新时没有提示也没有弹窗");
 
-  // 放一个号进去，更新后要还在（没登录的号建不了群，群这里测不到）
+  // 放一个号进去，更新后要还在
   await ui.invoke("add_account", { providerId: "xiaodou", alias: "更新测试号" });
   let snap = await ui.invoke("get_manager_state");
-  const summary = (s) => JSON.stringify(s.accounts.map((a) => [a.uuid, a.alias]));
+  // 再放一个群和一句话进去。成员连不上，答不出来没关系，只看话还在不在
+  await ui.invoke("upsert_external_agent", {
+    id: null, kind: "openai_api", name: "更新测试成员", baseUrl: "http://127.0.0.1:9/v1", apiKey: "test", model: "x",
+    command: "", args: [], workdir: null, providerPreset: null, supportsVision: false, enableComputerUse: false,
+  });
+  const agent = (await ui.invoke("get_manager_state")).externalAgents.find((a) => a.name === "更新测试成员");
+  await ui.invoke("create_group_chat", { name: "更新测试群", members: [{ providerId: "api", uuid: agent.id }] });
+  const made = (await ui.invoke("get_manager_state")).groupChats.find((g) => g.name === "更新测试群");
+  await ui.invoke("send_group_message", { groupId: made.id, content: "更新前说的话", targetMembers: null, autoChannels: null, attachments: null, replyToId: null, templateId: null });
+  await until(async () => (await ui.invoke("get_manager_state")).groupChats.find((g) => g.id === made.id)?.messages.at(-1)?.status === "error", "群里那句话存好", 90);
+  snap = await ui.invoke("get_manager_state");
+  const summary = (s) => JSON.stringify([
+    s.accounts.map((a) => [a.uuid, a.alias]), s.externalAgents.map((a) => [a.id, a.name]),
+    s.groupChats.map((g) => [g.id, g.name, g.messages.map((m) => [m.id, m.content])]),
+  ]);
   const before = summary(snap);
 
   // 2. 手动检查，校验值不对的不装
@@ -158,7 +172,7 @@ try {
   ui = await connect();
   await until(() => ui.js(`Boolean(document.querySelector("#settings-btn"))`), "更新后的主界面");
   snap = await ui.invoke("get_manager_state");
-  check(summary(snap) === before && snap.accounts.length > 0, `更新前加的号还在（${snap.accounts.length} 个）`);
+  check(summary(snap) === before && snap.accounts.length > 0, `更新前加的号、群和聊天都还在（${snap.accounts.length} 个号，${snap.groupChats.length} 个群）`);
   ui.close();
 } catch (err) {
   failed = err;

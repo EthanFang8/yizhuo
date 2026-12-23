@@ -238,7 +238,47 @@ try {
   await ui.shot("useful-6-too-big");
   await ui.click("[data-remove-group-attach-idx]");
 
-  // 5. 重开还在，英文繁体也有字
+  // 5. 图片和文件转给别人
+  const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+  const plan = `${"行程".repeat(1500)}暗号乙`;
+  await ui.invoke("send_group_message", {
+    groupId, content: "@工作号", targetMembers: null, autoChannels: null, replyToId: null, templateId: null,
+    attachments: [
+      { name: "海报.png", mimeType: "image/png", dataBase64: PNG, size: 70 },
+      { name: "行程.md", mimeType: "text/markdown", dataBase64: Buffer.from(plan).toString("base64"), size: plan.length },
+    ],
+  });
+  await until(async () => (await group()).messages.at(-1).status === "done", "带图片和文件的那条答完");
+  const sent = async () => (await group()).messages.findLast((m) => m.media?.length);
+  const files = (await sent()).media.map((m) => m.localPath);
+  await until(() => has(ui, `[data-lite-forward="cache:${files[0]}"]`), "图片下面的「转发」");
+  requests.length = 0;
+  for (const f of files) await ui.click(`[data-lite-forward="cache:${f}"]`);
+  await until(() => ui.js(`document.querySelectorAll("[data-remove-group-attach-idx]").length === 2`), "放进输入框");
+  await ui.shot("useful-8-forward");
+  await type(ui, INPUT, "@备用号 看看这两个");
+  await ui.click("#group-send-btn");
+  await until(() => requests.length === 1, "转发的消息发出去");
+  check(requests[0].model === "bei" && requests[0].text.includes(PNG) && requests[0].text.includes("暗号乙"), "转发的图片和长文档，对方都完整收到了");
+  await until(async () => (await group()).messages.at(-1).status === "done", "转发那条答完");
+  check((await sent()).media.map((m) => m.localPath).join() === files.join(), "转发不会再存一份");
+  const picture = (await group()).messages.find((m) => m.media?.length);
+  requests.length = 0;
+  await ui.click(`[data-quote-group-msg-id="${picture.id}"]`);
+  await type(ui, INPUT, "@小助手 照这个写一句");
+  await ui.click("#group-send-btn");
+  await until(() => requests.length === 1, "引用的消息发出去");
+  check(requests[0].model === "zhu" && requests[0].text.includes(PNG), "引用带图的消息，图跟着过去");
+  await until(async () => (await group()).messages.at(-1).status === "done", "引用那条答完");
+  requests.length = 0;
+  await type(ui, INPUT, "@备用号 明天几号");
+  await ui.click("#group-send-btn");
+  await until(() => requests.length === 1, "普通消息发出去");
+  check(!requests[0].text.includes(PNG), "没引用也没转发时，不会乱带图片");
+  await until(async () => (await group()).messages.at(-1).status === "done", "普通消息答完");
+  await ui.shot("useful-9-quote");
+
+  // 6. 重开还在，英文繁体也有字
   ui.close();
   await stopApp();
   ui = await open();

@@ -3523,18 +3523,24 @@ async fn get_grok_status(webview: tauri::Webview) -> Result<serde_json::Value, S
   Err("手机上还不能加 Grok".to_string())
 }
 
-// 一桌：让官方程序打开浏览器，用户自己登录。返回网页上可能要核对的代码
+// 一桌：让官方程序打开浏览器，用户自己登录。返回网址和网页上可能要核对的代码
 #[tauri::command]
-async fn start_grok_login(webview: tauri::Webview) -> Result<Option<String>, String> {
+async fn start_grok_login(webview: tauri::Webview, without_code: bool) -> Result<serde_json::Value, String> {
   if webview.label() != "manager" {
     return Err("仅账号管理页可以检查 Grok".to_string());
   }
   #[cfg(desktop)]
-  return tauri::async_runtime::spawn_blocking(grok_cli::start_login)
-    .await
-    .map_err(|e| e.to_string())?;
+  {
+    let login = tauri::async_runtime::spawn_blocking(move || grok_cli::start_login(without_code))
+      .await
+      .map_err(|e| e.to_string())??;
+    serde_json::to_value(login).map_err(|e| e.to_string())
+  }
   #[cfg(not(desktop))]
-  Err("手机上还不能加 Grok".to_string())
+  {
+    let _ = without_code;
+    Err("手机上还不能加 Grok".to_string())
+  }
 }
 
 #[tauri::command]

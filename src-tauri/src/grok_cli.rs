@@ -308,9 +308,25 @@ fn find_device_code(text: &str) -> Option<String> {
     .map(str::to_string)
 }
 
-/// 让官方程序打开浏览器登录，返回网页上可能要核对的代码。
-/// 登录存在一桌自己的文件夹里，不动用户别处的 Grok
-pub fn start_login() -> Result<Option<String>, String> {
+/// 官方程序打印的登录网址，给用户自己换个浏览器打开用。它也不写进日志
+fn find_login_url(text: &str) -> Option<String> {
+  text
+    .split(|c: char| c.is_whitespace() || c.is_control())
+    .find(|word| word.starts_with("https://") || word.starts_with("http://127.0.0.1:"))
+    .map(str::to_string)
+}
+
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GrokLogin {
+  /// 网页可能要核对的代码。没有代码的那种登录，要在这台电脑上打开网页
+  pub code: Option<String>,
+  pub url: Option<String>,
+}
+
+/// 让官方程序打开浏览器登录。登录存在一桌自己的文件夹里，不动用户别处的 Grok。
+/// without_code：网页登录完直接跳回这台电脑，不用填代码
+pub fn start_login(without_code: bool) -> Result<GrokLogin, String> {
   let program = find_grok().ok_or_else(|| ERR_NOT_INSTALLED.to_string())?;
   let dir = prepare_work_dir()?;
   if !version_is_checked(&run_short(&program, &dir, &["--version"])?) {
@@ -319,8 +335,12 @@ pub fn start_login() -> Result<Option<String>, String> {
   let mut slot = LOGIN.lock().unwrap_or_else(|e| e.into_inner());
   // 上一次没登完的先关掉
   *slot = None;
-  let mut child = command(&program, &dir)
-    .arg("login")
+  let mut login = command(&program, &dir);
+  login.arg("login");
+  if without_code {
+    login.arg("--oauth");
+  }
+  let mut child = login
     .spawn()
     .map_err(|e| format!("Grok 打不开: {e}"))?;
   let stderr = collect_stderr(&mut child);
@@ -340,14 +360,16 @@ pub fn start_login() -> Result<Option<String>, String> {
     });
   }
   let read = |buf: &Mutex<String>| buf.lock().unwrap_or_else(|e| e.into_inner()).clone();
-  let code = || find_device_code(&read(&printed)).or_else(|| find_device_code(&read(&stderr)));
+  let find = |pick: fn(&str) -> Option<String>| pick(&read(&printed)).or_else(|| pick(&read(&stderr)));
+  let code = || if without_code { None } else { find(find_device_code) };
+  let opened = || if without_code { find(find_login_url).is_some() } else { code().is_some() };
   let pid = child.id();
   let mut guard = KillOnDrop(child);
   let deadline = Instant::now() + Duration::from_secs(5);
-  while Instant::now() < deadline && code().is_none() {
+  while Instant::now() < deadline && !opened() {
     if let Ok(Some(exit)) = guard.0.try_wait() {
       if exit.success() {
-        return Ok(None);
+        return Ok(GrokLogin::default());
       }
       std::thread::sleep(Duration::from_millis(100));
       return Err(explain_error(&read(&stderr)));
@@ -363,7 +385,10 @@ pub fn start_login() -> Result<Option<String>, String> {
       *slot = None;
     }
   });
-  Ok(code())
+  Ok(GrokLogin {
+    code: code(),
+    url: find(find_login_url),
+  })
 }
 
 // ---------- 一次回答 ----------
@@ -610,6 +635,16 @@ mod tests {
     let text = "Open https://accounts.x.ai/device?user_code=QX7P-2MKD\nand confirm this code: QX7P-2MKD\n";
     assert_eq!(find_device_code(text).as_deref(), Some("QX7P-2MKD"));
     assert_eq!(find_device_code("Waiting for sign-in on 2026-12-23 at auth.x.ai"), None);
+  }
+
+  #[test]
+  fn login_url_is_picked_out_of_the_login_text() {
+    let text = "\nTo sign in, open this URL in your browser:\n\n  https://accounts.x.ai/oauth2/device?user_code=QX7P-2MKD\n\nConfirm this code";
+    assert_eq!(
+      find_login_url(text).as_deref(),
+      Some("https://accounts.x.ai/oauth2/device?user_code=QX7P-2MKD")
+    );
+    assert_eq!(find_login_url("Signing in with x.ai...\nhttp://example.com/"), None);
   }
 
   #[test]

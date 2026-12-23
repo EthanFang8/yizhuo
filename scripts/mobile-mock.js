@@ -45,6 +45,16 @@ if(location.hash==="#team"){ // 一轮答完：12 个 Muse，再加 ChatGPT 和�
   M("r4","assistant",team[4],"资料号","两个都行，要看你想涨粉还是想卖课，这个得你定。",{task:{userMsgId:"r1",kind:"a2a_relay"}})],team)];
  S.promptTemplates=[{id:"p1",shortcut:"say-1",title:"每人一句话",content:"每人一句话，先说结论。"},{id:"p2",shortcut:"say-2",title:"别重复",content:"别重复别人说过的，只说不一样的地方。"}];
  S.activeGroupId=location.search.includes("windows")?"g1":null}
+// 群里互传图片和文件
+const PIC="data:image/svg+xml;utf8,"+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="480" height="320"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="#ff8a4c"/><stop offset="1" stop-color="#ff4d8d"/></linearGradient></defs><rect width="480" height="320" fill="url(#g)"/><circle cx="360" cy="90" r="46" fill="#ffe27a"/><path d="M0 320 160 150 270 250 350 180 480 320Z" fill="#7a2f8f"/></svg>');
+if(location.hash==="#media"){
+ const pic={kind:"image",url:PIC,mimeType:"image/png",name:"宜兰海报.png",localPath:"pic.png",sizeBytes:182000};
+ const doc={kind:"document",url:"",mimeType:"application/vnd.openxmlformats-officedocument.wordprocessingml.document",name:"两天行程.docx",localPath:"plan.docx",textPreview:"第一天：上午坐火车，下午逛传艺中心\n第二天：礁溪泡脚",sizeBytes:36000};
+ S.groupChats=[g("g1","周末去哪玩",[M("b1","user",null,"","@小豆 画张宜兰的海报，@工作号 写个行程",{targets:[k("xiaodou","x1"),k("muse","m1")]}),
+  M("b2","assistant",k("xiaodou","x1"),"小豆","",{task:{userMsgId:"b1",kind:"reply"},media:[pic]}),
+  M("b3","assistant",k("muse","m1"),"工作号","行程写好了，在文件里。",{task:{userMsgId:"b1",kind:"reply"},media:[doc]}),
+  M("b4","user",null,"","照这张图配一段文案",{replyToId:"b2",targets:[k("muse","m1")],media:[doc,pic]})],mem)];
+ S.activeGroupId=location.search.includes("windows")?"g1":null}
 const upd={currentVersion:"0.1.4",latestVersion:"0.1.5",hasUpdate:true,releaseNotes:"",pubDate:null,downloadUrl:"https://x",sha256:"x",filename:"a.exe",size:9000000,releasePageUrl:"https://x",channel:"public"};
 let cb=0;
 const inv=async(c,a={})=>{window.__calls.push(c);
@@ -61,6 +71,9 @@ const inv=async(c,a={})=>{window.__calls.push(c);
  if(c==="select_group_chat"||c==="select_group"||c==="set_active_group"||c==="switch_group_chat"){S.activeGroupId=a.groupId;S.activeAccount=null}
  if(/^get_(sponsors|special_thanks|my_wins|current_lottery)$/.test(c))return null;
  if(c==="get_claude_status")return location.hash==="#claude-ok"?{installed:true,loggedIn:true,metered:false,problem:null}:location.hash==="#claude-in"?{installed:true,loggedIn:false,metered:false,problem:null}:{installed:false,loggedIn:false,metered:false,problem:null};
+ if(c==="load_cached_media")return {cacheFile:a.cacheFile,mimeType:"image/svg+xml",dataBase64:btoa(decodeURIComponent(PIC.split(",").slice(1).join(","))),sizeBytes:900};
+ if(c==="get_grok_status")return {installed:true,loggedIn:false,wrongVersion:false,problem:null};
+ if(c==="start_grok_login")return a.withoutCode?{code:null,url:"https://auth.x.ai/oauth2/authorize?x=1"}:{code:"QX7P-2MKD",url:"https://accounts.x.ai/oauth2/device?user_code=QX7P-2MKD"};
  if(c==="get_im_channel_statuses"||/_(list|statuses|devices|adapters)$/.test(c))return [];
  if(/status|preview|scan/.test(c)||c.startsWith("get_")&&c!=="get_manager_state")return null;
  return structuredClone(S)};

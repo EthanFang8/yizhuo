@@ -2,7 +2,8 @@
 // 用官方原版命令行 Grok，只把它要连的地址指到本机，由这里冒充 Grok 的服务器，所以不耗额度。
 // 用法：node scripts/grok-e2e.mjs <yizhuo.exe>
 import { execFileSync, execSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createSign, generateKeyPairSync } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -85,6 +86,30 @@ const api = createServer((req, res) => {
   });
 });
 await new Promise((ok, fail) => api.once("error", fail).listen(API_PORT, "127.0.0.1", ok));
+
+// 冒充 x.ai 的登录网页，给「换一种方式登录」用：打开就当作登录好了，马上跳回来
+const AUTH = "http://127.0.0.1:8933";
+const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+let nonce = "";
+const auth = createServer((req, res) => {
+  const url = new URL(req.url, AUTH);
+  const json = (o) => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(o)); };
+  if (url.pathname === "/authorize") {
+    nonce = url.searchParams.get("nonce");
+    res.writeHead(302, { location: `${url.searchParams.get("redirect_uri")}?code=ok&state=${url.searchParams.get("state")}` });
+    return res.end();
+  }
+  if (url.pathname === "/token") {
+    const now = Math.floor(Date.now() / 1000);
+    const body = `${b64({ alg: "RS256", kid: "k", typ: "JWT" })}.${b64({ sub: "u1", iss: AUTH, aud: "yizhuo-test", iat: now, exp: now + 3600, nonce, email: "test@example.com" })}`;
+    const token = `${body}.${createSign("RSA-SHA256").update(body).sign(privateKey, "base64url")}`;
+    return json({ access_token: token, refresh_token: "r", id_token: token, token_type: "Bearer", expires_in: 3600 });
+  }
+  if (url.pathname === "/jwks") return json({ keys: [{ ...publicKey.export({ format: "jwk" }), kid: "k", alg: "RS256", use: "sig" }] });
+  json({ issuer: AUTH, authorization_endpoint: `${AUTH}/authorize`, token_endpoint: `${AUTH}/token`, jwks_uri: `${AUTH}/jwks`, response_types_supported: ["code"], subject_types_supported: ["public"], id_token_signing_alg_values_supported: ["RS256"], code_challenge_methods_supported: ["S256"] });
+});
+await new Promise((ok, fail) => auth.once("error", fail).listen(8933, "127.0.0.1", ok));
 
 const ps = (cmd) => execFileSync("powershell", ["-NoProfile", "-Command", cmd], { encoding: "utf8" }).trim();
 const grokRunning = () => ps("(Get-Process grok -ErrorAction SilentlyContinue).Path -join ';'; exit 0").split(";").filter(Boolean);
@@ -200,7 +225,32 @@ try {
   console.log("打开的浏览器窗口：", ps("(Get-Process msedge,chrome,firefox -ErrorAction SilentlyContinue | Where-Object MainWindowTitle | ForEach-Object MainWindowTitle) -join ' | '; exit 0"));
   const code = await ui.text(".lite-claude-card .lite-steps .lite-cmd code");
   check(/^[A-Z0-9]{3,5}-[A-Z0-9]{3,5}$/.test(code), "网页要核对的代码写在窗口里");
+  const loginUrl = await ui.js(`document.querySelector(".lite-login-ops [data-lite-copy]")?.dataset.liteCopy ?? ""`);
+  check(loginUrl.startsWith("https://") && new URL(loginUrl).hostname.endsWith("x.ai"), `卡住时能复制网址（${new URL(loginUrl).hostname}${loginUrl.includes(code) ? "，网址里带着代码" : ""}）`);
   await ui.shot("grok-3-waiting");
+
+  // 换一种方式：先看真的 x.ai 会不会给出不用填代码的网址，再用冒充的登录网页走完
+  await ui.click('[data-lite-grok-login="direct"]');
+  const direct = () => ui.js(`document.querySelector('[data-lite-grok-login="code"]') ? document.querySelector(".lite-login-ops [data-lite-copy]").dataset.liteCopy : ""`);
+  const real = await until(async () => (await direct()) || (await ui.text("#modal-error-box")), "换一种方式", 60);
+  check(real.startsWith("https://") && real.includes("redirect_uri=http%3A%2F%2F127.0.0.1"), `换一种方式：真的登录网址会跳回这台电脑（${real.split("?")[0]}）`);
+  check((await ui.text(".lite-claude-card .lite-steps .lite-cmd code")) === "", "换了以后不再写代码");
+  await ui.shot("grok-3b-other-way");
+  await ui.click('[data-lite-grok-login="code"]');
+  await until(() => ui.js(`Boolean(document.querySelector('[data-lite-grok-login="direct"]:not(:disabled)'))`), "换回填代码的方式", 60);
+  check(true, "能换回填代码的方式");
+  const grokHome = join(appGrok, "home", ".grok");
+  writeFileSync(join(grokHome, "config.toml"), `[auth.oauth2]\nissuer = "${AUTH}"\nclient_id = "yizhuo-test"\n`);
+  await ui.click('[data-lite-grok-login="direct"]');
+  await sleep(6000);
+  if (!nonce) {
+    const page = await until(async () => { const u = await direct(); return u.startsWith(AUTH) && u; }, "冒充的登录网址", 40);
+    console.log("浏览器没自己打开，由脚本打开：", (await fetch(page)).status);
+  }
+  await modalText(ui, "可以用了", 60);
+  check(readFileSync(join(grokHome, "auth.json"), "utf8").includes(AUTH), "不填代码也能登录好，窗口自己变成可以用了");
+  rmSync(join(grokHome, "auth.json"), { force: true });
+  rmSync(join(grokHome, "config.toml"), { force: true });
 
   // 3. 登录好以后窗口自己变，不用再点
   const seed = spawnSync(grokExe, ["-p", "hi", "--tools", "todo_write"], {
@@ -301,6 +351,5 @@ ps(`Remove-Item -Path '${POLICY}' -Recurse -Force`);
 ps("Get-Process grok -ErrorAction SilentlyContinue | Stop-Process -Force; exit 0");
 for (const path of [".claude", ".cursor", ".codex", ".agents", ".claude.json", ".grok"]) rmSync(join(home, path), { recursive: true, force: true });
 for (const path of [secretFile, hookFile, appGrok]) rmSync(path, { recursive: true, force: true });
-api.closeAllConnections();
-api.close();
+for (const s of [api, auth]) { s.closeAllConnections(); s.close(); }
 process.exit(failed ? 1 : 0);

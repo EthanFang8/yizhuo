@@ -1,28 +1,26 @@
 **这一版改了什么**
 
-- 一轮答完后，输入框上方会出现「总结」。点一下，请一个成员把大家的回答收成几句，只耗它一个的额度，可以换人。
-- 加了「常用话」：常发的话存起来，点一下填进输入框，不会直接发。
-- 加文件时会写明谁收不到。谁都收不到的大文件不让加。
-- 群里发长文档，ChatGPT、小豆和 Claude 以前只看得到前 1500 字，现在能看到更多，每份最多约 3.6 万字。
-- 群里可以加 Grok 了（测试）。要先在电脑上装官方的命令行版 Grok，用你自己的 Grok 账号登录。官方可能要会员才能用，以官方说明为准。软件里点左上角的 `+`，选「加 Grok（测试）」，照着做就行。它现在只能聊天，看不了图片，只支持官方 1.0 版，手机上没有。还没用真账号试过，Mac 上也没试过。
-- 设置里加了「Muse 要权限时自动同意」，默认关着。打开后，有「始终允许」就选它，没有才允许一次。删除、付钱、退出登录、密码这类照样等你点。「始终允许」记在 Muse 那边，关掉开关不会撤回。
-- 界面更清爽了：答完的人不再占一行，设置里不常用的收进「更多」，看不懂的话换成了大白话。
-- 修了 Windows 上的安装毛病：以前一桌的安装文件夹可能和别的软件共用，选「先卸载」会把那个软件卸掉。现在一桌会自己搬到单独的文件夹，不碰别的软件，账号和聊天都还在。
+- 群里的图片和文件能互相传了。引用一条带图片或文件的消息再 `@` 别人，或者直接说「把工作号的图改一下」，图片和文件会一起带过去。
+- 图片和文件下面多了「转发」：点一下放进输入框，再 `@` 要给谁。
+- 只有图片、没有字的消息，现在也能引用。
+- 小豆画的图、做的视频会同步到群里。生成得慢没等到的，点那条消息的同步按钮再取一次。
+- Grok 登录不容易卡住了：网页说验证不了时，可以点「复制网址」换个浏览器或在手机上打开，也可以点「换一种方式登录」，不用填代码。
+
+各家能看到的不一样：Muse 图片和文件都收得到，Claude 看图片和文档，ChatGPT、小豆和 Grok 只看得到文档里的字。
 
 **English**
 
-- When a round of answers is done, "Sum up" appears above the input box. One member you choose sums up everyone's answers, using only its own quota.
-- "Saved lines": keep lines you often send and click to fill them in. They aren't sent until you send them.
-- When you add a file, Yizhuo tells you which members won't get it. Files too large for everyone can't be added.
-- ChatGPT, Xiaodou and Claude used to see only the first 1,500 characters of a long document in a group. They now see up to about 36,000 per document.
-- You can add Grok to a group (test). First install the official Grok command line on your computer and sign in with your own Grok account. xAI may require a paid plan; see the official page. Click `+` at the top left, choose "Add Grok (test)" and follow the steps. It can only chat, can't see images, works only with official version 1.0, and isn't on phones. It hasn't been tried with a real account or on a Mac yet.
-- New setting, off by default: "Approve Muse permission requests automatically". It picks "Always allow" when offered, otherwise allows once. Deleting, paying, signing out and passwords still wait for you. Muse remembers "Always allow", so turning the setting off doesn't undo it.
-- A cleaner look: members who have finished no longer take up a line, rarely used settings are under "More", and the wording is simpler.
-- Fixed a Windows installer problem: Yizhuo could share its folder with another app, and choosing "Uninstall before installing" removed that app. Yizhuo now moves to its own folder and leaves other apps alone. Your accounts and chats stay.
+- Pictures and files can now travel between members of a group. Quote a message that has a picture or file and `@` someone, or just mention whose picture you mean, and it goes along.
+- "Forward" under pictures and files: click it to add the file to the message box, then `@` who should get it.
+- Messages with only a picture can now be quoted.
+- Pictures and videos made by Xiaodou now show up in the group. If one took too long, click the sync button on that message to fetch it.
+- Signing in to Grok gets stuck less often. If the page can't verify the request, click "Copy link" and open it in another browser or on your phone, or click "Sign in another way", which needs no code.
+
+Members see different things: Muse gets pictures and files, Claude sees pictures and documents, and ChatGPT, Xiaodou and Grok only see the text in documents.
 
 **怎么装**
 
-1. 下载下面的 `yizhuo_0.1.8_x64-setup.exe`，双击安装。已经装了 0.1.4 或更新的，点右上角的「有新版」就能更新，账号和聊天都会保留。
+1. 下载下面的 `yizhuo_0.1.9_x64-setup.exe`，双击安装。已经装了 0.1.4 或更新的，点右上角的「有新版」就能更新，账号和聊天都会保留。
 2. 安装包没有代码签名，Windows 可能会弹出提醒。文件的校验值在 `SHA256.txt` 里。
 3. 打开后点左上角的 `+` 加账号，再建一个群。
 

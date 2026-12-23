@@ -126,6 +126,26 @@ await step("useful", async () => {
   await useful("18-pc", () => open("?windows=1#team", "light", ".group-chat-stage"));
   await open("?windows=1#team", "dark", ".group-chat-stage"); await go("19-pc-dark", '[data-lite-panel="phrases"]');
 });
+// 群里的图片和文件转给别人；Grok 登录卡住时的办法。手机一遍，电脑一遍
+const same = (what, got, want) => { console.log(what, "：", got); if (got !== want) { bad++; console.log("不对，应该是", want); } };
+const media = async (n) => {
+  await grab(`${n}-1-media`);
+  await go(`${n}-2-forward`, '[data-lite-forward="cache:plan.docx"]', '[data-lite-forward="cache:pic.png"]', '[data-lite-forward="cache:pic.png"]');
+  same("输入框里的附件", await js(`document.querySelectorAll("[data-remove-group-attach-idx]").length`), 2);
+  await go(`${n}-3-quote`, '[data-quote-group-msg-id="b2"]');
+  same("引用只有图的消息", await js(`document.querySelector(".group-quote-bar-text")?.innerText`), "引用 小豆：[图片] 宜兰海报.png");
+};
+await step("media", async () => {
+  await open("#media"); await js(`document.querySelector('[data-select-group-id="g1"]').click()`); await sleep(500); await media("27-phone");
+  await send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  await send("Emulation.setDeviceMetricsOverride", { width: 1180, height: 760, deviceScaleFactor: 1.5, mobile: false });
+  await open("?windows=1#media", "light", ".group-chat-stage"); await media("28-pc");
+  await open("?windows=1#media", "dark", ".group-chat-stage"); await grab("28-pc-4-dark");
+  await open("?windows=1#media", "light", ".group-chat-stage");
+  await go("29-grok-1-login", "#desktop-quick-plus-btn", ".wx-plus-item[data-lite-open-grok]", "#lite-grok-login-btn");
+  await go("29-grok-2-other-way", '[data-lite-grok-login="direct"]');
+  same("换一种方式后不再写代码", await js(`document.querySelectorAll(".lite-claude-card .lite-cmd code").length`), 0);
+});
 // 电脑版：正在答的群、新话题的确认、四页设置、账号设置
 await step("pc", async () => {
   await send("Emulation.setTouchEmulationEnabled", { enabled: false });

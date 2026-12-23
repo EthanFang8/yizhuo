@@ -377,6 +377,110 @@ mod tests {
     let _ = std::fs::remove_dir_all(&temp_dir);
   }
 
+  #[tokio::test]
+  async fn pictures_and_files_go_along_to_the_next_member() {
+    let temp_dir = std::env::temp_dir().join(format!("yizhuo-forward-{}", Uuid::new_v4()));
+    let cache = temp_dir.join("media_cache");
+    std::fs::create_dir_all(&cache).unwrap();
+    std::fs::write(cache.join("pic.png"), b"\x89PNG\r\n\x1a\n....").unwrap();
+    std::fs::write(cache.join("plan.md"), "行程".repeat(2_000)).unwrap();
+    let mgr = SessionManager::new(temp_dir.clone());
+    let mut keys = Vec::new();
+    for name in ["画图号", "写字号"] {
+      let kind = ExternalAgentKind::OpenaiApi;
+      let url = "https://api.example.com/v1".to_string();
+      mgr
+        .upsert_external_agent(None, kind, name.to_string(), url, "k".into(), "m".into(), String::new(), Vec::new(), None, None, None, None)
+        .await
+        .unwrap();
+      let snap = mgr.get_snapshot().await;
+      keys.push(snap.external_agents.iter().find(|e| e.name == name).unwrap().account_key());
+    }
+    let mut drawn = message("a1", Some(&keys[0]), "", Some("u1"));
+    drawn.media = vec![GroupMediaAttachment {
+      kind: "image".to_string(),
+      url: String::new(),
+      mime_type: Some("image/png".to_string()),
+      name: Some("海报.png".to_string()),
+      local_path: Some("pic.png".to_string()),
+      text_preview: None,
+      size_bytes: Some(12),
+      sync_blob_sha256: None,
+    }];
+    let mut quoting = message("u2", None, "@写字号 配一段文案", None);
+    quoting.reply_to_id = Some("a1".to_string());
+    // 转发：输入框里带的是已经存在这台电脑上的文件
+    let forwarded = |text: Option<String>| crate::protocol_client::DirectUploadAttachment {
+      name: "行程.md".to_string(),
+      mime_type: "text/markdown".to_string(),
+      data_base64: String::new(),
+      size: 12_000,
+      local_path: Some("cache:plan.md".to_string()),
+      extracted_text: text,
+    };
+    let mut forwarding = message("u4", None, "@写字号 看看这个", None);
+    forwarding.media =
+      SessionManager::cache_user_upload_attachments(&temp_dir, &[forwarded(Some("行程".repeat(2_000)))]).unwrap();
+    assert_eq!(forwarding.media[0].local_path.as_deref(), Some("plan.md"));
+    let mut escape = forwarded(None);
+    escape.local_path = Some("cache:../accounts.json".to_string());
+    assert!(SessionManager::cache_user_upload_attachments(&temp_dir, &[escape]).is_err());
+    let group = GroupChatRecord {
+      id: "g".to_string(),
+      name: "群".to_string(),
+      members: keys.clone(),
+      created_at_ms: 1,
+      messages: vec![
+        message("u1", None, "@画图号 画张海报", None),
+        drawn,
+        quoting,
+        message("a2", Some(&keys[1]), "", Some("u2")),
+        message("u3", None, "@写字号 看一下画图号的海报", None),
+        message("a3", Some(&keys[1]), "", Some("u3")),
+        forwarding,
+        message("a4", Some(&keys[1]), "", Some("u4")),
+        message("u5", None, "@写字号 今天几号", None),
+        message("a5", Some(&keys[1]), "", Some("u5")),
+      ],
+      shared_context: String::new(),
+      shared_skills: Vec::new(),
+      member_roles: Vec::new(),
+      workflow_mode: GroupWorkflowMode::A2aRelay,
+      max_relay_hops: 2,
+      commander: None,
+      thread_bindings: Vec::new(),
+      cross_member_context: true,
+      allow_relay_return: true,
+      max_revisits_per_member: 3,
+      task_cards: Vec::new(),
+      relay_templates: Vec::new(),
+      automation: Default::default(),
+    };
+    mgr.inner.lock().await.store.group_chats.push(group);
+
+    let names = |list: &[(crate::protocol_client::DirectUploadAttachment, std::path::PathBuf)]| {
+      list.iter().map(|(a, _)| a.name.clone()).collect::<Vec<_>>()
+    };
+    let quoted = mgr.load_turn_attachments_for_msg("g", "a2", "u2", 0, true).await;
+    assert_eq!(names(&quoted), ["海报.png"], "引用一张图，图跟着过去");
+    assert!(!quoted[0].0.data_base64.is_empty());
+    let named = mgr.load_turn_attachments_for_msg("g", "a3", "u3", 0, true).await;
+    assert_eq!(names(&named), ["海报.png"], "提到谁，谁最近那张图跟着过去");
+    let mut sent = mgr.load_turn_attachments_for_msg("g", "a4", "u4", 0, false).await;
+    assert_eq!(names(&sent), ["行程.md"], "转发的文件只带这一个");
+    SessionManager::restore_full_text(&mut sent[0].0);
+    assert!(sent[0].0.extracted_text.as_deref().unwrap().chars().count() >= 4_000, "长文档带全文");
+    let plain = mgr.load_turn_attachments_for_msg("g", "a5", "u5", 0, true).await;
+    assert!(plain.is_empty(), "没引用也没提到，就不带");
+
+    let (_, _, prompt, _, _) = mgr
+      .build_turn_prompt_for_member("g", &keys[1], 0, "a2", "u2", "@写字号 配一段文案", None, 0)
+      .await
+      .unwrap();
+    assert!(prompt.contains("海报.png"), "引用只有图的消息，也说明引用了什么");
+    let _ = std::fs::remove_dir_all(&temp_dir);
+  }
+
   #[test]
   fn long_documents_keep_their_full_text() {
     use base64::Engine as _;
