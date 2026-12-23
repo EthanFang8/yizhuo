@@ -9,23 +9,33 @@ concurrency:
   group: tmp-quick
   cancel-in-progress: true
 jobs:
-  ui:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
+  install:
+    runs-on: windows-2025
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        ref: [now]
+        old: [public, self-use]
+        how: [手动装, 软件里更新]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SHOT_DIR: shots
     steps:
       - uses: actions/checkout@v7
-        with: { persist-credentials: false, fetch-depth: 0 }
+        with: { persist-credentials: false }
       - uses: actions/setup-node@v6
-        with: { node-version: 22, cache: npm }
-      - if: matrix.ref != 'now'
-        run: git checkout f4ba871 -- src index.html
-      - run: npm ci && npm run build
-      - run: sudo apt-get install -y fonts-noto-cjk >/dev/null
-      - run: node scripts/mobile-screens.mjs
-        continue-on-error: ${{ matrix.ref != 'now' }}
+        with: { node-version: 22 }
+      - run: gh run download 51274781291 -R ${{ github.repository }} -n yizhuo-windows -D new
+      - shell: pwsh
+        run: |
+          New-Item -ItemType Directory shots,old,diehao | Out-Null
+          if ("${{ matrix.old }}" -eq "public") { gh release download v0.1.7 -R $env:GITHUB_REPOSITORY --pattern "*x64-setup.exe" --dir old }
+          else { gh release download self-use-latest -R $env:GITHUB_REPOSITORY --pattern "*0.1.7*setup.exe" --dir old }
+          gh release download -R ldjx7/multi-agent-account-manager --pattern "*setup.exe" --dir diehao
+          Get-ChildItem old,diehao,new | Select-Object Name,Length | Out-String
+          $env:HOW = "${{ matrix.how }}"
+          if ("${{ matrix.old }}/${{ matrix.how }}" -ne "public/手动装") { $env:SKIP_BASICS = "1" }
+          node scripts/install-e2e.mjs (Resolve-Path new/*setup.exe) (Get-ChildItem diehao/*.exe | Select-Object -First 1).FullName (Get-ChildItem old/*.exe | Select-Object -First 1).FullName
       - if: always()
-        run: for f in shots/*.jpg; do echo "IMGSTART:$f"; base64 -w 4000 "$f" | sed "s/^/IMG:/"; done
+        shell: bash
+        run: for f in shots/*.png; do [ -f "$f" ] || continue; echo "IMGSTART:$f"; base64 -w 4000 "$f" | sed "s/^/IMG:/"; done
