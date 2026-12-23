@@ -39,7 +39,7 @@ jobs:
       - shell: pwsh
         run: |
           New-Item -ItemType Directory shots,old,diehao | Out-Null
-          gh release download v0.1.8 -R $env:GITHUB_REPOSITORY --pattern "*x64-setup.exe" --dir old
+          gh release download v0.1.7 -R $env:GITHUB_REPOSITORY --pattern "*x64-setup.exe" --dir old
           gh release download -R ldjx7/multi-agent-account-manager --pattern "*setup.exe" --dir diehao
           Get-ChildItem old,diehao,new | Select-Object Name,Length | Out-String
           $env:HOW = "${{ matrix.how }}"
