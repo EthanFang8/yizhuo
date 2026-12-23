@@ -15,7 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         ver: [old, new]
-        copy: [1, 2, 3, 4, 5, 6, 7, 8, 9]
+        copy: [1, 2]
     env:
       ANDROID_AVD_HOME: /home/runner/.android/avd
       GH_TOKEN: ${{ github.token }}
@@ -42,9 +42,26 @@ jobs:
           done
           tail -40 emu.log; exit 1
       - run: sudo apt-get update -qq && sudo apt-get install -y imagemagick >/dev/null
-      - run: node scripts/mobile-android-e2e.mjs
-      - if: failure()
+      - name: Recreate the window, then press back
         run: |
-          adb logcat -b crash -d | tail -120 | cut -c1-260
-          adb root >/dev/null; sleep 3
-          for f in $(adb shell ls /data/tombstones | tr -d '\r' | grep -v pb); do echo "TOMB $f"; adb shell cat /data/tombstones/$f | head -70 | cut -c1-260; done
+          P=com.ethanfang.yizhuo
+          adb root >/dev/null || true; sleep 4; adb wait-for-device
+          adb install -r $(ls apk/*x86_64*) >/dev/null
+          pages() { adb forward --remove-all; adb forward tcp:9444 localabstract:webview_devtools_remote_$1 >/dev/null; curl -s -m 5 http://127.0.0.1:9444/json | grep -c tauri.localhost || true; }
+          for how in none font density locale none font density locale; do
+            adb shell rm -f '/data/tombstones/*' || true; adb logcat -b all -c || true
+            adb shell am start -n $P/.MainActivity >/dev/null; sleep 12
+            p1=$(adb shell pidof $P || true); a=$(pages "$p1")
+            case $how in
+              font) adb shell settings put system font_scale 1.15;;
+              density) adb shell wm density 400;;
+              locale) adb shell "setprop persist.sys.locale fr-FR; am broadcast -a android.intent.action.LOCALE_CHANGED >/dev/null; settings put system system_locales fr-FR";;
+            esac
+            sleep 6; p2=$(adb shell pidof $P || true); b=$(pages "$p2")
+            adb shell input keyevent 4; sleep 5
+            p3=$(adb shell pidof $P || true)
+            echo "::notice title=recreate::${{ matrix.ver }} $how 页面 $a→$b 进程 $p1→$p2→$p3 $(adb logcat -b crash -d | grep -oE 'Fatal signal [0-9]+ \([A-Z]+\)|FATAL EXCEPTION' | sort | uniq -c | tr '\n' ' ')"
+            adb logcat -b crash -d | grep -E "Abort message|Fatal|backtrace|#[0-9]+ pc" | cut -c1-230 | head -30
+            adb logcat -d -v brief | grep -iE "RustStdout|panicked" | cut -c1-300 | tail -15
+            adb shell am force-stop $P; adb shell settings put system font_scale 1.0; adb shell wm density reset; sleep 3
+          done
