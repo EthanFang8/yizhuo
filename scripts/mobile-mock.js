@@ -1,4 +1,4 @@
-localStorage.setItem("maam_language","zh-CN");
+localStorage.setItem("maam_language", new URLSearchParams(location.search).get("lang") || "zh-CN");
 // 只给 mobile-screens.mjs 用：在普通浏览器里假装手机后端，里面都是编的数据。
 window.__calls=[];
 const P=(id,name,s)=>({id,name,shortName:s,enabled:true,statusText:"已启用",entryUrl:"https://x",homepageUrl:"https://x",callbackOrigins:[],verifiedMethods:[]});

@@ -2307,7 +2307,7 @@ export const english = {
   "最多派几轮": "Rounds, at most",
   "最多接几次": "Handoffs, at most",
   "带队的也会派活给 {0}，用的是你自己的额度": "The leader may hand work to {0} too, which uses your own plan",
-  "{0} 要 @ 才答，用的是你自己的额度": "{0} only answers when you @ it, and uses your own plan",
+  "{0} 要 @ 才答，用的是你自己的额度": "{0} only answer when you @ them, on your own plan",
   "不管选哪种，@ 了谁就先问谁": "Whichever you pick, anyone you @ is asked first",
   "没 @ 人的时候，大家怎么聊": "When you don't @ anyone, how should they chat?",
   "点评": "Review",

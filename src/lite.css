@@ -289,3 +289,8 @@ body.lite-sorting [data-lite-sort]:not(.lite-dragging) { transition: transform 0
 .lite-welcome-add .lite-welcome-plogo { width: 34px; height: 34px; }
 /* 窗口窄时，输入框里的提示不折行 */
 .group-chat-input::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lite-welcome .stage-card, .lite-welcome { max-width: 680px; }
+.lite-welcome-add .avatar { font-size: 16px; border-radius: 10px; }
+/* 窄的地方，出错提示和按钮各占一行，字不会被挤成一竖条 */
+.group-auth-card, .group-error-box { flex-wrap: wrap; }
+.group-auth-card > span, .group-error-box > span { flex: 1 1 190px; }

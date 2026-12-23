@@ -14,15 +14,15 @@
 **English**
 
 - A "···" button in every chat: pin, search, export and clear. In groups you can also see members, rename, change who's in, or delete the group. Accounts are not affected.
-- Four ways for a group to talk: everyone answers, answer then review, one after another, or one leads. Switch with the small button above the message box. New groups start with everyone answering; existing groups stay as they were.
-- Group notice: write it once and every answer takes it into account.
+- Four ways for a group to talk: all at once, take turns, pass it on, or one leads. Switch with the small button above the message box. New groups start with "All at once"; existing groups stay as they were.
+- Pinned note: write it once and every answer takes it into account.
 - Pictures and files: everything shared in a group in one place, to save or forward.
 - Sort your chat list by dragging a row (long-press on a phone). Right-click a row, or tap "···" on a phone, to pin, rename or remove it.
 - Search chats and past messages from the top of the list, and jump to the one you want.
 - Save good answers as notes, and find them from the notes button at the top of the list.
 - Fixed: blank Xiaodou avatar; a crash on Android after changing font or display size and pressing back.
 
-"Everyone answers" and "answer then review" use quota on several accounts at once. Claude and Grok still answer only when you `@` them, unless one leads the group or the leader hands them work.
+"All at once" and "Take turns" use quota on several accounts at once. Claude and Grok still answer only when you `@` them, unless one leads the group or the leader hands them work.
 
 **怎么装**
 

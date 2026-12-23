@@ -18757,7 +18757,7 @@ function renderRightStage(state: ManagerSnapshot, provider: ProviderInfo): strin
   }
 
   const mine = state.providers.filter((p) => p.enabled && isLiteProviderId(p.id));
-  const hasAccounts = state.accounts.some((a) => mine.some((p) => p.id === a.providerId));
+  const hasAccounts = state.accounts.some((a) => mine.some((p) => p.id === a.providerId)) || liteCliAgents(state).length > 0;
   const needGroup = hasAccounts && state.groupChats.length === 0;
   return `
     <main class="right-placeholder">
@@ -18771,7 +18771,9 @@ function renderRightStage(state: ManagerSnapshot, provider: ProviderInfo): strin
               ? `<button class="btn primary" data-desktop-quick-action="create-group" type="button">${tHtml("建一个群")}</button>`
               : mine
                   .map((p) => `<button class="lite-welcome-add" data-desktop-quick-add="${escapeHtml(p.id)}" type="button">${renderProviderLogo(p, "lite-welcome-plogo")}<span>${escapeHtml(liteProviderName(p))}</span></button>`)
-                  .join("")
+                  .join("") +
+                `<button class="lite-welcome-add" data-lite-open-claude="1" type="button"><div class="avatar lite-claude-avatar lite-welcome-plogo">C</div><span>Claude</span></button>
+                 <button class="lite-welcome-add" data-lite-open-grok="1" type="button"><div class="avatar lite-grok-avatar lite-welcome-plogo">G</div><span>Grok</span></button>`
           }
         </div>
       </div>
