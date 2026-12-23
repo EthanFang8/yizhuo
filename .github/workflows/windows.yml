@@ -40,6 +40,7 @@ jobs:
           done
 
   windows:
+    if: github.ref != 'refs/heads/claude/self-use-update-2oerku'
     runs-on: windows-2025
     timeout-minutes: 70
     env:
@@ -221,7 +222,6 @@ jobs:
 
   # 临时：从他手上可能装着的旧自用版，用真安装包更新一次
   tmp-from-old:
-    needs: windows
     runs-on: windows-2025
     timeout-minutes: 30
     permissions:
@@ -248,6 +248,8 @@ jobs:
         with:
           name: yizhuo-self-use
           path: new
+          run-id: 51235055338
+          github-token: ${{ github.token }}
       - name: Install the old one
         shell: pwsh
         run: |
