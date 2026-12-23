@@ -1,15 +1,11 @@
 // 在打包机上把「总结、常用话、谁收不到文件」在装好的软件里真点一遍。
 // 群里的成员是本机冒充的 API 成员，不登录任何账号，不耗额度。
 // 用法：node scripts/useful-e2e.mjs <yizhuo.exe>
-import { execFileSync, spawn } from "node:child_process";
-import { writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { check, closePolicy, has, open, q, stopApp, type, until } from "./app-e2e.mjs";
 
 const [appExe] = process.argv.slice(2);
-const shotDir = process.env.SHOT_DIR;
-const PORT = 9333;
 const API_PORT = 8932;
 
 const ANSWERS = {
@@ -40,83 +36,6 @@ const api = createServer((req, res) => {
 });
 await new Promise((ok, fail) => api.once("error", fail).listen(API_PORT, "127.0.0.1", ok));
 
-const ps = (cmd) => execFileSync("powershell", ["-NoProfile", "-Command", cmd], { encoding: "utf8" }).trim();
-const check = (ok, what) => {
-  if (!ok) throw new Error(`没通过：${what}`);
-  console.log(`::notice title=useful test::OK ${what}`);
-};
-async function until(fn, what, seconds = 60) {
-  const end = Date.now() + seconds * 1000;
-  for (;;) {
-    const v = await Promise.resolve().then(fn).catch(() => null);
-    if (v) return v;
-    if (Date.now() > end) throw new Error(`等不到：${what}`);
-    await sleep(400);
-  }
-}
-
-const POLICY = "HKLM:/SOFTWARE/Policies/Microsoft/Edge/WebView2/AdditionalBrowserArguments";
-ps(`New-Item -Path '${POLICY}' -Force | Out-Null; Set-ItemProperty -Path '${POLICY}' -Name 'yizhuo.exe' -Value '--remote-debugging-port=${PORT} --remote-allow-origins=*'`);
-const stopApp = async () => {
-  ps("Get-Process yizhuo -ErrorAction SilentlyContinue | Stop-Process -Force; exit 0");
-  await sleep(3000);
-};
-
-async function open(env = {}) {
-  spawn(appExe, [], { detached: true, stdio: "ignore", env: { ...process.env, ...env } }).unref();
-  const target = await until(async () => {
-    const list = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json();
-    return list.find((t) => t.type === "page" && t.url.includes("tauri.localhost"));
-  }, "主窗口");
-  const ws = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((ok, fail) => { ws.onopen = ok; ws.onerror = fail; });
-  let id = 0;
-  const waiting = new Map();
-  ws.onmessage = (m) => {
-    const msg = JSON.parse(m.data);
-    waiting.get(msg.id)?.(msg);
-    waiting.delete(msg.id);
-  };
-  const send = (method, params = {}) => new Promise((ok, fail) => {
-    const n = ++id;
-    const timer = setTimeout(() => fail(new Error(`${method} 没有回应`)), 40000);
-    waiting.set(n, (msg) => { clearTimeout(timer); ok(msg); });
-    ws.send(JSON.stringify({ id: n, method, params }));
-  });
-  const js = async (expression) => {
-    const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
-    if (r.result?.exceptionDetails) throw new Error(JSON.stringify(r.result.exceptionDetails).slice(0, 600));
-    return r.result?.result?.value;
-  };
-  const ui = {
-    js,
-    text: (sel) => js(`document.querySelector(${JSON.stringify(sel)})?.textContent?.trim() ?? ""`),
-    click: (sel) => until(() => js(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e || e.disabled) return false; e.click(); return true; })()`), `按钮 ${sel}`),
-    invoke: (cmd, args = {}) => js(`window.__TAURI_INTERNALS__.invoke(${JSON.stringify(cmd)}, ${JSON.stringify(args)})`),
-    shot: async (name) => {
-      if (!shotDir) return;
-      await sleep(600);
-      const r = await send("Page.captureScreenshot", { format: "png" }).catch(() => null);
-      if (r?.result?.data) writeFileSync(join(shotDir, `${name}.png`), Buffer.from(r.result.data, "base64"));
-      if (process.env.SHOT_LOG) {
-        const j = await send("Page.captureScreenshot", { format: "jpeg", quality: 55 }).catch(() => null);
-        for (const part of j?.result?.data?.match(/.{1,3000}/g) ?? []) console.log(`@@${name}@@${part}`);
-      }
-    },
-    close: () => ws.close(),
-  };
-  await until(() => js(`Boolean(document.querySelector("#settings-btn"))`), "主界面");
-  await js(`localStorage.setItem("maam_language", "zh-CN")`);
-  if ((await js("document.documentElement.lang")) !== "zh-CN") {
-    await js("location.reload()").catch(() => {});
-    await sleep(3000);
-    await until(() => js(`Boolean(document.querySelector("#settings-btn")) && document.documentElement.lang === "zh-CN"`), "中文界面");
-  }
-  return ui;
-}
-const q = JSON.stringify;
-const has = (ui, sel) => ui.js(`Boolean(document.querySelector(${q(sel)}))`);
-const type = (ui, sel, value) => until(() => ui.js(`(() => { const e = document.querySelector(${q(sel)}); if (!e) return false; e.focus(); e.value = ${q(value)}; e.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`), `输入框 ${sel}`);
 const INPUT = "#group-chat-input";
 const pickFile = (ui, name, mime, mb) => ui.js(`(() => {
   const e = document.querySelector("#group-file-input"), d = new DataTransfer();
@@ -127,7 +46,7 @@ const pickFile = (ui, name, mime, mb) => ui.js(`(() => {
 let failed = null;
 let ui;
 try {
-  ui = await open();
+  ui = await open(appExe);
   const addAgent = (name, model) => ui.invoke("upsert_external_agent", {
     id: null, kind: "openai_api", name, baseUrl: `http://127.0.0.1:${API_PORT}/v1`, apiKey: "test", model,
     command: "", args: [], workdir: null, providerPreset: null, supportsVision: false, enableComputerUse: false,
@@ -284,7 +203,7 @@ try {
   // 6. 重开还在，英文繁体也有字
   ui.close();
   await stopApp();
-  ui = await open();
+  ui = await open(appExe);
   // 重开后停在首页，要先点一下群
   const enterGroup = async () => {
     await until(() => has(ui, `[data-select-group-id="${groupId}"]`), "重开后的群列表");
@@ -315,7 +234,7 @@ try {
   console.log(await ui?.invoke("get_manager_state").then((s) => JSON.stringify({ notice: s.notice, ext: s.externalAgents.length, last: s.groupChats[0]?.messages.slice(-3) })).catch(String));
 }
 await stopApp();
-ps(`Remove-Item -Path '${POLICY}' -Recurse -Force`);
+closePolicy();
 api.closeAllConnections();
 api.close();
 process.exit(failed ? 1 : 0);

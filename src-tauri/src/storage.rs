@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 mod database;
-pub use database::{AccountStorage, MessageWrites};
+pub use database::{AccountStorage, HistoryHit, MessageWrites};
 pub const STORE_VERSION: u32 = 2;
 
 fn default_true() -> bool {

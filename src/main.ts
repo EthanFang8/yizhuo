@@ -540,6 +540,18 @@ type ModalMode =
       hiddenDraft: string[];
     }
   | { kind: "delete-group"; group: GroupChatRecord }
+  | { kind: "lite-info"; id: string }
+  | { kind: "lite-confirm"; title: string; desc: string; ok: string; run: () => Promise<void> }
+  | { kind: "lite-notice"; groupId: string; draft: string; saving?: boolean; error?: string }
+  | {
+      kind: "lite-files";
+      groupId: string;
+      filter: "image" | "file";
+      shown: number;
+      /** 更早的消息；还没读完时是空 */
+      older: GroupChatMessage[] | null;
+      error?: string;
+    }
   | { kind: "lite-claude"; joinGroupId: string | null; join: boolean; saving?: boolean; error?: string }
   | {
       kind: "lite-grok";
@@ -1692,9 +1704,9 @@ function liteQuoteText(msg: GroupChatMessage): string {
   return `[${kind}] ${first.name ?? ""}`.trim();
 }
 
-function liteForwardMedia(key: string): void {
+function liteForwardMedia(key: string, older: GroupChatMessage[] = []): void {
   const group = snapshot ? resolveEffectiveActiveGroup(snapshot) : undefined;
-  const found = group?.messages.flatMap((m) => m.media ?? []).find((m) => liteForwardKey(m) === key);
+  const found = [...older, ...(group?.messages ?? [])].flatMap((m) => m.media ?? []).find((m) => liteForwardKey(m) === key);
   if (!group || !found) return;
   const files = groupAttachedFiles[group.id] ?? [];
   if (files.some((f) => f.localPath === key)) return showInlineNotice(t("已经在输入框里了"));
@@ -1720,7 +1732,13 @@ function liteForwardMedia(key: string): void {
 
 document.addEventListener("click", (ev) => {
   const btn = (ev.target as HTMLElement | null)?.closest<HTMLElement>("[data-lite-forward]");
-  if (btn?.dataset.liteForward && modal.kind === "none") liteForwardMedia(btn.dataset.liteForward);
+  const key = btn?.dataset.liteForward;
+  if (!key) return;
+  if (modal.kind === "none") return liteForwardMedia(key);
+  if (modal.kind !== "lite-files") return;
+  // 从「图片和文件」里转发：先把它关掉，再放进输入框
+  const older = modal.older ?? [];
+  void setModal({ kind: "none" }).then(() => liteForwardMedia(key, older));
 });
 
 let directTopicsOpen = false;
@@ -3583,22 +3601,6 @@ function renderLiteBackToGroupBtn(state: ManagerSnapshot): string {
   return `<button class="wx-hdr-btn lite-back-btn" data-select-group-id="${escapeHtml(g.id)}" type="button">← ${tHtml("回群聊")}</button>`;
 }
 
-// 一桌：群聊只用「接力」。没 @ 人时由排第一的成员先接，不会所有号一起耗额度。
-async function ensureLiteRelayMode(groupId: string): Promise<void> {
-  const g = snapshot?.groupChats.find((x) => x.id === groupId);
-  if (!g || g.workflowMode === "a2a_relay") return;
-  const next = await invoke<ManagerSnapshot>("update_group_workflow", {
-    groupId,
-    workflowMode: "a2a_relay",
-    maxRelayHops: g.maxRelayHops ?? 2,
-    commander: null,
-    crossMemberContext: g.crossMemberContext !== false,
-    allowRelayReturn: g.allowRelayReturn !== false,
-    maxRevisitsPerMember: null,
-  });
-  acceptSnapshot(next);
-}
-
 // 一桌：去过某个号的主聊天再回群里，就把它那条等审批的消息同步一次。
 const liteVisitedAccounts = new Set<string>();
 async function liteSyncApprovedReplies(groupId: string): Promise<void> {
@@ -3623,8 +3625,8 @@ async function liteSyncApprovedReplies(groupId: string): Promise<void> {
 
 // ---------- 一桌：总结这一轮 ----------
 
-// 输入框上方一次只展开一块：换谁来总结，或者常用话
-let liteComposerPanel: "" | "who" | "phrases" = "";
+// 输入框上方一次只展开一块：怎么聊、换谁来总结，或者常用话
+let liteComposerPanel: "" | "mode" | "who" | "phrases" = "";
 let liteSummaryBusy = false;
 const LITE_SUMMARY_BY_KEY = "yizhuo_summary_by";
 
@@ -3702,6 +3704,7 @@ function renderLiteSummaryHtml(state: ManagerSnapshot, group: GroupChatRecord): 
 
 function renderLiteComposerPanelHtml(state: ManagerSnapshot, group: GroupChatRecord): string {
   if (liteComposerPanel === "phrases") return renderLitePhrasesHtml(state);
+  if (liteComposerPanel === "mode") return renderLiteModePanel(state, group);
   if (liteComposerPanel !== "who" || !liteRoundToSummarize(group)) return "";
   const who = liteSummarizer(state, group);
   const chips = group.members
@@ -3890,7 +3893,7 @@ function initLiteComposerPanels(): void {
     } else if (d.litePhraseAskDelete !== undefined) {
       litePhraseDeletingId = d.litePhraseAskDelete || null;
     } else {
-      const next = d.litePanel === "who" || d.litePanel === "phrases" ? d.litePanel : "";
+      const next = d.litePanel === "mode" || d.litePanel === "who" || d.litePanel === "phrases" ? d.litePanel : "";
       liteComposerPanel = next === liteComposerPanel ? "" : next;
       if (liteComposerPanel) groupTargetPopoverOpen = false;
       litePhraseEditingId = null;
@@ -3904,6 +3907,1028 @@ function initLiteComposerPanels(): void {
     }
     rerenderPreservingScroll();
   });
+}
+
+// ---------- 一桌：「···」面板、右键菜单、拖着排序 ----------
+
+type LiteTarget =
+  | { kind: "group"; id: string; group: GroupChatRecord }
+  | { kind: "acc"; id: string; acc: AccountRecord }
+  | { kind: "ext"; id: string; ext: ExternalAgentRecord };
+
+// 编号和聊天列表里的一样：group:xx、acc:平台:xx、ext:xx
+function liteTarget(entryId: string | null | undefined): LiteTarget | null {
+  const s = snapshot;
+  if (!s || !entryId) return null;
+  if (entryId.startsWith("group:")) {
+    const group = s.groupChats.find((g) => `group:${g.id}` === entryId);
+    return group ? { kind: "group", id: entryId, group } : null;
+  }
+  if (entryId.startsWith("ext:")) {
+    const ext = (s.externalAgents ?? []).find((e) => `ext:${e.id}` === entryId);
+    return ext ? { kind: "ext", id: entryId, ext } : null;
+  }
+  const acc = s.accounts.find((a) => `acc:${a.providerId}:${a.uuid}` === entryId);
+  return acc ? { kind: "acc", id: entryId, acc } : null;
+}
+
+function liteCurrentTarget(state: ManagerSnapshot): LiteTarget | null {
+  if (viewMode === "groups") {
+    const g = resolveEffectiveActiveGroup(state);
+    return g ? liteTarget(`group:${g.id}`) : null;
+  }
+  const key = effectiveSwitchingKey(state) ?? state.activeAccount;
+  return key ? liteTarget(`acc:${key.providerId}:${key.uuid}`) : null;
+}
+
+function liteDirectChat(state: ManagerSnapshot, acc: AccountRecord): CueDirectChatRecord | undefined {
+  return (state.cueDirectChats ?? []).find((c) => (c.providerId ?? "cue") === acc.providerId && c.accountUuid === acc.uuid);
+}
+
+function liteDots(id: string): string {
+  return `<button class="wx-hdr-btn icon-only lite-dots" data-lite-do="info" data-lite-id="${escapeHtml(id)}" type="button" title="${tHtml("更多")}" aria-label="${tHtml("更多")}">${ICON_MORE_DOTS}</button>`;
+}
+
+function liteInfoRow(
+  id: string,
+  action: string,
+  label: string,
+  opts: { value?: string; danger?: boolean; off?: boolean; on?: boolean; plain?: boolean } = {}
+): string {
+  const tail =
+    opts.on !== undefined
+      ? `<i class="lite-switch ${opts.on ? "on" : ""}"></i>`
+      : opts.danger || opts.plain
+        ? ""
+        : ICON_CHEVRON_RIGHT;
+  return `<button class="lite-info-row ${opts.danger ? "danger" : ""}" data-lite-do="${action}" data-lite-id="${escapeHtml(id)}" type="button" ${opts.on !== undefined ? `role="switch" aria-checked="${opts.on}"` : ""} ${opts.off ? "disabled" : ""}><span>${escapeHtml(label)}</span>${opts.value ? `<em>${escapeHtml(opts.value)}</em>` : ""}${tail}</button>`;
+}
+
+function renderLiteMemberTile(state: ManagerSnapshot, key: AccountKey): string {
+  const meta = resolveMemberMeta(state, key);
+  const attrs = meta.isExternal
+    ? `data-lite-do="ext-settings" data-lite-id="${escapeHtml(`ext:${key.uuid}`)}"`
+    : `data-provider-id="${escapeHtml(key.providerId)}" data-lite-do="open-member" data-lite-id="${escapeHtml(`acc:${key.providerId}:${key.uuid}`)}"`;
+  return `<button class="lite-info-member" ${attrs} type="button" title="${escapeHtml(meta.alias)}">
+    ${renderMemberAvatarNode(state, meta.acc, meta.alias, "", meta.ext)}
+    <span>${escapeHtml(meta.alias)}</span>
+    ${meta.loggedOut ? `<small>${tHtml("要登录")}</small>` : ""}
+  </button>`;
+}
+
+function renderLiteInfoBody(state: ManagerSnapshot, target: LiteTarget): string {
+  const pinned = desktopPinnedIds.has(target.id);
+  if (target.kind === "group") {
+    const g = target.group;
+    const empty = g.messages.length === 0;
+    const notice = g.sharedContext.trim().replace(/\s+/g, " ");
+    const roles = (g.memberRoles ?? []).filter((r) => r.role.trim()).length;
+    return `
+      <div class="lite-info-members">
+        ${g.members.map((m) => renderLiteMemberTile(state, m)).join("")}
+        <button class="lite-info-member add" data-lite-do="members" data-lite-id="${escapeHtml(target.id)}" type="button">
+          <span class="avatar">${ICON_PLUS}</span><span>${tHtml("加减人")}</span>
+        </button>
+      </div>
+      <div class="lite-info-card">
+        ${liteInfoRow(target.id, "members", t("群名"), { value: g.name })}
+        ${liteInfoRow(target.id, "notice", t("群公告"), { value: notice || t("还没写") })}
+        ${liteInfoRow(target.id, "roles", t("成员分工"), { value: roles ? t("{0} 个写了", roles) : t("还没写") })}
+      </div>
+      <div class="lite-info-card">
+        ${liteInfoRow(target.id, "search", t("搜索聊天记录"), { off: empty })}
+        ${liteInfoRow(target.id, "files", t("图片和文件"), { off: empty })}
+        ${liteInfoRow(target.id, "pin", t("置顶"), { on: pinned })}
+      </div>
+      <div class="lite-info-card">
+        ${liteInfoRow(target.id, "export", t("导出聊天记录"), { off: empty, plain: true })}
+        ${isMobilePlatform(state.platform) ? liteInfoRow(target.id, "new-topic", t("新话题，全部重新开始"), { off: empty || hasActiveGroupRelay(g), plain: true }) : ""}
+        ${liteInfoRow(target.id, "clear", t("清空聊天记录"), { off: empty, plain: true })}
+        ${liteInfoRow(target.id, "disband", t("解散群"), { danger: true })}
+      </div>`;
+  }
+  if (target.kind === "ext") return "";
+  const acc = target.acc;
+  const attrs = `data-provider-id="${escapeHtml(acc.providerId)}"`;
+  const uuid = escapeHtml(acc.uuid);
+  const native = usesNativeDirectStage(acc);
+  const empty = !(liteDirectChat(state, acc)?.messages.length);
+  const quota = resolveQuotaState(acc);
+  const prov = state.providers.find((p) => p.id === acc.providerId);
+  return `
+    <div class="lite-info-who">
+      ${renderMemberAvatarNode(state, acc, localizeAccountAlias(acc.alias))}
+      <div><strong>${escapeHtml(localizeAccountAlias(acc.alias))}</strong><small>${escapeHtml(prov ? liteProviderName(prov) : acc.providerId)}</small></div>
+    </div>
+    ${acc.quotaDetail ? `<div class="lite-info-card pad">${renderQuotaDetailPanel(acc.quotaDetail, quota.status, quota.extraDepleted)}</div>` : ""}
+    <div class="lite-info-card">
+      <button class="lite-info-row" ${attrs} data-rename-uuid="${uuid}" type="button"><span>${tHtml("名字和设置")}</span>${ICON_CHEVRON_RIGHT}</button>
+      ${native ? liteInfoRow(target.id, "search", t("搜索聊天记录"), { off: empty }) : ""}
+      ${liteInfoRow(target.id, "pin", t("置顶"), { on: pinned })}
+    </div>
+    <div class="lite-info-card">
+      ${native ? liteInfoRow(target.id, "export", t("导出聊天记录"), { off: empty, plain: true }) : ""}
+      ${isMobilePlatform(state.platform) ? liteInfoRow(target.id, "refresh", t("刷新额度和登录状态"), { plain: true }) : ""}
+      ${native ? liteInfoRow(target.id, "clear", t("清空当前聊天"), { off: empty, plain: true }) : ""}
+      <button class="lite-info-row danger" ${attrs} data-remove-uuid="${uuid}" type="button"><span>${tHtml("移除这个号")}</span></button>
+    </div>
+    ${native ? "" : `<div class="lite-info-note">${tHtml("这个号在网页里聊，搜索和导出请用网页自带的。")}</div>`}`;
+}
+
+function liteInfoTitle(target: LiteTarget | null): string {
+  return target?.kind === "group" ? t("群信息") : t("聊天信息");
+}
+
+function renderLiteDrawer(state: ManagerSnapshot): string {
+  const target = liteCurrentTarget(state);
+  if (!target || target.kind === "ext") return "";
+  return `
+    <aside class="wx-detail-drawer lite-info">
+      <div class="wx-drawer-header">
+        <span>${escapeHtml(liteInfoTitle(target))}</span>
+        <button id="desktop-drawer-close-btn" class="wx-drawer-close" title="${tHtml("收起")}" aria-label="${tHtml("收起")}" type="button">×</button>
+      </div>
+      <div class="wx-drawer-body">${renderLiteInfoBody(state, target)}</div>
+    </aside>`;
+}
+
+// 窗口够宽就在右边展开，不够宽或者在手机上就弹出来
+async function openLiteInfo(id: string): Promise<void> {
+  const room = window.innerWidth - getDesktopLeftPaneWidth() >= 605;
+  if (!isMobilePlatform(snapshot?.platform) && room) return setDesktopDrawerOpen(!desktopDrawerOpen);
+  await setModal({ kind: "lite-info", id });
+}
+
+// 右键（手机上是每行右边的「···」）
+let liteRowMenu: { id: string; x: number; y: number } | null = null;
+
+function renderLiteRowMenu(state: ManagerSnapshot): string {
+  const target = liteRowMenu && modal.kind === "none" ? liteTarget(liteRowMenu.id) : null;
+  if (!liteRowMenu || !target) return "";
+  const id = target.id;
+  const item = (action: string, label: string, danger = false) =>
+    `<button class="lite-menu-item ${danger ? "danger" : ""}" data-lite-do="${action}" data-lite-id="${escapeHtml(id)}" role="menuitem" type="button">${escapeHtml(label)}</button>`;
+  const pin = item("pin", desktopPinnedIds.has(id) ? t("取消置顶") : t("置顶"));
+  let title = "";
+  let items = "";
+  if (target.kind === "group") {
+    title = target.group.name;
+    items = pin + item("members", t("改群名、加减人")) + item("disband", t("解散群"), true);
+  } else if (target.kind === "acc") {
+    const pid = escapeHtml(target.acc.providerId);
+    const uuid = escapeHtml(target.acc.uuid);
+    title = localizeAccountAlias(target.acc.alias);
+    items = `${pin}
+      <button class="lite-menu-item" data-provider-id="${pid}" data-rename-uuid="${uuid}" role="menuitem" type="button">${tHtml("名字和设置")}</button>
+      <button class="lite-menu-item danger" data-provider-id="${pid}" data-remove-uuid="${uuid}" role="menuitem" type="button">${tHtml("移除这个号")}</button>`;
+  } else {
+    title = target.ext.name;
+    items = pin + item("ext-settings", t("设置"));
+  }
+  const pos = isMobilePlatform(state.platform) ? "" : ` style="left:${liteRowMenu.x}px;top:${liteRowMenu.y}px"`;
+  return `<div class="lite-menu-back" data-lite-do="menu-close"></div>
+    <div class="lite-menu" role="menu"${pos}><div class="lite-menu-title">${escapeHtml(title)}</div>${items}</div>`;
+}
+
+function openLiteRowMenu(id: string, x: number, y: number): void {
+  // 右边可能是网页，网页会盖住菜单，所以菜单不超出左边这一栏
+  const list = document.querySelector<HTMLElement>(".wx-middle-col")?.getBoundingClientRect();
+  const right = Math.max((list?.right ?? window.innerWidth) - 6, 190);
+  liteRowMenu = { id, x: Math.max(8, Math.min(x, right - 176)), y: Math.max(8, Math.min(y, window.innerHeight - 180)) };
+  desktopQuickMenuOpen = false;
+  rerenderPreservingScroll();
+}
+
+function closeLiteRowMenu(): boolean {
+  if (!liteRowMenu) return false;
+  liteRowMenu = null;
+  rerenderPreservingScroll();
+  return true;
+}
+
+async function askLite(title: string, desc: string, ok: string, run: () => Promise<void>): Promise<void> {
+  await setModal({ kind: "lite-confirm", title, desc, ok, run });
+}
+
+async function liteExport(target: LiteTarget): Promise<void> {
+  if (!snapshot) return;
+  if (target.kind === "group") {
+    const g = target.group;
+    return exportConversationMarkdown(`${g.name}.md`, t("群聊：{0}", g.name), g.messages, target.id);
+  }
+  const chat = target.kind === "acc" ? liteDirectChat(snapshot, target.acc) : undefined;
+  if (target.kind !== "acc" || !chat) return;
+  const name = localizeAccountAlias(target.acc.alias);
+  await exportConversationMarkdown(
+    t("{0}-对话记录.md", name),
+    t("{0} 单聊记录", name),
+    chat.messages,
+    `direct:${target.acc.providerId}:${target.acc.uuid}:${chat.activeTopicId ?? ""}`
+  );
+}
+
+function openLiteChatSearch(target: LiteTarget): void {
+  if (target.kind === "group") {
+    groupSearchOpen = true;
+    groupSearchQuery = "";
+  } else {
+    directSearchOpen = true;
+    directSearchQuery = "";
+  }
+  rerenderPreservingScroll();
+  document.querySelector<HTMLInputElement>(target.kind === "group" ? "#group-search-input" : "#direct-search-input")?.focus();
+}
+
+async function liteDo(action: string, id: string, el: HTMLElement): Promise<void> {
+  const state = snapshot;
+  if (!state) return;
+  if (action === "menu-close") return void closeLiteRowMenu();
+  if (action === "row-menu") {
+    const r = el.getBoundingClientRect();
+    return openLiteRowMenu(id, r.left, r.bottom);
+  }
+  if (action === "notes") return setModal({ kind: "notes-mobile", query: "" });
+  if (action === "files-more" && modal.kind === "lite-files") {
+    modal.shown += LITE_FILES_PAGE;
+    return rerenderPreservingScroll();
+  }
+  if (action === "files-kind" && modal.kind === "lite-files") {
+    modal.filter = (el.dataset.kind as "image" | "file" | undefined) ?? "image";
+    modal.shown = LITE_FILES_PAGE;
+    return rerenderPreservingScroll();
+  }
+  if (action === "confirm" && modal.kind === "lite-confirm") {
+    const { run } = modal;
+    await closeCurrentModal();
+    return run();
+  }
+  if (action === "notice-save") return saveLiteNotice();
+  liteRowMenu = null;
+  const target = liteTarget(id);
+  if (!target) return rerenderPreservingScroll();
+  if (action === "info") return openLiteInfo(id);
+  if (action === "pin") {
+    toggleDesktopPin(id);
+    return rerenderPreservingScroll();
+  }
+  // 从弹出来的「···」里点的，先把它收起来
+  if (modal.kind === "lite-info") await closeCurrentModal();
+  if (action === "ext-settings" && target.kind === "ext") {
+    return target.ext.providerPreset === "grok_build" ? openLiteGrokModal(state) : openLiteClaudeModal(state);
+  }
+  if (action === "open-member" && target.kind === "acc") return openLiteMember(target.acc);
+  if (action === "search") return openLiteChatSearch(target);
+  if (action === "export") return liteExport(target);
+  if (target.kind === "acc" && action === "refresh") {
+    const { providerId, uuid } = target.acc;
+    if (await callCommand("reload_account", { providerId, uuid })) showInlineNotice(t("刷新好了"));
+    return;
+  }
+  if (target.kind === "acc" && action === "clear") {
+    const { providerId, uuid } = target.acc;
+    return askLite(
+      t("清空和「{0}」的当前聊天？", localizeAccountAlias(target.acc.alias)),
+      t("这段聊天会从一桌里删掉，找不回来。只想重新开始的话，用「新对话」，旧的会留在「话题」里。"),
+      t("清空"),
+      async () => {
+        await callCommand("delete_direct_chat_topic", { providerId, uuid, topicId: "__current__" });
+      }
+    );
+  }
+  if (target.kind !== "group") return;
+  const g = target.group;
+  if (action === "members") return openEditGroupModal(g);
+  if (action === "roles") return openGroupKnowledgeModal(g, "roles");
+  if (action === "notice") return setModal({ kind: "lite-notice", groupId: g.id, draft: g.sharedContext ?? "" });
+  if (action === "files") return openLiteFiles(g);
+  if (action === "new-topic") {
+    newTopicConfirmGroupId = g.id;
+    return rerenderPreservingScroll();
+  }
+  if (action === "disband") return setModal({ kind: "delete-group", group: g });
+  if (action === "clear") {
+    return askLite(
+      t("清空「{0}」的聊天记录？", g.name),
+      t("群里的聊天记录会全部删掉，找不回来。成员自己还记得聊过什么，想让它们也重新开始，用「新话题」。"),
+      t("清空"),
+      async () => {
+        if (await callCommand("clear_group_messages", { groupId: g.id })) showInlineNotice(t("清空了"));
+      }
+    );
+  }
+}
+
+async function openLiteMember(acc: AccountRecord): Promise<void> {
+  const { providerId, uuid } = acc;
+  clearUnreadForTarget(unreadKeyForAccount(providerId, uuid));
+  directTopicsOpen = false;
+  viewMode = "provider";
+  const warm = snapshot?.warmAccounts.some((k) => sameAccountKey(k, acc));
+  const ok = await callCommand("switch_account", { providerId, uuid }, warm ? null : { providerId, uuid });
+  if (ok && isMobilePlatform(snapshot?.platform) && usesNativeDirectStage(snapshot?.accounts.find((a) => sameAccountKey(a, acc)))) {
+    await setModal({ kind: "cue-auth", providerId, uuid });
+  }
+}
+
+// 解散以后，这台电脑上记的置顶、排序、草稿也一起清掉
+function forgetLiteEntry(id: string): void {
+  if (desktopPinnedIds.has(id)) toggleDesktopPin(id);
+  desktopChatOrder = desktopChatOrder.filter((x) => x !== id);
+  saveDesktopChatOrder(desktopChatOrder);
+  if (!id.startsWith("group:")) return;
+  const gid = id.slice("group:".length);
+  delete groupDrafts[gid];
+  delete groupAttachedFiles[gid];
+  delete groupTargets[gid];
+}
+
+// ---------- 一桌：群公告 ----------
+
+function renderLiteNoticeBar(group: GroupChatRecord): string {
+  const text = group.sharedContext.trim().replace(/\s+/g, " ");
+  if (!text) return "";
+  return `<button class="lite-notice-bar" data-lite-do="notice" data-lite-id="${escapeHtml(`group:${group.id}`)}" type="button" title="${tHtml("群公告：每次回答都会参考")}">
+    <b>${tHtml("公告")}</b><span>${escapeHtml(text)}</span>${ICON_CHEVRON_RIGHT}
+  </button>`;
+}
+
+async function saveLiteNotice(): Promise<void> {
+  const cur = modal;
+  if (cur.kind !== "lite-notice" || cur.saving) return;
+  const group = snapshot?.groupChats.find((g) => g.id === cur.groupId);
+  if (!group) return;
+  cur.saving = true;
+  cur.error = undefined;
+  render();
+  try {
+    acceptSnapshot(
+      await invoke<ManagerSnapshot>("update_group_knowledge", {
+        groupId: group.id,
+        sharedContext: cur.draft,
+        sharedSkills: group.sharedSkills ?? [],
+        memberRoles: group.memberRoles ?? [],
+      })
+    );
+    if (modal === cur) await setModal({ kind: "none" });
+  } catch (err) {
+    cur.saving = false;
+    cur.error = String(err);
+    render();
+  }
+}
+
+// ---------- 一桌：群里的图片和文件 ----------
+
+const LITE_FILES_PAGE = 24;
+type LiteFile = { media: NonNullable<GroupChatMessage["media"]>[number]; who: string; at: number };
+
+async function loadLiteHistory(owner: string, stop?: (page: GroupChatMessage[]) => boolean): Promise<GroupChatMessage[]> {
+  let before = snapshot?.historyStarts?.[owner] ?? 0;
+  const pages: GroupChatMessage[][] = [];
+  while (before > 0) {
+    const page = await invoke<GroupChatMessage[]>("load_chat_history", { owner, before });
+    if (!page.length) break;
+    pages.push(page);
+    before -= page.length;
+    if (stop?.(page)) break;
+  }
+  return pages.reverse().flat();
+}
+
+async function openLiteFiles(group: GroupChatRecord): Promise<void> {
+  const cur: ModalMode = { kind: "lite-files", groupId: group.id, filter: "image", shown: LITE_FILES_PAGE, older: null };
+  const openedPic = collectLiteFiles(group.messages).some((f) => liteIsPicture(f));
+  if (!openedPic && collectLiteFiles(group.messages).length > 0) cur.filter = "file";
+  await setModal(cur);
+  try {
+    cur.older = await loadLiteHistory(`group:${group.id}`);
+  } catch (err) {
+    cur.older = [];
+    cur.error = t("读不全更早的消息，先列最近的。");
+    logClientDiagnostic("WARN", "frontend", `lite-files: ${String(err)}`);
+  }
+  if (modal === cur) rerenderPreservingScroll();
+}
+
+function liteIsPicture(f: LiteFile): boolean {
+  return f.media.kind === "image" || f.media.kind === "video";
+}
+
+// 新的在前；同一个文件转发过几次只列一次
+function collectLiteFiles(messages: GroupChatMessage[]): LiteFile[] {
+  const seen = new Set<string>();
+  const out: LiteFile[] = [];
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const m = messages[i];
+    for (const media of m.media ?? []) {
+      const key = media.localPath || liteForwardKey(media) || media.url;
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      out.push({
+        media,
+        who: m.role === "user" ? t("我") : snapshot ? resolveGroupMessageSenderName(snapshot, m) : m.senderName,
+        at: m.createdAtMs,
+      });
+    }
+  }
+  return out;
+}
+
+function renderLiteFilesModal(state: ManagerSnapshot, cur: Extract<ModalMode, { kind: "lite-files" }>): string {
+  const group = state.groupChats.find((g) => g.id === cur.groupId);
+  const all = collectLiteFiles([...(cur.older ?? []), ...(group?.messages ?? [])]);
+  const pics = all.filter(liteIsPicture);
+  const docs = all.filter((f) => !liteIsPicture(f));
+  const list = cur.filter === "image" ? pics : docs;
+  const tab = (kind: string, label: string, n: number) =>
+    `<button class="glass-seg-btn ${cur.filter === kind ? "active" : ""}" data-lite-do="files-kind" data-kind="${kind}" type="button">${escapeHtml(label)} ${n || ""}</button>`;
+  const cards = list
+    .slice(0, cur.shown)
+    .map(
+      (f) => `<div class="lite-file ${liteIsPicture(f) ? "pic" : ""}">
+        ${renderMessageMediaHtml([f.media], { inGroup: true })}
+        <small>${escapeHtml(f.who)} · ${escapeHtml(formatChatDividerTime(f.at))}</small>
+      </div>`
+    )
+    .join("");
+  const body = cards
+    ? `<div class="lite-files ${cur.filter}">${cards}</div>`
+    : `<div class="lite-files-empty">${cur.older === null ? tHtml("正在找…") : cur.filter === "image" ? tHtml("群里还没有图片和视频") : tHtml("群里还没有文件")}</div>`;
+  return `
+    <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
+      <div class="modal-card lite-files-card">
+        <div class="modal-title">${tHtml("图片和文件")}</div>
+        <div class="glass-seg-pill lite-files-tabs">${tab("image", t("图片和视频"), pics.length)}${tab("file", t("文件"), docs.length)}</div>
+        ${body}
+        ${list.length > cur.shown ? `<button class="btn" data-lite-do="files-more" type="button">${tHtml("看更早的")}</button>` : ""}
+        ${cur.error ? `<div class="update-error-box" role="alert">${escapeHtml(tBackend(cur.error))}</div>` : ""}
+        <div class="modal-footer"><button id="modal-cancel-btn" class="btn" type="button">${tHtml("关闭")}</button></div>
+      </div>
+    </div>`;
+}
+
+function renderLiteModal(state: ManagerSnapshot): string | null {
+  const cur = modal;
+  if (cur.kind === "lite-info") {
+    const target = liteTarget(cur.id);
+    return `
+      <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
+        <div class="modal-card lite-info lite-info-modal">
+          <div class="wx-drawer-header">
+            <span>${escapeHtml(liteInfoTitle(target))}</span>
+            <button id="modal-cancel-btn" class="wx-drawer-close" type="button" aria-label="${tHtml("关闭")}">×</button>
+          </div>
+          <div class="wx-drawer-body">${target ? renderLiteInfoBody(state, target) : ""}</div>
+        </div>
+      </div>`;
+  }
+  if (cur.kind === "lite-confirm") {
+    return `
+      <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
+        <div class="modal-card">
+          <div class="modal-title">${escapeHtml(cur.title)}</div>
+          <div class="modal-desc">${escapeHtml(cur.desc)}</div>
+          <div class="modal-footer">
+            <button id="modal-cancel-btn" class="btn" type="button">${tHtml("取消")}</button>
+            <button class="btn danger" data-lite-do="confirm" type="button">${escapeHtml(cur.ok)}</button>
+          </div>
+        </div>
+      </div>`;
+  }
+  if (cur.kind === "lite-notice") {
+    const off = cur.saving ? "disabled" : "";
+    return `
+      <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
+        <div class="modal-card lite-notice-card">
+          <div class="modal-title">${tHtml("群公告")}</div>
+          <div class="modal-desc">${tHtml("写给全群的背景，每个成员每次回答都会参考。不想要了就删空再保存。")}</div>
+          <textarea id="lite-notice-input" class="modal-textarea" rows="8" maxlength="8000" placeholder="${tHtml("比如：我们在做一个讲 AI 工具的抖音号，观众是新手，说话要简单。")}" ${off}>${escapeHtml(cur.draft)}</textarea>
+          ${cur.error ? `<div class="update-error-box" role="alert">${escapeHtml(tBackend(cur.error))}</div>` : ""}
+          <div class="modal-footer">
+            <button id="modal-cancel-btn" class="btn" type="button" ${off}>${tHtml("取消")}</button>
+            <button class="btn primary" data-lite-do="notice-save" type="button" ${off}>${cur.saving ? tHtml("保存中...") : tHtml("保存")}</button>
+          </div>
+        </div>
+      </div>`;
+  }
+  return cur.kind === "lite-files" ? renderLiteFilesModal(state, cur) : null;
+}
+
+// ---------- 一桌：怎么聊 ----------
+
+const LITE_MODES: GroupWorkflowMode[] = ["parallel", "review", "a2a_relay", "commander"];
+
+function liteModeName(mode: GroupWorkflowMode): string {
+  return mode === "review" ? t("轮流点评") : mode === "a2a_relay" ? t("一个接一个") : mode === "commander" ? t("一人带队") : t("一起答");
+}
+
+function liteModeDesc(mode: GroupWorkflowMode): string {
+  if (mode === "review") return t("第一个先写，后面的接着挑毛病，最后一个定稿");
+  if (mode === "a2a_relay") return t("第一个先答，要谁帮忙它再 @ 谁，最省额度");
+  if (mode === "commander") return t("带队的把活拆开派给大家，做完由它汇总");
+  return t("大家同时答，各说各的");
+}
+
+function liteLeader(group: GroupChatRecord): AccountKey | null {
+  const picked = group.commander;
+  return (picked && group.members.find((m) => sameAccountKey(m, picked))) || group.members[0] || null;
+}
+
+function renderLiteModeChip(group: GroupChatRecord): string {
+  const mode = group.workflowMode ?? "parallel";
+  return `<button class="wx-toolbar-chip lite-mode-chip ${liteComposerPanel === "mode" ? "active" : ""}" data-lite-panel="mode" type="button" title="${escapeHtml(`${t("怎么聊")}：${liteModeDesc(mode)}`)}">${escapeHtml(liteModeName(mode))} ▾</button>`;
+}
+
+function renderLiteModePanel(state: ManagerSnapshot, group: GroupChatRecord): string {
+  const mode = group.workflowMode ?? "parallel";
+  const leader = liteLeader(group);
+  const times = (values: number[], label: string) => {
+    const now = mode === "commander" ? Math.min(group.maxRelayHops ?? 2, 3) : (group.maxRelayHops ?? 2);
+    const list = values.includes(now) ? values : [...values, now].sort((a, b) => a - b);
+    return `<span class="lite-mode-opt">${escapeHtml(label)}${list
+      .map((n) => `<button class="mini-btn ${n === now ? "primary-text on" : ""}" data-lite-hops="${n}" type="button">${n}</button>`)
+      .join("")}</span>`;
+  };
+  const extra =
+    mode === "commander"
+      ? `<div class="lite-mode-extra">
+          <label class="lite-mode-opt">${tHtml("谁带队")}
+            <select id="lite-leader-select" class="modal-input modal-select">${group.members
+              .map((m) => {
+                const meta = resolveMemberMeta(state, m);
+                return `<option value="${escapeHtml(`${m.providerId}::${m.uuid}`)}" ${leader && sameAccountKey(m, leader) ? "selected" : ""}>${escapeHtml(meta.alias)}${meta.loggedOut ? ` · ${tHtml("要登录")}` : ""}</option>`;
+              })
+              .join("")}</select>
+          </label>
+          ${times([1, 2, 3], t("最多派几轮"))}
+        </div>`
+      : mode === "a2a_relay"
+        ? `<div class="lite-mode-extra">${times([2, 5, 8], t("最多接几次"))}</div>`
+        : "";
+  const cli = group.members
+    .filter((m) => m.providerId === "cli")
+    .map((m) => resolveMemberMeta(state, m).alias)
+    .join(t("、"));
+  const note = cli
+    ? mode === "commander"
+      ? t("带队的也会派活给 {0}，用的是你自己的额度", cli)
+      : t("{0} 要 @ 才答，用的是你自己的额度", cli)
+    : t("不管选哪种，@ 了谁就先问谁");
+  return `<div class="wx-target-popover lite-modes">
+    <div class="wx-target-popover-head">
+      <span>${tHtml("没 @ 人的时候，大家怎么聊")}</span>
+      <button class="wx-drawer-close" data-lite-panel="" type="button" aria-label="${tHtml("关闭")}">×</button>
+    </div>
+    <div class="lite-mode-list">${LITE_MODES.map(
+      (m) => `<button class="lite-mode ${m === mode ? "active" : ""}" data-lite-mode="${m}" type="button" aria-pressed="${m === mode}">
+        <strong>${escapeHtml(liteModeName(m))}</strong><span>${escapeHtml(liteModeDesc(m))}</span>
+      </button>`
+    ).join("")}</div>
+    ${extra}
+    <div class="lite-mode-note">${escapeHtml(note)}</div>
+  </div>`;
+}
+
+async function setLiteWorkflow(change: { mode?: GroupWorkflowMode; hops?: number; leader?: AccountKey }): Promise<void> {
+  const group = snapshot ? resolveEffectiveActiveGroup(snapshot) : undefined;
+  if (!group) return;
+  const mode = change.mode ?? group.workflowMode ?? "parallel";
+  await callCommand("update_group_workflow", {
+    groupId: group.id,
+    workflowMode: mode,
+    maxRelayHops: change.hops ?? group.maxRelayHops ?? 2,
+    commander: change.leader ?? (mode === "commander" ? liteLeader(group) : (group.commander ?? null)),
+    crossMemberContext: group.crossMemberContext !== false,
+    allowRelayReturn: group.allowRelayReturn !== false,
+    maxRevisitsPerMember: null,
+  });
+}
+
+// 「轮流点评」和「一人带队」里，每条回答是哪一步；别的不用标
+function liteStageName(label: string): string {
+  if (label === "方案初稿") return t("初稿");
+  if (label === "交叉评审") return t("点评");
+  if (label === "综合定稿") return t("定稿");
+  if (label === "指挥拆解") return t("派活");
+  if (label.startsWith("指挥派单")) return t("分到的活");
+  if (label.startsWith("指挥汇总")) return t("汇总");
+  return "";
+}
+
+// 没 @ 人时会答的人，和后端一致：Claude、Grok 不接话，群里只有它们时除外
+function liteWilling<T extends { key: AccountKey }>(members: T[]): T[] {
+  const onlyCli = members.every((m) => m.key.providerId === "cli");
+  return members.filter(
+    (m) => (onlyCli || m.key.providerId !== "cli") && (!snapshot || !resolveMemberMeta(snapshot, m.key).loggedOut)
+  );
+}
+
+function liteDefaultReaders<T extends { key: AccountKey; alias: string }>(group: GroupChatRecord, members: T[]): T[] {
+  const mode = group.workflowMode ?? "parallel";
+  const willing = liteWilling(members);
+  if (mode === "parallel" || mode === "review") return willing;
+  if (mode === "commander") {
+    const leader = liteLeader(group);
+    const lead = members.find((m) => leader && sameAccountKey(m.key, leader) && !(snapshot && resolveMemberMeta(snapshot, m.key).loggedOut));
+    if (lead) return [lead];
+  }
+  return willing.slice(0, 1);
+}
+
+function liteChainText(names: string[]): string {
+  if (names.length < 2) return names.length ? t("{0} 来答", names[0]) : "";
+  if (names.length === 2) return t("{0} 先写，{1} 点评", names[0], names[1]);
+  const middle = names.slice(1, -1);
+  const mid = middle.length > 2 ? t("{0} 等 {1} 个", middle[0], middle.length) : middle.join(t("、"));
+  return t("{0} 先写，{1} 点评，{2} 定稿", names[0], mid, names[names.length - 1]);
+}
+
+// 输入框上面那句：现在发出去，谁会答
+function liteWhoAnswers(group: GroupChatRecord, members: Array<{ key: AccountKey; alias: string }>): string {
+  const mode = group.workflowMode ?? "parallel";
+  const willing = liteWilling(members);
+  if (willing.length === 0) return liteNoResponderHint(members);
+  if (mode === "review" && willing.length > 1) return t("没 @ 人时，{0}", liteChainText(willing.map((m) => m.alias)));
+  const phone = isMobilePlatform(snapshot?.platform); // 手机上地方小，只说谁答
+  if (mode === "commander") {
+    const lead = liteDefaultReaders(group, members)[0]?.alias ?? willing[0].alias;
+    return phone ? t("{0} 来派活", lead) : t("没 @ 人时，{0} 来派活", lead);
+  }
+  if (mode === "parallel" && willing.length > 1) {
+    return phone ? t("{0} 个一起答", willing.length) : t("没 @ 人时，{0} 个一起答", willing.length);
+  }
+  return phone ? t("{0} 先答", willing[0].alias) : t("没 @ 人时，{0} 先答", willing[0].alias);
+}
+
+// ---------- 一桌：拖着排序。鼠标按住就能拖，手机长按 ----------
+
+let liteDrag: {
+  id: string;
+  row: HTMLElement;
+  rows: HTMLElement[];
+  from: number;
+  to: number;
+  startY: number;
+  startX: number;
+  y: number;
+  scroll: HTMLElement | null;
+  scrollTop: number;
+  tops: number[];
+  height: number;
+  active: boolean;
+  pointer: number;
+  timer: number;
+  raf: number;
+} | null = null;
+let liteRenderAfterDrag = false;
+
+function liteDragBegin(): void {
+  const d = liteDrag;
+  if (!d || d.active || !d.row.isConnected) return void (liteDrag = null);
+  d.active = true;
+  d.scrollTop = d.scroll?.scrollTop ?? 0;
+  const box = d.row.getBoundingClientRect();
+  d.tops = d.rows.map((r) => r.getBoundingClientRect().top);
+  const next = d.rows[d.from + 1] ?? d.rows[d.from - 1];
+  d.height = next ? Math.abs(next.getBoundingClientRect().top - box.top) : box.height;
+  document.body.classList.add("lite-sorting");
+  d.row.classList.add("lite-dragging");
+  if (navigator.vibrate) navigator.vibrate(12);
+  liteDragMove();
+}
+
+function liteDragMove(): void {
+  const d = liteDrag;
+  if (!d?.active) return;
+  const scrolled = (d.scroll?.scrollTop ?? 0) - d.scrollTop;
+  const dy = d.y - d.startY + scrolled;
+  d.row.style.transform = `translateY(${dy}px) scale(1.015)`;
+  const at = d.tops[d.from] + dy + d.height / 2;
+  let to = d.tops.findIndex((top) => at < top + d.height);
+  if (to < 0) to = d.rows.length - 1;
+  d.to = to;
+  d.rows.forEach((r, i) => {
+    if (r === d.row) return;
+    const shift = i > d.from && i <= to ? -d.height : i < d.from && i >= to ? d.height : 0;
+    r.style.transform = shift ? `translateY(${shift}px)` : "";
+  });
+  cancelAnimationFrame(d.raf);
+  const view = d.scroll?.getBoundingClientRect();
+  if (!d.scroll || !view) return;
+  const push = d.y < view.top + 36 ? -7 : d.y > view.bottom - 36 ? 7 : 0;
+  const before = d.scroll.scrollTop;
+  if (push) {
+    d.raf = requestAnimationFrame(() => {
+      if (liteDrag !== d || !d.scroll) return;
+      d.scroll.scrollTop += push;
+      if (d.scroll.scrollTop !== before) liteDragMove();
+    });
+  }
+}
+
+function liteDragEnd(commit: boolean): void {
+  const d = liteDrag;
+  liteDrag = null;
+  if (!d) return;
+  clearTimeout(d.timer);
+  cancelAnimationFrame(d.raf);
+  if (!d.active) return;
+  suppressMobileRowClickUntilMs = Date.now() + 350;
+  document.body.classList.remove("lite-sorting");
+  d.row.classList.remove("lite-dragging");
+  d.rows.forEach((r) => (r.style.transform = ""));
+  if (commit && d.to !== d.from) {
+    const shown = d.rows.map((r) => r.dataset.chatEntryId ?? "");
+    const next = [...shown];
+    next.splice(d.to, 0, ...next.splice(d.from, 1));
+    if (desktopChatSortMode === "recent" && d.row.dataset.chatPinned !== "1") {
+      // 自己排了，就按自己排的来
+      desktopChatSortMode = "manual";
+      saveDesktopChatSortMode("manual");
+    }
+    applyChatOrderReorder(shown, next);
+    liteRenderAfterDrag = true;
+  }
+  if (liteRenderAfterDrag) {
+    liteRenderAfterDrag = false;
+    rerenderPreservingScroll();
+  }
+}
+
+function initLiteSorting(): void {
+  document.addEventListener("pointerdown", (ev) => {
+    if (liteDrag || ev.button !== 0 || modal.kind !== "none" || desktopSearchQuery || mobileMessagesQuery) return;
+    const el = ev.target as HTMLElement | null;
+    const row = el?.closest<HTMLElement>("[data-lite-sort]");
+    if (!row || el?.closest("button")) return;
+    const rows = Array.from(row.parentElement?.children ?? []).filter(
+      (r): r is HTMLElement => r instanceof HTMLElement && r.dataset.liteSort !== undefined && r.dataset.chatPinned === row.dataset.chatPinned
+    );
+    if (rows.length < 2) return;
+    const from = rows.indexOf(row);
+    liteDrag = {
+      id: row.dataset.chatEntryId ?? "", row, rows, from, to: from, startX: ev.clientX, startY: ev.clientY, y: ev.clientY,
+      scroll: row.closest<HTMLElement>(".wx-list-scroll, .lm-scroll"), scrollTop: 0, tops: [], height: 0,
+      active: false, pointer: ev.pointerId, raf: 0,
+      timer: ev.pointerType === "mouse" ? 0 : window.setTimeout(liteDragBegin, 380),
+    };
+  });
+  document.addEventListener("pointermove", (ev) => {
+    const d = liteDrag;
+    if (!d || d.pointer !== ev.pointerId) return;
+    d.y = ev.clientY;
+    if (d.active) return liteDragMove();
+    const far = Math.hypot(ev.clientX - d.startX, ev.clientY - d.startY);
+    if (d.timer) {
+      if (far > 9) liteDragEnd(false); // 手指在滑列表，不是要排序
+    } else if (far > 5) {
+      liteDragBegin();
+    }
+  });
+  document.addEventListener("pointerup", (ev) => liteDrag?.pointer === ev.pointerId && liteDragEnd(true));
+  document.addEventListener("pointercancel", (ev) => liteDrag?.pointer === ev.pointerId && liteDragEnd(false));
+  window.addEventListener("blur", () => liteDragEnd(false));
+  document.addEventListener("touchmove", (ev) => liteDrag?.active && ev.cancelable && ev.preventDefault(), { passive: false });
+  document.addEventListener(
+    "click",
+    (ev) => {
+      if (Date.now() >= suppressMobileRowClickUntilMs || !(ev.target as HTMLElement | null)?.closest("[data-lite-sort]")) return;
+      ev.stopPropagation();
+      ev.preventDefault();
+    },
+    true
+  );
+  document.addEventListener("dragstart", (ev) => (ev.target as HTMLElement | null)?.closest?.("[data-lite-sort]") && ev.preventDefault());
+  document.addEventListener("contextmenu", (ev) => {
+    const row = (ev.target as HTMLElement | null)?.closest<HTMLElement>("[data-lite-sort]");
+    const id = row?.dataset.chatEntryId;
+    if (!row || !id) return;
+    ev.preventDefault();
+    if (!isMobilePlatform(snapshot?.platform) && modal.kind === "none") openLiteRowMenu(id, ev.clientX, ev.clientY);
+  });
+}
+
+// ---------- 一桌：搜全部聊天记录 ----------
+
+type LiteHit = { owner: string; id: string; role: string; senderName: string; snippet: string; createdAtMs: number };
+let liteHits: { q: string; hits: LiteHit[] | null } = { q: "", hits: null };
+let liteSearchTimer = 0;
+
+// 界面上只留最近一百来条，更早的要去数据库里找
+function queueLiteSearch(raw: string): void {
+  const q = raw.trim();
+  window.clearTimeout(liteSearchTimer);
+  if (!q) {
+    liteHits = { q: "", hits: null };
+    return;
+  }
+  liteHits = { q, hits: liteHits.hits };
+  liteSearchTimer = window.setTimeout(async () => {
+    let hits: LiteHit[];
+    try {
+      hits = await invoke<LiteHit[]>("search_chat_history", { query: q, limit: 60 });
+    } catch {
+      // 数据库读不了时，至少搜得到最近的
+      hits = snapshot
+        ? searchAllMessages(snapshot, q, 60).map((h) => ({
+            owner: h.kind === "group" ? `group:${h.groupId}` : `direct:${h.providerId}:${h.accountUuid}:${h.topicId ?? ""}`,
+            id: h.msgId, role: "", senderName: h.badge, snippet: h.snippet, createdAtMs: h.createdAtMs,
+          }))
+        : [];
+    }
+    if (liteHits.q !== q) return;
+    liteHits = { q, hits };
+    rerenderPreservingScroll();
+  }, 220);
+}
+
+function liteHitTitle(state: ManagerSnapshot, owner: string): string {
+  if (owner.startsWith("group:")) return state.groupChats.find((g) => `group:${g.id}` === owner)?.name ?? "";
+  const [, pid, uuid] = owner.split(":");
+  const acc = state.accounts.find((a) => a.providerId === pid && a.uuid === uuid);
+  return acc ? localizeAccountAlias(acc.alias) : "";
+}
+
+function liteMark(text: string, q: string): string {
+  const at = text.toLowerCase().indexOf(q.toLowerCase());
+  if (at < 0) return escapeHtml(text);
+  return `${escapeHtml(text.slice(0, at))}<mark>${escapeHtml(text.slice(at, at + q.length))}</mark>${escapeHtml(text.slice(at + q.length))}`;
+}
+
+function renderLiteHits(state: ManagerSnapshot): string {
+  if (!liteHits.q) return "";
+  if (!liteHits.hits) return `<div class="lite-hits-title">${tHtml("正在找聊天记录…")}</div>`;
+  const rows = liteHits.hits
+    .map((h) => ({ h, title: liteHitTitle(state, h.owner) }))
+    .filter((x) => x.title)
+    .map(
+      ({ h, title }) => `<button class="lite-hit" data-lite-hit="${escapeHtml(h.owner)}" data-lite-hit-msg="${escapeHtml(h.id)}" type="button">
+        <span class="lite-hit-top"><b>${escapeHtml(title)}</b><time>${escapeHtml(formatChatDividerTime(h.createdAtMs))}</time></span>
+        <span class="lite-hit-text">${escapeHtml(h.role === "user" ? t("我") : h.senderName)}${tHtml("：")}${liteMark(h.snippet, liteHits.q)}</span>
+      </button>`
+    )
+    .join("");
+  return rows ? `<div class="lite-hits-title">${tHtml("聊天记录")}</div>${rows}` : "";
+}
+
+async function openLiteHit(owner: string, msgId: string): Promise<void> {
+  desktopSearchQuery = "";
+  mobileMessagesQuery = "";
+  queueLiteSearch("");
+  pendingScrollMessageId = msgId;
+  if (owner.startsWith("group:")) {
+    const groupId = owner.slice("group:".length);
+    clearUnreadForTarget(unreadKeyForGroup(groupId));
+    viewMode = "groups";
+    mobileGroupListOpen = false;
+    await callCommand("select_group_chat", { groupId });
+  } else {
+    const [, providerId, uuid, topicId] = owner.split(":");
+    clearUnreadForTarget(unreadKeyForAccount(providerId, uuid));
+    viewMode = "provider";
+    directTopicsOpen = false;
+    const chat = (snapshot?.cueDirectChats ?? []).find((c) => (c.providerId ?? "cue") === providerId && c.accountUuid === uuid);
+    if (topicId && chat && (chat.activeTopicId ?? "") !== topicId) {
+      await callCommand("switch_direct_chat_topic", { providerId, uuid, topicId });
+    }
+    await callCommand("switch_account", { providerId, uuid });
+    if (isMobilePlatform(snapshot?.platform)) await setModal({ kind: "cue-auth", providerId: providerId as ProviderId, uuid });
+  }
+  // 太早的不在界面里，往前翻到它为止
+  const start = snapshot?.historyStarts?.[owner] ?? 0;
+  const recent = snapshot ? getRecentMessagesForOwner(snapshot, owner) : [];
+  if (start > 0 && !recent.some((m) => m.id === msgId)) {
+    const messages = await loadLiteHistory(owner, (page) => page.some((m) => m.id === msgId)).catch(() => []);
+    if (messages.length) {
+      earlierMessages = { owner, from: start - messages.length, to: start, messages, lastRecent: recent.slice() };
+    }
+  }
+  pendingScrollMessageId = msgId;
+  rerenderPreservingScroll();
+}
+
+// 在一个聊天里搜：先把更早的读进来，免得漏掉；关掉搜索就放回去
+async function loadAllForLiteSearch(owner: string): Promise<void> {
+  const start = snapshot?.historyStarts?.[owner] ?? 0;
+  if (!start || (earlierMessages?.owner === owner && earlierMessages.from === 0)) return;
+  const messages = await loadLiteHistory(owner).catch(() => []);
+  if (!messages.length || (!groupSearchOpen && !directSearchOpen)) return;
+  earlierMessages = {
+    owner, from: Math.max(0, start - messages.length), to: start, messages,
+    lastRecent: snapshot ? getRecentMessagesForOwner(snapshot, owner).slice() : [],
+  };
+  rerenderPreservingScroll();
+}
+
+// ---------- 一桌：存成笔记 ----------
+
+async function saveLiteNote(content: string, source: string): Promise<void> {
+  const clean = formatMessageTextForCopy(content).trim();
+  if (!clean) return;
+  const title = clean.split(/\r?\n/)[0].replace(/^#+\s*/, "").replace(/[*_`]/g, "").trim().slice(0, 36);
+  const ok = await callCommand("upsert_note", {
+    id: null, title: title || source, content: clean, tags: [], pinned: false, sourceLabel: source,
+  });
+  if (ok) showInlineNotice(isMobilePlatform(snapshot?.platform) ? t("存好了，在首页右上角的笔记里") : t("存好了，在右上角的笔记里"));
+}
+
+async function saveLiteNoteFromMsg(msgId: string): Promise<void> {
+  const target = snapshot && liteCurrentTarget(snapshot);
+  if (!snapshot || !target || target.kind === "ext") return;
+  const group = target.kind === "group" ? target.group : null;
+  const recent = group ? group.messages : target.kind === "acc" ? (liteDirectChat(snapshot, target.acc)?.messages ?? []) : [];
+  const msg = recent.find((m) => m.id === msgId);
+  if (!msg) return;
+  const who = group ? `${group.name} · ${resolveGroupMessageSenderName(snapshot, msg)}` : target.kind === "acc" ? localizeAccountAlias(target.acc.alias) : "";
+  await saveLiteNote(msg.content, who);
+}
+
+function renderLiteNotesBtn(state: ManagerSnapshot, cls: string): string {
+  if ((state.notes ?? []).length === 0) return "";
+  return `<button class="${cls}" data-lite-do="notes" type="button" title="${tHtml("笔记")}" aria-label="${tHtml("笔记")}">${ICON_NOTEBOOK_SM}</button>`;
+}
+
+function initLiteActions(): void {
+  initLiteSorting();
+  document.addEventListener("click", (ev) => {
+    const el = ev.target as HTMLElement | null;
+    const btn = el?.closest<HTMLElement>("[data-lite-do]");
+    if (btn && !(btn instanceof HTMLButtonElement && btn.disabled)) {
+      void liteDo(btn.dataset.liteDo ?? "", btn.dataset.liteId ?? "", btn);
+      return;
+    }
+    const hit = el?.closest<HTMLElement>("[data-lite-hit]");
+    if (hit) return void openLiteHit(hit.dataset.liteHit ?? "", hit.dataset.liteHitMsg ?? "");
+    const note = el?.closest<HTMLElement>("[data-lite-note]")?.dataset.liteNote;
+    if (note) return void saveLiteNoteFromMsg(note);
+    const mode = el?.closest<HTMLElement>("[data-lite-mode]")?.dataset.liteMode as GroupWorkflowMode | undefined;
+    if (mode) return void setLiteWorkflow({ mode });
+    const hops = Number(el?.closest<HTMLElement>("[data-lite-hops]")?.dataset.liteHops);
+    if (hops) return void setLiteWorkflow({ hops });
+    // 从搜索结果里点开一个聊天，搜索就收起来
+    if ((desktopSearchQuery || mobileMessagesQuery) && el?.closest("[data-chat-entry-id]")) {
+      desktopSearchQuery = "";
+      mobileMessagesQuery = "";
+      queueLiteSearch("");
+      rerenderPreservingScroll();
+    }
+    if (el?.closest("[data-rename-uuid],[data-remove-uuid]")) liteRowMenu = null;
+  });
+  document.addEventListener("change", (ev) => {
+    const el = ev.target;
+    if (!(el instanceof HTMLSelectElement) || el.id !== "lite-leader-select") return;
+    const [providerId, uuid] = el.value.split("::");
+    void setLiteWorkflow({ leader: { providerId: providerId as ProviderId, uuid } });
+  });
+  document.addEventListener("input", (ev) => {
+    const el = ev.target;
+    if (el instanceof HTMLTextAreaElement && el.id === "lite-notice-input" && modal.kind === "lite-notice") modal.draft = el.value;
+    if (!(el instanceof HTMLInputElement)) return;
+    if (el.id === "desktop-search-input" || el.id === "mobile-messages-search") {
+      if (el.id === "desktop-search-input") desktopSearchQuery = el.value;
+      else mobileMessagesQuery = el.value;
+      queueLiteSearch(el.value);
+      rerenderPreservingScroll();
+    }
+    if (el.id === "group-search-input" && snapshot) {
+      const g = resolveEffectiveActiveGroup(snapshot);
+      if (g && el.value.trim()) void loadAllForLiteSearch(`group:${g.id}`);
+    }
+    if (el.id === "direct-search-input" && snapshot?.activeAccount && el.value.trim()) {
+      const { providerId, uuid } = snapshot.activeAccount;
+      const chat = (snapshot.cueDirectChats ?? []).find((c) => (c.providerId ?? "cue") === providerId && c.accountUuid === uuid);
+      void loadAllForLiteSearch(`direct:${providerId}:${uuid}:${chat?.activeTopicId ?? ""}`);
+    }
+  });
+  window.addEventListener(
+    "keydown",
+    (ev) => {
+      if (ev.key === "Escape" && modal.kind === "none") {
+        if (liteDrag?.active) return liteDragEnd(false);
+        if (closeLiteRowMenu()) return ev.preventDefault();
+        if (desktopSearchQuery) {
+          desktopSearchQuery = "";
+          queueLiteSearch("");
+          ev.preventDefault();
+          return rerenderPreservingScroll();
+        }
+        if (groupSearchOpen || directSearchOpen) {
+          groupSearchOpen = directSearchOpen = false;
+          groupSearchQuery = directSearchQuery = "";
+          earlierMessages = null;
+          ev.preventDefault();
+          return rerenderPreservingScroll();
+        }
+      }
+      if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === "f" && modal.kind === "none" && snapshot) {
+        const target = liteCurrentTarget(snapshot);
+        if (!target || (target.kind === "acc" && !usesNativeDirectStage(target.acc))) return;
+        ev.preventDefault();
+        openLiteChatSearch(target);
+      }
+    },
+    true
+  );
 }
 
 // ---------- 一桌：谁收不到这个文件 ----------
@@ -3968,8 +4993,7 @@ function liteGroupReaders(state: ManagerSnapshot, group: GroupChatRecord, draft:
         (m) => picked.some((k) => sameAccountKey(k, m.key)) || autos.includes(resolveMemberCategory(state, m.key).id)
       );
   if (readers.length === 0) {
-    const first = liteFirstResponder(members);
-    readers = first ? [first] : [];
+    readers = liteDefaultReaders(group, members);
   }
   return readers.filter((m) => !m.off).map((m) => {
     const grok = m.key.providerId === "cli" && findExternalAgent(state, m.key)?.providerPreset === "grok_build";
@@ -4544,8 +5568,9 @@ function sortChatEntries<
     const ai = orderIndexMap.get(a.id);
     const bi = orderIndexMap.get(b.id);
     if (ai !== undefined && bi !== undefined) return ai - bi;
-    if (ai !== undefined) return -1;
-    if (bi !== undefined) return 1;
+    // 排过以后才建的：群放最上面，账号放最下面
+    if (ai !== undefined) return b.id.startsWith("group:") ? 1 : -1;
+    if (bi !== undefined) return a.id.startsWith("group:") ? -1 : 1;
     if (a.orderRank !== b.orderRank) return a.orderRank - b.orderRank;
     return 0;
   };
@@ -4587,8 +5612,6 @@ const desktopCollapsedGroups = new Set<string>(loadStringSetStorage(DESKTOP_COLL
 const desktopPinnedIds = new Set<string>(loadStringSetStorage(DESKTOP_PINNED_IDS_KEY));
 let desktopChatSortMode: DesktopChatSortMode = loadDesktopChatSortMode();
 let desktopChatOrder: string[] = loadDesktopChatOrder();
-let draggingChatEntryId: string | null = null;
-let draggingChatEntryPinned = false;
 let desktopRailAiPage = 0;
 let desktopSplitRightRailPage = 0;
 let lastDockNavAvailHeight = 0;
@@ -4828,6 +5851,8 @@ const MODAL_INNER_SCROLL_SELECTORS = [
   ".dashboard-body",
   ".note-preview-box",
   ".group-knowledge-body",
+  ".lite-files",
+  ".lite-info .wx-drawer-body",
   ".settings-tab-body",
   ".welfare-modal-scroll",
 ];
@@ -5413,7 +6438,7 @@ function renderGroupAvatarGrid(
       const meta = resolveMemberMeta(state, m);
       const avUrl = resolveAccountAvatarUrl(meta.acc);
       if (avUrl) {
-        return `<span class="wx-gg-cell"><img src="${escapeHtml(avUrl)}" alt="" /></span>`;
+        return `<span class="wx-gg-cell"><img src="${escapeHtml(avUrl)}" class="wx-avatar-img" alt="" data-avatar-fallback="${escapeHtml(Array.from(meta.alias.trim())[0] ?? "")}" /></span>`;
       }
       const ch = Array.from((meta.alias || "A").trim())[0] || "A";
       const pid = m.providerId;
@@ -7039,6 +8064,7 @@ function renderDesktopTopCapsuleBar(state: ManagerSnapshot): string {
       </div>
       <div class="glass-topbar-right">
         ${renderUpdatePill()}
+        ${renderLiteNotesBtn(state, "glass-icon-pill")}
         <button id="settings-btn" class="glass-icon-pill" title="${tHtml("设置")}" aria-label="${tHtml("设置")}" type="button">${ICON_SETTINGS}</button>
         ${winControls}
       </div>
@@ -7239,8 +8265,8 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
   };
 
   const entries: ChatEntry[] = [];
-  const canDragChatRow = (isPinned: boolean) =>
-    !q && (isPinned || desktopChatSortMode === "manual");
+  // 每一行都能拖，拖的写在 initLiteSorting 里
+  const grip = q ? "" : `<span class="lite-grip" title="${tHtml("按住拖动排序")}" aria-hidden="true">${ICON_GRIP_SIX}</span>`;
 
   if (effectiveFilter === "all" || effectiveFilter === "group") {
     for (const g of state.groupChats) {
@@ -7279,7 +8305,8 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
       timeMs: lastTs,
       activityMs,
       html: `
-        <div class="wx-chat-row ${active ? "active" : ""} ${pinned ? "pinned" : ""}" data-select-group-id="${escapeHtml(g.id)}" data-chat-entry-id="${escapeHtml(id)}" data-chat-pinned="${pinned ? "1" : "0"}" ${canDragChatRow(pinned) ? `draggable="true"` : ""}>
+        <div class="wx-chat-row ${active ? "active" : ""} ${pinned ? "pinned" : ""}" data-select-group-id="${escapeHtml(g.id)}" data-chat-entry-id="${escapeHtml(id)}" data-chat-pinned="${pinned ? "1" : "0"}" data-lite-sort>
+          ${grip}
           <div class="wx-chat-avatar wx-group-avatar-wrap">
             ${renderGroupAvatarGrid(state, g)}
             ${unread > 0 ? renderUnreadBadgeHtml(unread) : needsAuth ? `<span class="wx-presence-dot offline" title="${tHtml("部分成员需重新认证")}">!</span>` : ""}
@@ -7353,7 +8380,8 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
       timeMs,
       activityMs,
       html: `
-        <div class="wx-chat-row ${active ? "active" : ""} ${switching ? "switching" : ""} ${pinned ? "pinned" : ""} ${presence.state === "limited" ? "is-limited" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}" data-chat-entry-id="${escapeHtml(id)}" data-chat-pinned="${pinned ? "1" : "0"}" ${canDragChatRow(pinned) ? `draggable="true"` : ""}>
+        <div class="wx-chat-row ${active ? "active" : ""} ${switching ? "switching" : ""} ${pinned ? "pinned" : ""} ${presence.state === "limited" ? "is-limited" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}" data-chat-entry-id="${escapeHtml(id)}" data-chat-pinned="${pinned ? "1" : "0"}" data-lite-sort>
+          ${grip}
           ${(() => {
             const av = resolveAccountAvatarUrl(acc);
             return `<div class="wx-chat-avatar ${av ? "has-photo" : ""} ${isAlertSub ? "warn" : ""}">
@@ -7384,15 +8412,17 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
     const brand = liteCliBrand(ext);
     const isGrok = brand.id === "grok";
     const st = isGrok ? liteGrokRowStatus() : liteClaudeRowStatus();
+    const pinned = desktopPinnedIds.has(`ext:${ext.id}`);
     entries.push({
       id: `ext:${ext.id}`,
-      pinned: false,
+      pinned,
       active: false,
       orderRank: 2,
       timeMs: ext.createdAtMs,
       activityMs: 0,
       html: `
-        <div class="wx-chat-row" ${isGrok ? "data-lite-open-grok" : "data-lite-open-claude"}="1" data-chat-entry-id="${escapeHtml(`ext:${ext.id}`)}" data-chat-pinned="0">
+        <div class="wx-chat-row ${pinned ? "pinned" : ""}" ${isGrok ? "data-lite-open-grok" : "data-lite-open-claude"}="1" data-chat-entry-id="${escapeHtml(`ext:${ext.id}`)}" data-chat-pinned="${pinned ? "1" : "0"}" data-lite-sort>
+          ${grip}
           <div class="wx-chat-avatar ${brand.cls}"><span>${brand.letter}</span></div>
           <div class="wx-chat-body">
             <div class="wx-chat-top">
@@ -7405,100 +8435,12 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
     });
   }
 
-  for (const ext of getDirectListExternalAgents(state).slice(0, 0)) {
-    if (effectiveFilter !== "all" && effectiveFilter !== "external") continue;
-    const pid: ProviderId = ext.kind === "openai_api" ? "api" : "cli";
-    if (
-      q &&
-      !ext.name.toLowerCase().includes(q) &&
-      !(ext.model || "").toLowerCase().includes(q) &&
-      !(ext.command || "").toLowerCase().includes(q)
-    ) {
-      continue;
-    }
-    const directChat = directChatMap.get(`${pid}:${ext.id}`);
-    const lastDirect = directChat?.messages[directChat.messages.length - 1];
-    const active =
-      viewMode === "provider" &&
-      state.activeAccount?.providerId === pid &&
-      state.activeAccount?.uuid === ext.id;
-    const id = `ext:${ext.id}`;
-    const pinned = desktopPinnedIds.has(id);
-    const preview = lastDirect?.content.trim()
-      ? `${lastDirect.role === "user" ? t("我: ") : ""}${lastDirect.content.trim()}`
-      : ext.kind === "openai_api"
-        ? ext.model || ext.baseUrl || "OpenAI API"
-        : [ext.command, ...ext.args].join(" ") || t("本地 CLI");
-    const latestDirectTs = latestMessageTimestamp(directChat?.messages);
-    const timeMs = latestDirectTs || ext.createdAtMs;
-    const timeText = latestDirectTs ? formatShortTime(latestDirectTs) : "";
-    const activityMs = Math.max(latestDirectTs, chatLastTouchMs[id] ?? 0);
-    const unread = getUnreadCount(unreadKeyForAccount(pid, ext.id));
-
-    entries.push({
-      id,
-      pinned,
-      active,
-      orderRank: 2,
-      timeMs,
-      activityMs,
-      html: `
-        <div class="wx-chat-row ${active ? "active" : ""} ${pinned ? "pinned" : ""}" data-desktop-ext-id="${escapeHtml(ext.id)}" data-chat-entry-id="${escapeHtml(id)}" data-chat-pinned="${pinned ? "1" : "0"}" ${canDragChatRow(pinned) ? `draggable="true"` : ""}>
-          <div class="wx-chat-avatar wx-ext-avatar">
-            <span>${escapeHtml(Array.from(ext.name.trim())[0] || "A")}</span>
-            ${active ? `<span class="wx-online-pip"></span>` : ""}
-            ${renderUnreadBadgeHtml(unread)}
-          </div>
-          <div class="wx-chat-body">
-            <div class="wx-chat-top">
-              <span class="wx-chat-name">${escapeHtml(ext.name)}</span>
-              <span class="wx-brand-tag ext">${ext.kind === "openai_api" ? "API" : "CLI"}</span>
-              ${renderExternalAgentLocationBadges(state, ext)}
-              ${timeText ? `<span class="wx-chat-time">${escapeHtml(timeText)}</span>` : ""}
-            </div>
-            <div class="wx-chat-sub">
-              <span class="wx-chat-preview">${escapeHtml(preview)}</span>
-              <button class="wx-pin-btn ${pinned ? "pinned" : ""}" data-desktop-pin-id="${escapeHtml(id)}" title="${pinned ? t("取消置顶") : t("置顶会话")}" type="button">${pinned ? t("已置顶") : t("置顶")}</button>
-            </div>
-          </div>
-        </div>
-      `,
-    });
-  }
-
   sortChatEntries(entries);
 
-  const searchHits = q
-    ? searchAllMessages(state, query).filter((h) => matchesChatFilterForHit(h, effectiveFilter))
-    : [];
-  const hitsHtml =
-    searchHits.length > 0
-      ? `
-        <div class="wx-search-hits-section">
-          <div class="wx-search-hits-title">${tHtml("聊天记录 ({0})", searchHits.length)}</div>
-          ${searchHits
-            .map((h) => {
-              const attrs =
-                h.kind === "group"
-                  ? `data-jump-hit-group="${escapeHtml(h.groupId!)}" data-jump-msg-id="${escapeHtml(h.msgId)}"`
-                  : `data-jump-hit-provider="${escapeHtml(h.providerId!)}" data-jump-hit-uuid="${escapeHtml(h.accountUuid!)}" data-jump-hit-topic="${escapeHtml(h.topicId ?? "")}" data-jump-msg-id="${escapeHtml(h.msgId)}"`;
-              return `
-                <button class="wx-search-hit-row" ${attrs} type="button">
-                  <div class="wx-search-hit-top">
-                    <span class="wx-search-hit-name">${escapeHtml(h.title)}</span>
-                    <span class="wx-brand-tag">${escapeHtml(h.badge)}</span>
-                    <span class="wx-chat-time">${escapeHtml(formatShortTime(h.createdAtMs))}</span>
-                  </div>
-                  <div class="wx-search-hit-snippet">${escapeHtml(h.snippet)}</div>
-                </button>
-              `;
-            })
-            .join("")}
-        </div>
-      `
-      : "";
+  const hitsHtml = q ? renderLiteHits(state) : "";
 
-  if (entries.length === 0 && searchHits.length === 0) {
+  if (entries.length === 0 && !hitsHtml) {
+    if (q) return `<div class="wx-empty-col"><div class="wx-empty-text">${tHtml("没找到「{0}」", escapeHtml(query.trim()))}</div></div>`;
     if (effectiveFilter !== "all") {
       const filterProv = providerMap.get(effectiveFilter);
       return `
@@ -7513,7 +8455,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
     }
     return `
       <div class="wx-empty-col">
-        <div class="wx-empty-text">${q ? t("未找到匹配的会话或聊天记录") : t("暂无账号或群聊")}</div>
+        <div class="wx-empty-text">${tHtml("暂无账号或群聊")}</div>
         <div class="wx-empty-actions">
           <button class="wx-pill-btn primary" data-desktop-quick-action="create-group" type="button">${tHtml("+ 发起群聊")}</button>
           <button class="wx-pill-btn" data-desktop-quick-add="muse" type="button">${tHtml("+ 添加账号")}</button>
@@ -7984,7 +8926,11 @@ function renderDesktopMiddleColumn(state: ManagerSnapshot, provider: ProviderInf
   return `
     <section class="middle-column wx-middle-col">
       <div class="wx-search-bar lite-list-head" data-wx-drag="1">
-        <span class="lite-list-title">${tHtml("聊天")}</span>
+        <label class="wx-search-box">
+          <span class="wx-search-icon">${ICON_SEARCH}</span>
+          <input id="desktop-search-input" class="wx-search-input" type="text" placeholder="${tHtml("搜聊天、搜记录")}" aria-label="${tHtml("搜聊天、搜记录")}" value="${escapeHtml(desktopSearchQuery)}" autocomplete="off" spellcheck="false" />
+          ${desktopSearchQuery ? `<button id="desktop-search-clear" class="wx-search-clear" type="button" aria-label="${tHtml("清空")}">×</button>` : ""}
+        </label>
         <button id="desktop-quick-plus-btn" class="wx-plus-btn ${desktopQuickMenuOpen ? "active" : ""}" title="${tHtml("加账号或建群")}" aria-label="${tHtml("加账号或建群")}" type="button">${ICON_PLUS}</button>
       </div>
       ${renderDesktopQuickMenu(state)}
@@ -8397,14 +9343,14 @@ function renderDesktopStageArea(
             <span class="lite-stage-sub">${tHtml("主聊天")}</span>
           </div>
           <div class="wx-stage-actions">
-            <button class="wx-hdr-btn" data-provider-id="${escapeHtml(activeAcc.providerId)}" data-rename-uuid="${escapeHtml(activeAcc.uuid)}" type="button">${tHtml("账号设置")}</button>
             <button class="wx-hdr-btn icon-only" data-provider-id="${escapeHtml(activeAcc.providerId)}" data-reload-uuid="${escapeHtml(activeAcc.uuid)}" type="button" title="${tHtml("刷新网页")}">${ICON_REFRESH}</button>
+            ${liteDots(`acc:${activeAcc.providerId}:${activeAcc.uuid}`)}
             ${winControls}
           </div>
         </header>
         <div class="wx-stage-split">
           <div class="wx-webview-mount-hole"></div>
-          ${drawerOpen ? renderDesktopDetailDrawer(state, provider, false) : ""}
+          ${drawerOpen ? renderLiteDrawer(state) : ""}
         </div>
       </main>
     `;
@@ -8429,7 +9375,7 @@ function renderDesktopStageArea(
           ${winControls}
           ${cornerActionsHtml}
         </div>
-        ${drawerOpen && hasTarget && state.conflicts.length === 0 ? renderDesktopDetailDrawer(state, provider, isGroupsView) : ""}
+        ${drawerOpen && hasTarget && state.conflicts.length === 0 ? renderLiteDrawer(state) : ""}
       </div>
     </main>
   `;
@@ -9223,10 +10169,13 @@ function processMuseCutoutAvatarAsync(rawUrl: string): void {
   img.src = rawUrl;
 }
 
+// 打不开的头像（多半是官网的图片地址）记下来，以后直接显示名字的第一个字
+const brokenAvatars = new Set<string>();
+
 function resolveAccountAvatarUrl(
   acc?: { providerId?: string; avatarUrl?: string | null } | null
 ): string | undefined {
-  if (acc?.avatarUrl) {
+  if (acc?.avatarUrl && !brokenAvatars.has(acc.avatarUrl)) {
     if (
       acc.providerId === "muse" &&
       acc.avatarUrl.startsWith("data:image/") &&
@@ -9825,7 +10774,12 @@ function restoreChatMessageScrollPositions(): void {
     const hitEl = document.querySelector<HTMLElement>(`.group-msg[data-msg-id="${CSS.escape(targetId)}"]`);
     if (hitEl) {
       pendingScrollMessageId = null;
-      hitEl.scrollIntoView({ behavior: "smooth", block: "center" });
+      // 直接定到那一条，不然会被「回到最底下」抢走
+      const box = hitEl.closest<HTMLElement>(".group-messages[data-chat-scroll-key]");
+      if (box) {
+        const offset = hitEl.getBoundingClientRect().top - box.getBoundingClientRect().top;
+        setChatScrollTopProgrammatically(box, box.scrollTop + offset - Math.max(40, (box.clientHeight - hitEl.offsetHeight) / 2), false);
+      }
       hitEl.classList.add("is-search-hit");
       window.setTimeout(() => {
         hitEl.classList.remove("is-search-hit");
@@ -10070,6 +11024,7 @@ function isModalCloseBlocked(m: ModalMode): boolean {
     m.kind === "external-agents" ||
     m.kind === "lite-claude" ||
     m.kind === "lite-grok" ||
+    m.kind === "lite-notice" ||
     m.kind === "custom-provider" ||
     m.kind === "prompt-templates" ||
     m.kind === "note-editor"
@@ -10156,11 +11111,14 @@ async function setModal(
     void invoke("stop_lan_sync_share").catch(() => {});
   }
   if (!opts?.preserveReturnStack) {
-    const isParentModal = modal.kind === "cue-auth" || modal.kind === "notes-mobile";
+    const isParentModal = modal.kind === "cue-auth" || modal.kind === "notes-mobile" || modal.kind === "lite-files";
     const isChildModal =
       next.kind === "media-preview" ||
       next.kind === "note-picker" ||
-      next.kind === "note-editor";
+      next.kind === "note-editor" ||
+      next.kind === "lite-info" ||
+      next.kind === "lite-confirm" ||
+      next.kind === "rename";
     if (isParentModal && isChildModal) {
       modalReturnStack.push(modal);
     } else if (next.kind === "none") {
@@ -10278,15 +11236,6 @@ async function callCommand(
   const isNavCmd =
     cmd === "switch_account" || cmd === "select_group_chat" || cmd === "select_provider";
   const isGroupSendCmd = cmd === "send_group_message";
-  if (isGroupSendCmd && typeof args.groupId === "string") {
-    try {
-      await ensureLiteRelayMode(args.groupId);
-    } catch (err) {
-      if (snapshot) snapshot = { ...snapshot, notice: String(err) };
-      render();
-      return false;
-    }
-  }
   if (cmd === "switch_account" && args.providerId && args.uuid) {
     liteVisitedAccounts.add(`${String(args.providerId)}:${String(args.uuid)}`);
   }
@@ -10514,6 +11463,8 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     }
     return "";
   }
+  const liteModal = renderLiteModal(state);
+  if (liteModal !== null) return liteModal;
   if (modal.kind === "update") {
     return renderUpdateModal();
   }
@@ -13111,8 +14062,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           <div class="modal-title">${editing ? t("编辑「{0}」", escapeHtml(gModal.group!.name)) : t("创建群聊")}</div>
           <input id="modal-group-name-input" class="modal-input" maxlength="32" placeholder="${tHtml("群聊名称（如：产品头脑风暴）")}" aria-label="${tHtml("群聊名称")}" value="${escapeHtml(gModal.nameDraft)}" ${saving ? "disabled" : ""} />
           <div class="group-picker-head-row">
-            <div class="modal-desc">${tHtml("勾选谁在群里。没 @ 人时，最先勾的那个先回答")}</div>
-            ${editing ? `<button id="lite-open-roles-btn" class="mini-btn primary-text" type="button" ${saving ? "disabled" : ""}>${tHtml("成员分工")}</button>` : ""}
+            <div class="modal-desc">${tHtml("勾选谁在群里，先勾的排在前面")}</div>
           </div>
           <div class="group-member-picker">
             ${pickerContent || `<div class="group-picker-empty">${isMobilePlatform(state.platform) ? tHtml("还没有登录好的账号，先回首页点右上角的 + 加账号") : tHtml("还没有登录好的账号，先点左上角的 + 加账号")}</div>`}
@@ -13234,7 +14184,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
               boundShort = binding.threadUrl;
             }
           }
-          const bindingHtml = meta.isExternal
+          const bindingHtml = !hasProExtensions() ? "" : meta.isExternal
             ? `<div class="role-thread-row"><span class="thread-stateless-tag">${tHtml("无状态直连（每轮携带完整上下文）")}</span></div>`
             : binding
               ? `
@@ -13257,11 +14207,11 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                 maxlength="120"
                 data-role-provider="${escapeHtml(m.providerId)}"
                 data-role-uuid="${escapeHtml(m.uuid)}"
-                placeholder="${tHtml("成员分工（如：前端性能优化与交互评审）")}"
+                placeholder="${tHtml("比如：专门挑错、负责写文案")}"
                 value="${escapeHtml(curRole)}"
                 ${saving ? "disabled" : ""}
               />
-              <textarea
+              <textarea style="${hasProExtensions() ? "" : "display:none"}"
                 class="modal-textarea role-worknote-input"
                 rows="2"
                 maxlength="4000"
@@ -13278,7 +14228,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         .join("");
 
       tabBody = `
-        <div class="modal-desc">${tHtml("配置各成员分工指令与长期工作笔记（换新会话自动携带），并可重置绑定的专属会话 URL。")}</div>
+        <div class="modal-desc">${tHtml("写给每个成员的话，它在这个群里每次回答都会照着来。不写也行。")}</div>
         <div class="role-list">${roleRowsHtml || `<div class="group-picker-empty">${tHtml("暂无成员")}</div>`}</div>
       `;
     } else if (kModal.tab === "templates") {
@@ -13425,13 +14375,13 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const confirmLabel =
       kModal.tab === "adapters"
         ? saving ? t("保存中...") : t("保存并热生效")
-        : saving ? t("保存中...") : t("保存配置");
+        : saving ? t("保存中...") : t("保存");
 
     return `
       <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
         <div class="modal-card group-knowledge-modal-card">
-          <div class="modal-title">${tHtml("共享上下文 & 技能 · {0}", escapeHtml(latestGroup.name))}</div>
-          <div class="knowledge-tabs">
+          <div class="modal-title">${tHtml("成员分工 · {0}", escapeHtml(latestGroup.name))}</div>
+          <div class="knowledge-tabs" style="${hasProExtensions() ? "" : "display:none"}">
             <button class="knowledge-tab ${kModal.tab === "context" ? "active" : ""}" data-knowledge-tab="context" type="button" ${saving ? "disabled" : ""}>${tHtml("共享上下文")}</button>
             <button class="knowledge-tab ${kModal.tab === "roles" ? "active" : ""}" data-knowledge-tab="roles" type="button" ${saving ? "disabled" : ""}>${tHtml("分工 &amp; 笔记")}</button>
             ${hasProExtensions() ? `
@@ -13789,11 +14739,11 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     return `
       <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
         <div class="modal-card">
-          <div class="modal-title">${tHtml("删除群聊「{0}」", escapeHtml(modal.group.name))}</div>
-          <div class="modal-desc">${tHtml("将删除该群聊及本地群聊记录。各成员账号与原生网页历史不受影响。")}</div>
+          <div class="modal-title">${tHtml("解散「{0}」？", escapeHtml(modal.group.name))}</div>
+          <div class="modal-desc">${tHtml("群里的聊天记录会一起删掉，找不回来。成员的账号，还有你跟它们单独的聊天，都不受影响。")}</div>
           <div class="modal-footer">
             <button id="modal-cancel-btn" class="btn" type="button">${tHtml("取消")}</button>
-            <button id="modal-confirm-btn" class="btn danger" type="button">${tHtml("确认删除")}</button>
+            <button id="modal-confirm-btn" class="btn danger" type="button">${tHtml("解散群")}</button>
           </div>
         </div>
       </div>
@@ -14265,17 +15215,10 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
         <div class="modal-card group-knowledge-modal-card">
           <div class="ext-form-head">
-            <div class="modal-title">${tHtml("全局笔记本 ({0})", notes.length)}</div>
+            <div class="modal-title">${tHtml("笔记 ({0})", notes.length)}</div>
             <button id="notes-new-btn" class="btn primary" type="button">${tHtml("+ 新建")}</button>
           </div>
-          <label class="ai-note-toggle-row ${state.settings.aiNoteAccessEnabled ? "is-on" : ""}">
-            <span class="ai-note-toggle-text">
-              <strong>${tHtml("允许 AI 读写笔记本")}</strong>
-              <small>${state.settings.aiNoteAccessEnabled ? tHtml("单聊与群聊 AI 可读取、新建或追加") : tHtml("关闭状态：AI 不会读取或修改笔记")}</small>
-            </span>
-            <input type="checkbox" class="setting-checkbox" data-ai-note-access-toggle="1" ${state.settings.aiNoteAccessEnabled ? "checked" : ""} />
-          </label>
-          <input id="notes-mobile-search-input" class="modal-input" placeholder="${tHtml("搜索笔记标题、正文或标签...")}" value="${escapeHtml(nm.query)}" />
+          <input id="notes-mobile-search-input" class="modal-input" placeholder="${tHtml("搜笔记")}" value="${escapeHtml(nm.query)}" />
           <div class="tpl-list">
             ${
               filtered.length === 0
@@ -14290,7 +15233,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                         <span class="tpl-title">${escapeHtml(n.title)}</span>
                         <span class="wx-chat-time">${escapeHtml(formatShortTime(n.updatedAtMs))}</span>
                       </div>
-                      <div class="tpl-preview">${escapeHtml(n.content.replace(/\s+/g, " ").trim().slice(0, 100))}</div>
+                      <div class="tpl-preview">${escapeHtml(n.content.replace(/[*`#]+/g, "").replace(/\s+/g, " ").trim().slice(0, 100))}</div>
                     </div>
                   </div>
                 `
@@ -14342,7 +15285,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             )}</div>
             <div class="note-editor-head-ops">
               <button id="note-pin-toggle-btn" class="mini-btn ${nModal.pinnedDraft ? "primary-text" : ""}" type="button" ${saving ? "disabled" : ""}>${nModal.pinnedDraft ? t("★ 已置顶") : t("☆ 置顶")}</button>
-              <button id="note-preview-toggle-btn" class="mini-btn" type="button">${nModal.previewMode ? t("编辑模式") : t("Markdown 预览")}</button>
+              <button id="note-preview-toggle-btn" class="mini-btn" type="button">${nModal.previewMode ? t("改") : t("看效果")}</button>
             </div>
           </div>
           ${
@@ -14360,7 +15303,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             <button id="note-copy-btn" class="mini-btn" type="button" ${!nModal.contentDraft.trim() ? "disabled" : ""}>${tHtml("复制正文")}</button>
             ${!isNew ? `<button id="note-export-md-btn" class="mini-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("导出 .md")}</button>` : ""}
             ${canInsertChat ? `<button id="note-insert-chat-btn" class="mini-btn primary-text" type="button" ${!nModal.contentDraft.trim() ? "disabled" : ""}>${tHtml("发给当前对话")}</button>` : ""}
-            ${activeGrp && viewMode === "groups" ? `<button id="note-push-group-ctx-btn" class="mini-btn" type="button" ${saving || !nModal.contentDraft.trim() ? "disabled" : ""}>${tHtml("写入群共享上下文")}</button>` : ""}
+            ${activeGrp && viewMode === "groups" ? `<button id="note-push-group-ctx-btn" class="mini-btn" type="button" ${saving || !nModal.contentDraft.trim() ? "disabled" : ""}>${tHtml("放进群公告")}</button>` : ""}
             ${!isNew ? `<button id="note-delete-btn" class="mini-btn danger" type="button" ${saving ? "disabled" : ""}>${tHtml("删除")}</button>` : ""}
           </div>
           <div class="modal-footer">
@@ -14401,7 +15344,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                         ${n.pinned ? `<span class="wx-note-pin">★</span>` : ""}
                         <span class="tpl-title">${escapeHtml(n.title)}</span>
                       </div>
-                      <div class="tpl-preview">${escapeHtml(n.content.replace(/\s+/g, " ").trim().slice(0, 100))}</div>
+                      <div class="tpl-preview">${escapeHtml(n.content.replace(/[*`#]+/g, "").replace(/\s+/g, " ").trim().slice(0, 100))}</div>
                     </div>
                     <div class="tpl-item-ops">
                       <button class="mini-btn primary-text" data-pick-note-id="${escapeHtml(n.id)}" type="button">${tHtml("引用")}</button>
@@ -15128,6 +16071,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       </div>
     `;
   }
+  if (modal.kind !== "remove") return "";
   return `
     <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
       <div class="modal-card">
@@ -15385,7 +16329,7 @@ function renderLiteMobileGroupRow(state: ManagerSnapshot, g: GroupChatRecord): s
   let preview = t("还没有消息，点进去说第一句");
   if (last) {
     const who = last.role === "user" ? t("我") : resolveGroupMessageSenderName(state, last);
-    const text = last.content.replace(/\s+/g, " ").trim();
+    const text = last.content.replace(/[*`#]+/g, "").replace(/\s+/g, " ").trim();
     preview = text
       ? `${who}：${text}`
       : (last.media?.length ?? 0) > 0
@@ -15393,7 +16337,7 @@ function renderLiteMobileGroupRow(state: ManagerSnapshot, g: GroupChatRecord): s
         : t("{0} 正在回答…", who);
   }
   return `
-    <div class="lm-group" data-select-group-id="${escapeHtml(g.id)}" role="button" tabindex="0">
+    <div class="lm-group" data-select-group-id="${escapeHtml(g.id)}" data-chat-entry-id="${escapeHtml(`group:${g.id}`)}" data-chat-pinned="${desktopPinnedIds.has(`group:${g.id}`) ? "1" : "0"}" data-lite-sort role="button" tabindex="0">
       <div class="wx-chat-avatar wx-group-avatar-wrap">
         ${renderGroupAvatarGrid(state, g)}
         ${unread > 0 ? renderUnreadBadgeHtml(unread) : ""}
@@ -15409,6 +16353,7 @@ function renderLiteMobileGroupRow(state: ManagerSnapshot, g: GroupChatRecord): s
           ${waiting > 0 ? `<span class="lite-row-status wait">${tHtml("{0} 个等审批", waiting)}</span>` : ""}
         </div>
       </div>
+      <button class="lm-more" data-lite-do="row-menu" data-lite-id="${escapeHtml(`group:${g.id}`)}" aria-label="${tHtml("更多")}" type="button">${ICON_MORE_DOTS}</button>
     </div>
   `;
 }
@@ -15420,8 +16365,9 @@ function renderLiteMobileMemberRow(state: ManagerSnapshot, acc: AccountRecord): 
   const unread = getUnreadCount(unreadKeyForAccount(acc.providerId, acc.uuid));
   const switching = isSameKey(effectiveSwitchingKey(state), acc);
   const name = localizeAccountAlias(acc.alias);
+  const entryId = `acc:${acc.providerId}:${acc.uuid}`;
   return `
-    <div class="lm-member ${switching ? "switching" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}" role="button" tabindex="0">
+    <div class="lm-member ${switching ? "switching" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}" data-chat-entry-id="${escapeHtml(entryId)}" data-chat-pinned="${desktopPinnedIds.has(entryId) ? "1" : "0"}" data-lite-sort role="button" tabindex="0">
       <div class="wx-chat-avatar ${av ? "has-photo" : ""}">
         ${av ? `<img src="${escapeHtml(av)}" alt="" class="wx-avatar-img" draggable="false" data-avatar-fallback="${escapeHtml(computeAvatarText(acc))}" />` : `<span>${escapeHtml(computeAvatarText(acc))}</span>`}
         ${unread > 0 ? renderUnreadBadgeHtml(unread) : ""}
@@ -15437,15 +16383,33 @@ function renderLiteMobileMemberRow(state: ManagerSnapshot, acc: AccountRecord): 
             ? `<span class="lite-row-status ${st.tone}">${escapeHtml(st.text)}${st.sub ? `<span class="lite-row-extra">${escapeHtml(st.sub)}</span>` : ""}</span>`
             : ""
       }
-      <button class="lm-more" data-provider-id="${escapeHtml(acc.providerId)}" data-rename-uuid="${escapeHtml(acc.uuid)}" aria-label="${tHtml("{0} 的设置", escapeHtml(name))}" type="button">${ICON_MORE_DOTS}</button>
+      <button class="lm-more" data-lite-do="row-menu" data-lite-id="${escapeHtml(entryId)}" aria-label="${tHtml("更多")}" type="button">${ICON_MORE_DOTS}</button>
     </div>
   `;
 }
 
 function renderLiteMobileHome(state: ManagerSnapshot): string {
   const enabled = new Set(state.providers.filter((p) => p.enabled && isLiteProviderId(p.id)).map((p) => p.id));
-  const accounts = state.accounts.filter((a) => enabled.has(a.providerId));
-  const groups = state.groupChats;
+  // 顺序、置顶和电脑版用同一份记录
+  const inOrder = <T,>(items: T[], id: (x: T) => string, at: (x: T) => number): T[] => {
+    const list = items.map((item) => {
+      const key = id(item);
+      return { item, id: key, pinned: desktopPinnedIds.has(key), orderRank: 0, timeMs: 0, activityMs: Math.max(at(item), chatLastTouchMs[key] ?? 0) };
+    });
+    sortChatEntries(list);
+    return list.map((x) => x.item);
+  };
+  const allAccounts = inOrder(
+    state.accounts.filter((a) => enabled.has(a.providerId)),
+    (a) => `acc:${a.providerId}:${a.uuid}`,
+    (a) => latestMessageTimestamp(liteDirectChat(state, a)?.messages)
+  );
+  const allGroups = inOrder(state.groupChats, (g) => `group:${g.id}`, (g) => latestMessageTimestamp(g.messages));
+  const q = mobileMessagesQuery.trim().toLowerCase();
+  const accounts = q ? allAccounts.filter((a) => a.alias.toLowerCase().includes(q)) : allAccounts;
+  const groups = q
+    ? allGroups.filter((g) => [g.name, ...g.members.map((m) => resolveMemberMeta(state, m).alias)].some((x) => x.toLowerCase().includes(q)))
+    : allGroups;
   const addButtons = state.providers
     .filter((p) => enabled.has(p.id))
     .map(
@@ -15470,20 +16434,31 @@ function renderLiteMobileHome(state: ManagerSnapshot): string {
       ${renderAppLogoSvg("lm-logo")}
       <div class="lm-title">${tHtml("一桌")}</div>
       ${renderUpdatePill()}
+      ${renderLiteNotesBtn(state, "lm-icon-btn")}
       <button id="settings-btn" class="lm-icon-btn" aria-label="${tHtml("设置")}" type="button">${ICON_SETTINGS}</button>
       <button id="mobile-quick-menu-btn" class="lm-icon-btn" aria-label="${tHtml("加账号或建群")}" type="button">${ICON_PLUS}</button>
       ${renderMobileQuickMenu(state)}
     </header>
     ${renderConflictsHtml(state)}
+    ${
+      allAccounts.length + allGroups.length > 0
+        ? `<label class="lm-search">
+            <span class="wx-search-icon">${ICON_SEARCH}</span>
+            <input id="mobile-messages-search" type="text" enterkeyhint="search" placeholder="${tHtml("搜聊天、搜记录")}" aria-label="${tHtml("搜聊天、搜记录")}" value="${escapeHtml(mobileMessagesQuery)}" autocomplete="off" />
+            ${mobileMessagesQuery ? `<button id="mobile-messages-search-clear" class="wx-search-clear" type="button" aria-label="${tHtml("清空")}">×</button>` : ""}
+          </label>`
+        : ""
+    }
     <div class="mobile-im-scroll lm-scroll">
-      <section class="lm-section">
+      ${q && groups.length === 0 ? "" : `<section class="lm-section">
         <h2 class="lm-section-title">${tHtml("群聊")}</h2>
         <div class="lm-groups">${groupsHtml}</div>
-      </section>
-      <section class="lm-section">
+      </section>`}
+      ${q && accounts.length === 0 ? "" : `<section class="lm-section">
         <h2 class="lm-section-title">${tHtml("成员")}</h2>
         ${membersHtml}
-      </section>
+      </section>`}
+      ${q ? renderLiteHits(state) || (groups.length + accounts.length ? "" : `<div class="lm-empty-text">${tHtml("没找到「{0}」", escapeHtml(mobileMessagesQuery.trim()))}</div>`) : ""}
     </div>
   `;
 }
@@ -16866,7 +17841,7 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
                       ${renderChatWorkflowActionsHtml(msg.content)}
                       ${errHtml}
                     </div>
-                    ${copyBtnHtml ? `<div class="chat-msg-actions assistant">${copyBtnHtml}</div>` : ""}
+                    ${copyBtnHtml ? `<div class="chat-msg-actions assistant">${copyBtnHtml}<button class="mini-link-btn" data-lite-note="${escapeHtml(msg.id)}" type="button">${tHtml("存笔记")}</button></div>` : ""}
                   </div>
                 </div>
               `;
@@ -16882,7 +17857,7 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
   const attachTitle = t("加图片或文件，一次最多 6 个，单个最大 {0}", `${liteMaxFileBytes([cfg.providerId]) / LITE_MB}MB`);
   const inputPlaceholder = isMobile
     ? t("给 {0} 发消息…", cfg.displayName)
-    : t("给 {0} 发消息（支持图片/文件拖入或粘贴，Enter 发送，Shift+Enter 换行）", cfg.displayName);
+    : t("给 {0} 发消息，Enter 发送", cfg.displayName);
 
   const archivedTopics: DirectChatTopic[] = directChat?.archivedTopics ?? [];
   const hasTopics = archivedTopics.length > 0;
@@ -16931,11 +17906,11 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
           ${cfg.modeSegHtml ?? cfg.badgeHtml}
         </div>
         <div class="group-header-actions cue-direct-actions">
-          <button class="btn" data-provider-id="${escapeHtml(cfg.providerId)}" data-rename-uuid="${escapeHtml(cfg.uuid)}" type="button">${tHtml("账号设置")}</button>
           ${hasTopics ? `<div class="direct-topics-wrap"><button id="direct-topics-toggle-btn" class="btn ${directTopicsOpen ? "primary" : ""}" type="button" title="${tHtml("切换历史话题")}">${ICON_HISTORY}<span>${tHtml("话题({0})", archivedTopics.length)}</span></button>${topicsPopoverHtml}</div>` : ""}
           <button id="cue-direct-new-topic-btn" class="btn" type="button" ${!canNewTopic || cueStageBusy ? "disabled" : ""}>${tHtml("新对话")}</button>
           ${cfg.extraHeaderActionsHtml}
           ${cfg.logoutBtnHtml ?? ""}
+          ${liteDots(`acc:${cfg.providerId}:${cfg.uuid}`)}
         </div>
       </div>
       ${cfg.limitBannerHtml ?? ""}
@@ -16954,11 +17929,10 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
           </div>
         </div>
         <div class="group-header-actions cue-direct-actions wx-mob-hdr-ops">
-          <button id="direct-search-toggle-btn" class="wx-hdr-btn icon-only ${directSearchOpen ? "active" : ""}" type="button" title="${tHtml("搜索当前对话")}">${ICON_SEARCH}</button>
           ${hasTopics ? `<div class="direct-topics-wrap"><button id="direct-topics-toggle-btn" class="wx-hdr-btn ${directTopicsOpen ? "active" : ""}" type="button" title="${tHtml("历史话题")}">${tHtml("话题({0})", archivedTopics.length)}</button>${topicsPopoverHtml}</div>` : ""}
           <button id="cue-direct-new-topic-btn" class="wx-hdr-btn" type="button" ${!canNewTopic || cueStageBusy ? "disabled" : ""}>${tHtml("新对话")}</button>
-          ${cfg.extraHeaderActionsHtml}
-          ${cfg.logoutBtnHtml ?? ""}
+          ${isMobile ? "" : `${cfg.extraHeaderActionsHtml}${cfg.logoutBtnHtml ?? ""}`}
+          ${liteDots(`acc:${cfg.providerId}:${cfg.uuid}`)}
           ${cfg.isModal && !isMobile ? `<button id="modal-cancel-btn" class="ghost-icon-btn" type="button" aria-label="${tHtml("关闭")}">✕</button>` : ""}
         </div>
       </div>
@@ -18357,38 +19331,14 @@ function renderMessageTextWithMentions(content: string, memberAliases: string[])
   return out || renderPlainTextWithMentions(normalized, memberAliases);
 }
 
-function formatReviewStageChain(labels: string[]): string {
-  if (labels.length < 2) return "";
-  return labels
-    .map((label, idx) => {
-      const stage =
-        idx === 0
-          ? t("初稿")
-          : idx === labels.length - 1 && labels.length >= 3
-            ? t("综合定稿")
-            : t("交叉评审");
-      return `${label}（${stage}）`;
-    })
-    .join(" → ");
-}
-
 function formatComposerHintText(
   draft: string,
   selectedTargets: AccountKey[],
   members: Array<{ key: AccountKey; alias: string; categoryId: string }>,
   workflowMode: GroupWorkflowMode = "parallel",
-  maxRelayHops = 2,
   selectedAutoChannels: Array<{ id: string; label: string }> = []
 ): string {
   const inline = extractComposerAtMentions(draft, members);
-  const modeSuffix =
-    workflowMode === "commander"
-      ? t(" · 指挥官派活（最多 {0} 轮）", maxRelayHops)
-      : workflowMode === "review"
-        ? t(" · 评审流（初稿 → 评审 → 定稿）")
-        : workflowMode === "a2a_relay"
-          ? t(" · A2A接力（最多 {0} 跳）", maxRelayHops)
-          : "";
   if (inline.hasMention) {
     if (inline.isAll) {
       return t("所有成员都会回答，每个号都耗额度");
@@ -18404,14 +19354,10 @@ function formatComposerHintText(
         ...inline.labels.map((l) => `@${l}`),
         ...extraAuto.map((c) => t("{0}(自动)", c.label)),
       ];
-      if (reviewLabels.length >= 2) {
-        return t("检测到正文 @，评审流顺序：{0}", formatReviewStageChain(reviewLabels));
-      }
+      if (reviewLabels.length >= 2) return liteChainText(reviewLabels);
     }
     if (extraAuto.length > 0) {
-      return t("检测到正文 @{0}：将同时转发给 {1}{2}", inline.labels.join("、@"), extraAuto
-        .map((c) => t("{0}(自动选号)", c.label))
-        .join("、"), modeSuffix);
+      return t("只发给 {0}", [...inline.labels.map((l) => `@${l}`), ...extraAuto.map((c) => t("{0}(自动选号)", c.label))].join("、"));
     }
     return t("只发给 @{0}", inline.labels.join("、@"));
   }
@@ -18428,32 +19374,12 @@ function formatComposerHintText(
       parts.push(t("{0}(自动按额度选号)", ac.label));
     }
     if (workflowMode === "review" && parts.length >= 2) {
-      return t("评审流顺序：{0}", formatReviewStageChain(parts));
+      return liteChainText(parts);
     }
     return t("只发给 {0}", parts.join("、"));
   }
-  if (workflowMode === "commander") {
-    return t("指挥官模式：默认由指挥官拆解任务并并行派发给其他成员执行，完成后自动汇总验收（最多 {0} 轮）；可用 @ 手动直达指定成员", maxRelayHops);
-  }
-  if (workflowMode === "review") {
-    return t("评审流模式：按成员顺序串行执行（初稿 → 交叉评审 → 综合定稿）；按顺序点选上方成员或在正文按顺序 @ 可自定义先后顺序");
-  }
-  if (workflowMode === "a2a_relay") {
-    const first = liteFirstResponder(members);
-    return first ? t("没 @ 人时，{0} 先答", first.alias) : liteNoResponderHint(members);
-  }
-  const lead = liteFirstResponder(members);
-  return lead ? t("没 @ 人时，{0} 先答", lead.alias) : liteNoResponderHint(members);
-}
-
-// 和后端一致：没 @ 人时不找 Claude 和 Grok，群里只有它们时除外
-function liteFirstResponder<T extends { key: AccountKey; alias: string }>(members: T[]): T | undefined {
-  const onlyCli = members.every((m) => m.key.providerId === "cli");
-  return members.find(
-    (m) =>
-      (onlyCli || m.key.providerId !== "cli") &&
-      (!snapshot || !resolveMemberMeta(snapshot, m.key).loggedOut)
-  );
+  const group = snapshot ? resolveEffectiveActiveGroup(snapshot) : undefined;
+  return group ? liteWhoAnswers(group, members) : "";
 }
 
 function liteNoResponderHint(members: Array<{ key: AccountKey }>): string {
@@ -18813,7 +19739,7 @@ function renderGroupMessagesHtml(
                 : msg.status === "sending"
                   ? `<span class="group-status-pill sending">${tHtml("思考中…")}</span>`
                   : msg.status === "streaming"
-                    ? `<span class="group-status-pill streaming">${waitingDispatch ? tHtml("等待派单") : tHtml("输入中…")}</span>`
+                    ? `<span class="group-status-pill streaming">${waitingDispatch ? tHtml("等派活") : tHtml("输入中…")}</span>`
                     : msg.status === "waiting_approval"
                       ? `<span class="group-status-pill warn">${tHtml("等审批")}</span>`
                       : msg.status === "needs_auth"
@@ -18823,9 +19749,9 @@ function renderGroupMessagesHtml(
                           : "";
             const stagePill = msg.task?.summaryOf
               ? `<span class="lite-summary-pill">${tHtml("总结")}</span>`
-              : msg.stageLabel
-              ? `<span class="group-stage-pill">${escapeHtml(msg.stageLabel === "已拦截空转" ? t("接力已结束") : msg.stageLabel)}</span>`
-              : "";
+              : liteStageName(msg.stageLabel ?? "")
+                ? `<span class="lite-stage-pill">${escapeHtml(liteStageName(msg.stageLabel ?? ""))}</span>`
+                : "";
 
             const mediaItems = msg.media ?? [];
             const mediaHtml = renderMessageMediaHtml(mediaItems, { providerId: senderKey?.providerId, accountUuid: senderKey?.uuid, inGroup: true });
@@ -18864,8 +19790,8 @@ function renderGroupMessagesHtml(
             const syncBtnHtml = canSyncReply
               ? `<button class="group-pin-icon-btn ${isSyncing ? "is-spinning" : ""}" data-sync-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("同步最新回复（不重发）")}" aria-label="${tHtml("同步最新回复")}" type="button" ${isSyncing ? "disabled" : ""}>${ICON_REFRESH}</button>`
               : "";
-            const pinBtnHtml = msg.content.trim()
-              ? ``
+            const pinBtnHtml = msg.content.trim() && !isRunning(msg)
+              ? `<button class="group-pin-icon-btn" data-lite-note="${escapeHtml(msg.id)}" data-tooltip="${tHtml("存笔记")}" aria-label="${tHtml("存笔记")}" type="button">${ICON_NOTEBOOK_SM}</button>`
               : "";
             const quoteBtnHtml = liteQuoteText(msg)
               ? `<button class="group-pin-icon-btn" data-quote-group-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("引用回复")}" aria-label="${tHtml("引用回复")}" type="button">${ICON_QUOTE}</button>`
@@ -18875,7 +19801,7 @@ function renderGroupMessagesHtml(
               : quoteBtnHtml;
             const pinHoverAction =
               syncBtnHtml || pinBtnHtml || copyBtnHtml
-                ? `<div class="group-save-ctx-wrap ${isSyncing ? "is-active" : ""}">${copyBtnHtml}${syncBtnHtml}${pinBtnHtml}</div>`
+                ? `<div class="group-save-ctx-wrap ${isSyncing ? "is-active" : ""}">${copyBtnHtml}${pinBtnHtml}${syncBtnHtml}</div>`
                 : "";
 
             const groupApprovalCard =
@@ -18956,7 +19882,7 @@ function renderGroupMessagesHtml(
                     ${groupApprovalCard}
                     ${authCard}
                     ${canContinueCommander || canSummarizeAgain ? `<div class="group-error-ops">
-                      ${canContinueCommander ? `<button class="mini-btn primary-text" data-retry-msg-id="${escapeHtml(msg.id)}" data-continue-commander type="button">${tHtml("继续指挥")}</button>` : ""}
+                      ${canContinueCommander ? `<button class="mini-btn primary-text" data-retry-msg-id="${escapeHtml(msg.id)}" data-continue-commander type="button">${tHtml("接着派活")}</button>` : ""}
                       ${canSummarizeAgain ? `<button class="mini-btn" data-retry-msg-id="${escapeHtml(msg.id)}" type="button">${tHtml("重新汇总")}</button>` : ""}
                     </div>` : ""}
                     ${pinHoverAction}
@@ -19116,7 +20042,6 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
     selectedTargets,
     composerMembers,
     workflowMode,
-    maxRelayHops,
     selectedAutoChannels
   );
   const knowledgeCount =
@@ -19184,9 +20109,10 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
         </div>
       </div>
       <div class="group-header-actions wx-group-hdr-ops">
-        <button id="group-edit-members-btn" class="wx-hdr-btn" type="button">${tHtml("群设置")}</button>
+        ${liteDots(`group:${activeGroup.id}`)}
       </div>
     </div>
+    ${renderLiteNoticeBar(activeGroup)}
   `;
 
   const commanderMember =
@@ -19240,74 +20166,11 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
           <span class="wx-group-count-txt">${tHtml("{0} 人", activeGroup.members.length)}</span>
         </div>
         <div class="wx-mob-group-right">
-          <button id="group-edit-members-btn" class="wx-hdr-btn" type="button">${tHtml("群设置")}</button>
+          ${liteDots(`group:${activeGroup.id}`)}
         </div>
       </div>
-      ${
-        mobileGroupToolsOpen
-          ? `
-        <div class="wx-mob-group-tools-drawer">
-          <div class="group-member-bar">
-            ${groupByMemberCategory(state, memberEntries)
-              .map(
-                (cat) => `
-                  <div class="member-category-group">
-                    <span class="member-category-badge" title="${escapeHtml(cat.label)}" aria-label="${escapeHtml(cat.label)}">${renderCategoryIcon(state, cat)}</span>
-                    ${cat.items
-                      .map((m) => {
-                        const chipAttrs = m.isExternal
-                          ? `data-open-ext-agent-id="${escapeHtml(m.key.uuid)}"`
-                          : `data-jump-provider="${escapeHtml(m.key.providerId)}" data-jump-uuid="${escapeHtml(m.key.uuid)}"`;
-                        const chipTitle = m.isExternal
-                          ? t("点击编辑「{0}」直连配置", escapeHtml(m.alias))
-                          : m.hasBinding
-                            ? t("已绑定群专属会话 · 点击进入「{0}」({1}) 页面", escapeHtml(m.alias), escapeHtml(cat.label))
-                            : t("点击进入「{0}」({1}) 原生会话页", escapeHtml(m.alias), escapeHtml(cat.label));
-                        return `
-                          <button
-                            class="group-member-chip ${m.isNeedsAuth ? "warn" : m.isBusy ? "busy" : m.loggedOut ? "offline" : m.warm ? "warm" : ""}"
-                            ${chipAttrs}
-                            title="${chipTitle}"
-                            type="button"
-                          >
-                            <span class="group-chip-dot"></span>
-                            <span class="group-chip-name">${escapeHtml(m.alias)}</span>
-                            ${m.hasBinding ? `<span class="group-chip-provider">${tHtml("会话")}</span>` : ""}
-                          </button>
-                        `;
-                      })
-                      .join("")}
-                  </div>
-                `
-              )
-              .join("")}
-          </div>
-          <div class="group-header-actions wx-mob-group-ops">
-            ${
-              newTopicConfirmGroupId === activeGroup.id
-                ? `
-                  <div class="new-topic-confirm">
-                    <span class="new-topic-confirm-label">${tHtml("开启新话题：")}</span>
-                    <button id="group-new-topic-keep-btn" class="btn primary" type="button">${tHtml("保留共享上下文")}</button>
-                    <button id="group-new-topic-clean-btn" class="btn" type="button">${tHtml("全部清空")}</button>
-                    <button id="group-new-topic-cancel-btn" class="btn" type="button">${tHtml("取消")}</button>
-                  </div>
-                `
-                : `
-                  <button id="group-new-topic-btn" class="btn" type="button">${tHtml("新话题")}</button>
-                  ${canPinRound ? `<button id="group-pin-round-btn" class="btn knowledge-btn" type="button">${ICON_PIN}<span>${tHtml("沉淀结论")}</span></button>` : ""}
-                  <button id="group-knowledge-btn" class="btn knowledge-btn" type="button">${tHtml("知识库{0}", knowledgeCount > 0 ? `<span class="count-badge">${knowledgeCount}</span>` : "")}</button>
-                  <button id="group-edit-members-btn" class="btn" type="button">${tHtml("编辑成员")}</button>
-                  <button id="group-export-md-btn" class="btn" type="button" ${activeGroup.messages.length === 0 ? "disabled" : ""}>${tHtml("导出")}</button>
-                  <button id="group-clear-msgs-btn" class="btn" type="button" ${activeGroup.messages.length === 0 ? "disabled" : ""}>${tHtml("清空")}</button>
-                `
-            }
-          </div>
-        </div>
-      `
-          : ""
-      }
     </div>
+    ${renderLiteNoticeBar(activeGroup)}
   `;
 
   return `
@@ -19330,6 +20193,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
             ? `
           <div class="wx-composer-toolbar">
             <div class="wx-toolbar-left">
+              ${renderLiteModeChip(activeGroup)}
               <button id="wx-group-target-popover-btn" class="wx-toolbar-chip ${selectedTargets.length > 0 || selectedAutoChannels.length > 0 || groupTargetPopoverOpen ? "active" : ""}" type="button" title="${tHtml("指定谁来回答（输入 @ 也可以）")}">@ ${escapeHtml(selectedTargetLabel)}</button>
               <span id="group-target-hint" class="lite-target-hint">${escapeHtml(targetHint)}</span>
             </div>
@@ -19343,7 +20207,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
                   : `<span class="wx-toolbar-stop-wrap">${renderGroupStopButtonHtml(activeGroup)}</span>
                      <span id="lite-summary-slot">${renderLiteSummaryHtml(state, activeGroup)}</span>
                      <button class="wx-toolbar-chip ${liteComposerPanel === "phrases" ? "active" : ""}" data-lite-panel="phrases" type="button" title="${tHtml("存几句常发的话，点一下填进输入框")}">${tHtml("常用话")}</button>
-                     ${hasActiveGroupRelay(activeGroup) ? "" : `<button id="group-new-topic-btn" class="wx-toolbar-chip" type="button" title="${tHtml("清空这个群的聊天记录，每个成员重新开始聊")}">${tHtml("新话题")}</button>`}`
+                     ${isMobile || hasActiveGroupRelay(activeGroup) ? "" : `<button id="group-new-topic-btn" class="wx-toolbar-chip" type="button" title="${tHtml("清空这个群的聊天记录，每个成员重新开始聊")}">${tHtml("新话题")}</button>`}`
               }
             </div>
           </div>
@@ -19486,6 +20350,11 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
 function render(): void {
   const root = document.querySelector<HTMLElement>("#app");
   if (!root || !snapshot) return;
+  if (liteDrag?.active) {
+    // 正拖着，等松手再画，不然那一行会从手里掉下来
+    liteRenderAfterDrag = true;
+    return;
+  }
   if (imeComposing) {
     const ae = document.activeElement;
     const isEditing =
@@ -19546,6 +20415,7 @@ function render(): void {
     "ext-agent-workdir-input",
     "group-chat-input",
     "lite-phrase-input",
+    "lite-notice-input",
     "group-search-input",
     "cue-direct-input",
     "direct-search-input",
@@ -19669,6 +20539,7 @@ function render(): void {
           <div class="mobile-im-body">${renderLiteMobileHome(snapshot)}</div>
           ${renderDesktopNoticeToast(snapshot)}
           ${renderDownloadToast()}
+          ${renderLiteRowMenu(snapshot)}
           ${renderModal(snapshot, provider)}
         </div>
       `;
@@ -19747,6 +20618,7 @@ function render(): void {
         ${renderDesktopControlFloatingBar()}
         ${renderDesktopNoticeToast(snapshot)}
         ${renderDownloadToast()}
+        ${renderLiteRowMenu(snapshot)}
         ${renderModal(snapshot, provider)}
       </div>
     `;
@@ -20690,14 +21562,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   });
 
-  const mobileMsgSearchInput = document.querySelector<HTMLInputElement>("#mobile-messages-search");
-  mobileMsgSearchInput?.addEventListener("input", () => {
-    mobileMessagesQuery = mobileMsgSearchInput.value;
-    rerenderPreservingScroll();
-  });
-
   document.querySelector("#mobile-messages-search-clear")?.addEventListener("click", () => {
     mobileMessagesQuery = "";
+    queueLiteSearch("");
     rerenderPreservingScroll();
   });
 
@@ -21090,14 +21957,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     showInlineNotice(t("已保存筛选栏设置"));
   });
 
-  const desktopSearchInput = document.querySelector<HTMLInputElement>("#desktop-search-input");
-  desktopSearchInput?.addEventListener("input", () => {
-    desktopSearchQuery = desktopSearchInput.value;
-    rerenderPreservingScroll();
-  });
-
   document.querySelector("#desktop-search-clear")?.addEventListener("click", () => {
     desktopSearchQuery = "";
+    queueLiteSearch("");
     rerenderPreservingScroll();
   });
 
@@ -21298,90 +22160,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     },
     { passive: false }
   );
-
-  document.querySelectorAll<HTMLElement>(".wx-chat-row[data-chat-entry-id]").forEach((row) => {
-    row.addEventListener("dragstart", (ev) => {
-      if (
-        row.getAttribute("draggable") !== "true" ||
-        isMobilePlatform(state.platform) ||
-        modal.kind !== "none" ||
-        busy
-      ) {
-        ev.preventDefault();
-        return;
-      }
-      const entryId = row.dataset.chatEntryId;
-      if (!entryId) {
-        ev.preventDefault();
-        return;
-      }
-      draggingChatEntryId = entryId;
-      draggingChatEntryPinned = row.dataset.chatPinned === "1";
-      if (ev.dataTransfer) {
-        ev.dataTransfer.effectAllowed = "move";
-        ev.dataTransfer.setData("text/plain", entryId);
-      }
-      requestAnimationFrame(() => row.classList.add("dragging"));
-    });
-
-    row.addEventListener("dragover", (ev) => {
-      if (!draggingChatEntryId) return;
-      const targetId = row.dataset.chatEntryId;
-      const targetPinned = row.dataset.chatPinned === "1";
-      if (!targetId || targetId === draggingChatEntryId || targetPinned !== draggingChatEntryPinned) {
-        return;
-      }
-      ev.preventDefault();
-      if (ev.dataTransfer) ev.dataTransfer.dropEffect = "move";
-      const rect = row.getBoundingClientRect();
-      const insertBefore = ev.clientY < rect.top + rect.height / 2;
-      row.classList.toggle("drag-over-top", insertBefore);
-      row.classList.toggle("drag-over-bottom", !insertBefore);
-    });
-
-    row.addEventListener("dragleave", (ev) => {
-      if (row.contains(ev.relatedTarget as Node | null)) return;
-      row.classList.remove("drag-over-top", "drag-over-bottom");
-    });
-
-    row.addEventListener("drop", (ev) => {
-      if (!draggingChatEntryId) return;
-      ev.preventDefault();
-      ev.stopPropagation();
-      const srcId = draggingChatEntryId;
-      const srcPinned = draggingChatEntryPinned;
-      const targetId = row.dataset.chatEntryId;
-      const targetPinned = row.dataset.chatPinned === "1";
-      const insertBefore = row.classList.contains("drag-over-top");
-      row.classList.remove("drag-over-top", "drag-over-bottom");
-      draggingChatEntryId = null;
-      if (!targetId || targetId === srcId || targetPinned !== srcPinned) return;
-
-      const visibleIds = Array.from(
-        document.querySelectorAll<HTMLElement>(".wx-chat-row[data-chat-entry-id]")
-      )
-        .map((el) => el.dataset.chatEntryId)
-        .filter((x): x is string => Boolean(x));
-
-      const reorderedVisible = [...visibleIds];
-      const fromVis = reorderedVisible.indexOf(srcId);
-      if (fromVis === -1) return;
-      reorderedVisible.splice(fromVis, 1);
-      const toVis = reorderedVisible.indexOf(targetId);
-      if (toVis === -1) return;
-      reorderedVisible.splice(insertBefore ? toVis : toVis + 1, 0, srcId);
-
-      applyChatOrderReorder(visibleIds, reorderedVisible);
-      rerenderPreservingScroll();
-    });
-
-    row.addEventListener("dragend", () => {
-      draggingChatEntryId = null;
-      document
-        .querySelectorAll<HTMLElement>(".wx-chat-row.dragging, .wx-chat-row.drag-over-top, .wx-chat-row.drag-over-bottom")
-        .forEach((el) => el.classList.remove("dragging", "drag-over-top", "drag-over-bottom"));
-    });
-  });
 
   document.querySelectorAll<HTMLElement>("[data-desktop-pin-id]").forEach((btn) => {
     btn.addEventListener("click", (ev) => {
@@ -22312,7 +23090,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelectorAll<HTMLElement>("[data-select-group-id]").forEach((row) => {
     row.addEventListener("click", async (ev) => {
       if (
-        (ev.target as HTMLElement | null)?.closest(".reorder-stack, .mob-drag-handle, [data-desktop-pin-id]") ||
+        (ev.target as HTMLElement | null)?.closest(".reorder-stack, .mob-drag-handle, .lm-more, [data-desktop-pin-id]") ||
         Date.now() < suppressMobileRowClickUntilMs
       ) {
         return;
@@ -22353,13 +23131,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       await callCommand("select_group_chat", { groupId: gid });
       await liteSyncApprovedReplies(gid);
     });
-  });
-
-  document.querySelector("#lite-open-roles-btn")?.addEventListener("click", async () => {
-    if (modal.kind !== "group" || !modal.group) return;
-    const gid = modal.group.id;
-    const latest = snapshot?.groupChats.find((g) => g.id === gid);
-    if (latest) await openGroupKnowledgeModal(latest, "roles");
   });
 
   document.querySelector("#group-knowledge-btn")?.addEventListener("click", async () => {
@@ -23542,7 +24313,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       categoryId: resolveMemberCategory(state, m).id,
     }));
     const activeWorkflowMode: GroupWorkflowMode = activeGroup?.workflowMode ?? "parallel";
-    const activeRelayHops = activeGroup?.maxRelayHops ?? 2;
     const composerCategories = activeGroup
       ? groupByMemberCategory(
           state,
@@ -23681,7 +24451,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         validSelected,
         composerMembers,
         activeWorkflowMode,
-        activeRelayHops,
         validAutoLabels
       );
     };
@@ -27573,7 +28342,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
     row.addEventListener("click", async (ev) => {
       if (
-        (ev.target as HTMLElement | null)?.closest(".reorder-stack, .mob-drag-handle, [data-desktop-pin-id]") ||
+        (ev.target as HTMLElement | null)?.closest(".reorder-stack, .mob-drag-handle, .lm-more, [data-desktop-pin-id]") ||
         Date.now() < suppressMobileRowClickUntilMs
       ) {
         return;
@@ -30794,7 +31563,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       }
     } else if (currentModal.kind === "delete-group") {
       await setModal({ kind: "none" });
-      await callCommand("delete_group_chat", { groupId: currentModal.group.id });
+      if (await callCommand("delete_group_chat", { groupId: currentModal.group.id })) {
+        forgetLiteEntry(`group:${currentModal.group.id}`);
+        mobileGroupListOpen = true;
+        showInlineNotice(t("「{0}」解散了", currentModal.group.name));
+      }
     } else if (currentModal.kind === "proxy-pool") {
       if (currentModal.saving) return;
       const lines = currentModal.proxiesDraft
@@ -31154,7 +31927,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         groupId: state.activeGroupId,
         snippet,
       });
-      snapshot.notice = t("已写入当前群共享上下文");
+      snapshot.notice = t("放进群公告了");
       await setModal({ kind: "none" });
     } catch (err) {
       if (modal === cur) cur.error = String(err);
@@ -32262,6 +33035,7 @@ async function bootstrap(): Promise<void> {
         nextGroup &&
         prevGroup.name === nextGroup.name &&
         prevGroup.members.length === nextGroup.members.length &&
+        prevGroup.sharedContext === nextGroup.sharedContext &&
         (prevGroup.workflowMode ?? "parallel") === (nextGroup.workflowMode ?? "parallel") &&
         (prevGroup.maxRelayHops ?? 2) === (nextGroup.maxRelayHops ?? 2) &&
         (prevGroup.crossMemberContext !== false) === (nextGroup.crossMemberContext !== false);
@@ -32529,6 +33303,7 @@ async function bootstrap(): Promise<void> {
   ]);
 
   initLiteComposerPanels();
+  initLiteActions();
   document.addEventListener("click", (ev) => {
     const target = ev.target as HTMLElement | null;
     if (target?.closest(".group-round-toggle")) {
@@ -33027,6 +33802,10 @@ async function bootstrap(): Promise<void> {
       }
       const src = target.getAttribute("src") || "";
       if (src.startsWith("/logos/")) return;
+      if (!brokenAvatars.has(src)) {
+        brokenAvatars.add(src);
+        window.setTimeout(rerenderPreservingScroll, 60);
+      }
       const fallbackText = (target.dataset.avatarFallback || "#").trim() || "#";
       const parent = target.parentElement;
       if (!parent) return;
@@ -33034,6 +33813,8 @@ async function bootstrap(): Promise<void> {
         parent.classList.remove("has-photo");
         parent.textContent = fallbackText;
       } else {
+        // 留着 has-photo 会没有底色，白字就看不见了
+        parent.classList.remove("has-photo");
         const span = document.createElement("span");
         span.textContent = fallbackText;
         target.replaceWith(span);
@@ -33775,6 +34556,7 @@ function bindImChannelEvents(): void {
 
 (window as unknown as { __maamHandleAndroidBack?: () => boolean }).__maamHandleAndroidBack =
   (): boolean => {
+    if (closeLiteRowMenu()) return true;
     if (mobileQuickMenuOpen) {
       mobileQuickMenuOpen = false;
       render();
@@ -33839,6 +34621,7 @@ function bindImChannelEvents(): void {
       }
       if (mobileMessagesQuery.trim().length > 0) {
         mobileMessagesQuery = "";
+        queueLiteSearch("");
         render();
         return true;
       }

@@ -1,0 +1,76 @@
+// 从上一版更新上来，成员、群、聊天、排序、常用话都要在。先对旧版跑 before，装上新版再跑 after。
+// 用法：node scripts/upgrade-e2e.mjs before|after <yizhuo.exe>
+import { createServer } from "node:http";
+import { setTimeout as sleep } from "node:timers/promises";
+import { check, closePolicy, has, open, q, stopApp, until } from "./app-e2e.mjs";
+
+const [when, appExe] = process.argv.slice(2);
+const API_PORT = 8934;
+const api = createServer((req, res) => {
+  req.resume();
+  req.on("end", () => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ choices: [{ message: { content: "旧版里的回答" } }] }));
+  });
+});
+await new Promise((ok, fail) => api.once("error", fail).listen(API_PORT, "127.0.0.1", ok));
+
+let failed = null;
+let ui;
+try {
+  ui = await open(appExe);
+  const state = () => ui.invoke("get_manager_state");
+  const rows = () => ui.js(`[...document.querySelectorAll(".wx-chat-row[data-chat-entry-id]")].map((e) => e.dataset.chatEntryId).join()`);
+  if (when === "before") {
+    for (const name of ["甲", "乙"]) {
+      await ui.invoke("upsert_external_agent", {
+        id: null, kind: "openai_api", name, baseUrl: `http://127.0.0.1:${API_PORT}/v1`, apiKey: "test", model: name,
+        command: "", args: [], workdir: null, providerPreset: null, supportsVision: false, enableComputerUse: false,
+      });
+    }
+    const members = (await state()).externalAgents.map((a) => ({ providerId: "api", uuid: a.id }));
+    const ids = [];
+    for (const name of ["群一", "群二", "群三"]) ids.push((await ui.invoke("create_group_chat", { name, members })).groupChats.find((g) => g.name === name).id);
+    await ui.invoke("send_group_message", { groupId: ids[1], content: "@甲 旧版里的话", targetMembers: null, autoChannels: null, replyToId: null, templateId: null, attachments: [] });
+    await until(async () => (await state()).groupChats.find((g) => g.id === ids[1]).messages.at(-1)?.status === "done", "旧版答完");
+    await ui.invoke("save_prompt_template", { id: null, shortcut: "say-old", title: "旧话", content: "旧版存的话" });
+    await ui.js(`localStorage.setItem("maam.desktop.chatOrder", ${q(JSON.stringify([2, 0, 1].map((i) => `group:${ids[i]}`)))})`);
+    await ui.js(`localStorage.setItem("maam.desktop.pinnedIds", ${q(JSON.stringify([`group:${ids[1]}`]))})`);
+    await ui.js("location.reload()").catch(() => {});
+    await sleep(3000);
+    const want = [1, 2, 0].map((i) => `group:${ids[i]}`).join();
+    await until(async () => (await rows()) === want, "旧版里排好");
+    await ui.js(`localStorage.setItem("upgrade-check", ${q(want)})`);
+    check(true, "旧版里建好三个群、一段聊天、排序、置顶和常用话");
+    await sleep(2000);
+  } else if (await ui.js(`Boolean(localStorage.getItem("upgrade-check"))`)) {
+    const s = await state();
+    const old = s.groupChats.find((g) => g.name === "群二");
+    check(s.externalAgents.length === 2 && s.groupChats.length === 3, "更新后成员和群都在");
+    check(old.messages.length === 2 && old.messages[1].content === "旧版里的回答", "更新后聊天记录在");
+    check(old.workflowMode === "a2a_relay", "以前建的群还是一个先答，不会突然每个号都耗额度");
+    await until(async () => (await rows()) === (await ui.js(`localStorage.getItem("upgrade-check")`)), "更新后的顺序");
+    check(true, "更新后排序和置顶都没变");
+    check(s.promptTemplates.some((p) => p.content === "旧版存的话"), "更新后常用话在");
+    check((await ui.invoke("search_chat_history", { query: "旧版里的话", limit: 10 })).length === 1, "旧版的聊天也搜得到");
+    await ui.click(`[data-chat-entry-id="group:${old.id}"]`);
+    await until(() => has(ui, ".lite-mode-chip"), "打开旧群");
+    await ui.shot("upgrade-after");
+    for (const g of s.groupChats) await ui.invoke("delete_group_chat", { groupId: g.id });
+    for (const a of s.externalAgents) await ui.invoke("delete_external_agent", { id: a.id });
+    for (const p of s.promptTemplates.filter((x) => !x.id.startsWith("builtin-"))) await ui.invoke("delete_prompt_template", { id: p.id });
+    await ui.js(`["upgrade-check", "maam.desktop.chatOrder", "maam.desktop.pinnedIds"].forEach((k) => localStorage.removeItem(k))`);
+  } else {
+    console.log("::notice title=upgrade::没有上一版，跳过");
+  }
+} catch (err) {
+  failed = err;
+  console.log(`::error title=upgrade ${when}::${err.message}`);
+  await ui?.shot(`upgrade-${when}-failed`).catch(() => {});
+  console.log(await ui?.invoke("get_manager_state").then((s) => JSON.stringify(s.groupChats)).catch(String));
+}
+await stopApp();
+closePolicy();
+api.closeAllConnections();
+api.close();
+process.exit(failed ? 1 : 0);

@@ -2655,6 +2655,23 @@
     assert_eq!(ask("@Grok 你好").unwrap(), vec!["Grok"]);
     assert_eq!(ask("@Claude 你好").unwrap(), vec!["Claude"]);
 
+    // 一起答也不叫 Claude、Grok；一人带队时，选了谁就是谁
+    let claude = members.iter().find(|m| m.1 == "Claude").unwrap().0.clone();
+    for (mode, commander, expected) in [
+      (GroupWorkflowMode::Parallel, None, "Muse1"),
+      (GroupWorkflowMode::Review, None, "Muse1"),
+      (GroupWorkflowMode::Commander, None, "Muse1"),
+      (GroupWorkflowMode::Commander, Some(claude), "Claude"),
+    ] {
+      locked.store.group_chats[0].workflow_mode = mode;
+      locked.store.group_chats[0].commander = commander;
+      let picked = SessionManager::resolve_group_dispatch_targets_locked(
+        &mut locked, "g-grok", "大家好", &members, None, None, 100,
+      )
+      .unwrap();
+      assert_eq!(picked.iter().map(|m| m.1.as_str()).collect::<Vec<_>>(), [expected]);
+    }
+
     drop(locked);
     let _ = std::fs::remove_dir_all(&temp_dir);
   }

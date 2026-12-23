@@ -665,6 +665,48 @@ impl AccountStorage {
     Self::read_history(&transaction, owner, before, 40)
   }
 
+  /// 搜全部聊天记录，新的在前。界面上只留最近一百来条，更早的只有这里找得到。
+  pub fn search_history(directory: &Path, query: &str, limit: usize) -> Result<Vec<HistoryHit>, String> {
+    let needle = query.trim().to_lowercase();
+    if needle.is_empty() {
+      return Ok(Vec::new());
+    }
+    let connection = Connection::open_with_flags(
+      directory.join("accounts.db"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+    ).map_err(|error| error.to_string())?;
+    connection
+      .busy_timeout(std::time::Duration::from_secs(5))
+      .map_err(|error| error.to_string())?;
+    // 先让数据库粗筛（它只认得英文大小写），再看是不是真在正文或文件名里
+    let quoted = serde_json::to_string(&query.trim().to_ascii_lowercase()).map_err(|error| error.to_string())?;
+    let mut statement = connection
+      .prepare("SELECT owner,payload FROM messages WHERE instr(lower(payload),?1)>0")
+      .map_err(|error| error.to_string())?;
+    let rows = statement
+      .query_map([&quoted[1..quoted.len() - 1]], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
+      .map_err(|error| error.to_string())?;
+    let mut hits = Vec::new();
+    for row in rows {
+      let (owner, payload) = row.map_err(|error| error.to_string())?;
+      let Ok(message) = serde_json::from_str::<GroupChatMessage>(&payload) else { continue };
+      let snippet = search_snippet(&message.content, &needle)
+        .or_else(|| message.media.iter().find_map(|m| search_snippet(m.name.as_deref()?, &needle)));
+      if let Some(snippet) = snippet {
+        hits.push(HistoryHit {
+          owner,
+          id: message.id,
+          role: message.role,
+          sender_name: message.sender_name,
+          snippet,
+          created_at_ms: message.created_at_ms,
+        });
+      }
+    }
+    hits.sort_by(|a, b| b.created_at_ms.cmp(&a.created_at_ms));
+    hits.truncate(limit);
+    Ok(hits)
+  }
+
   fn read_history(
     connection: &Connection, owner: &str, before: usize, limit: usize,
   ) -> Result<Vec<GroupChatMessage>, String> {
@@ -701,6 +743,31 @@ impl AccountStorage {
     }
     Err(self.error.clone().unwrap_or_else(|| "本地存储不可用".to_string()))
   }
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryHit {
+  pub owner: String,
+  pub id: String,
+  pub role: String,
+  pub sender_name: String,
+  pub snippet: String,
+  pub created_at_ms: i64,
+}
+
+/// 命中的那几个字，前面带 14 个字、后面带 60 个字
+fn search_snippet(text: &str, needle: &str) -> Option<String> {
+  let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+  let lower = flat.to_lowercase();
+  let at = lower.find(needle)?;
+  let before = lower[..at].chars().count();
+  let start = before.saturating_sub(14);
+  let size = needle.chars().count() + 60 + (before - start);
+  let body: String = flat.chars().skip(start).take(size).collect();
+  let head = if start > 0 { "…" } else { "" };
+  let tail = if flat.chars().count() > start + size { "…" } else { "" };
+  Some(format!("{head}{body}{tail}"))
 }
 
 #[cfg(test)]
@@ -864,6 +931,38 @@ mod tests {
     assert_eq!(groups_copy[0].messages.len(), 135);
     assert_eq!(groups_copy[0].messages[0].id, "m0");
     assert_eq!(groups_copy[0].messages[134].id, "m134");
+  }
+
+  #[test]
+  fn search_finds_old_messages_and_skips_ids() {
+    let dir = TempDir::new("search");
+    let (mut storage, mut store, _) = AccountStorage::open(&dir.0.join("accounts.json"));
+    let mut msgs: Vec<GroupChatMessage> = (0..135)
+      .map(|i| {
+        let mut msg = make_msg(&format!("m{i}"), "user", &format!("第 {i} 句"), GroupReplyStatus::Done);
+        msg.created_at_ms += i;
+        msg
+      })
+      .collect();
+    msgs[2].content = "开头聊过\n\"封面\" 用 Big Title".to_string();
+    msgs[130].content = "封面图好了".to_string();
+    store.group_chats.push(make_group("g1", msgs));
+    storage.save(&mut store, MessageWrites::All).unwrap();
+
+    let ids = |q: &str| -> Vec<String> {
+      AccountStorage::search_history(&dir.0, q, 60).unwrap().into_iter().map(|h| h.id).collect()
+    };
+    assert_eq!(ids("封面"), ["m130", "m2"]);
+    assert_eq!(ids(" big title "), ["m2"]);
+    assert_eq!(ids("\"封面\""), ["m2"]);
+    assert!(ids("m130").is_empty());
+    assert!(ids("  ").is_empty());
+    let hit = AccountStorage::search_history(&dir.0, "封面", 1).unwrap().remove(0);
+    assert_eq!((hit.owner.as_str(), hit.snippet.as_str()), ("group:g1", "封面图好了"));
+
+    store.group_chats.clear();
+    storage.save(&mut store, MessageWrites::All).unwrap();
+    assert!(ids("封面").is_empty(), "解散的群不该再搜得到");
   }
 
   #[test]

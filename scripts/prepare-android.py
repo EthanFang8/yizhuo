@@ -1,4 +1,4 @@
-"""tauri android init 之后跑：图标、名字、版本号、压缩。"""
+"""tauri android init 之后跑：图标、名字、版本号、压缩、改字体大小时不重开窗口。"""
 import json
 import pathlib
 import re
@@ -16,6 +16,10 @@ manifest = APP / "src/main/AndroidManifest.xml"
 xml = manifest.read_text(encoding="utf-8")
 if "allowBackup" not in xml:
     xml = xml.replace("<application", '<application\n        android:allowBackup="false"', 1)
+# 改字体大小、显示大小、语言时系统默认把窗口拆掉重建，网页那层跟不上，再按返回就闪退。改成自己接着用
+KEEP = "orientation keyboardHidden keyboard screenSize locale smallestScreenSize screenLayout uiMode fontScale density fontWeightAdjustment layoutDirection navigation touchscreen mcc mnc colorMode"
+xml, changed = re.subn(r'android:configChanges="[^"]*"', f'android:configChanges="{"|".join(KEEP.split())}"', xml, count=1)
+assert changed == 1, "AndroidManifest.xml 里没找到 configChanges"
 manifest.write_text(xml, encoding="utf-8")
 
 # 键盘和底部导航条不挡页面；状态栏有多高告诉页面，让它自己留位置
@@ -66,6 +70,7 @@ class MainActivity : TauriActivity() {
 
   override fun onConfigurationChanged(newConfig: Configuration) {
     super.onConfigurationChanged(newConfig)
+    page?.settings?.textZoom = (newConfig.fontScale * 100).toInt()
     paint(findViewById(android.R.id.content), newConfig)
   }
 

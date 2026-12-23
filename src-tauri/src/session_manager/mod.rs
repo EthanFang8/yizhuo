@@ -3129,6 +3129,12 @@ impl SessionManager {
       .await.map_err(|error| format!("读取历史消息失败：{error}"))?
   }
 
+  pub async fn search_chat_history(&self, query: String, limit: usize) -> Result<Vec<crate::storage::HistoryHit>, String> {
+    let directory = self.app_data_dir().await;
+    tokio::task::spawn_blocking(move || AccountStorage::search_history(&directory, &query, limit.min(200)))
+      .await.map_err(|error| format!("读取历史消息失败：{error}"))?
+  }
+
   pub async fn run_startup_tasks(self: &Arc<Self>, app: &AppHandle) {
     if self.storage_error().await.is_some() {
       return;

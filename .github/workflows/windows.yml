@@ -75,6 +75,9 @@ jobs:
           $data = "$env:APPDATA/com.ethanfang.yizhuo"
           if (-not (Test-Path $data)) { throw "old version left no data folder" }
           "keep" | Set-Content "$data/upgrade-check.txt"
+          # 在旧版里建好群、聊几句、排好顺序，装上新版后再看还在不在
+          node scripts/upgrade-e2e.mjs before $app
+          if ($LASTEXITCODE) { exit 1 }
           Write-Output "::notice title=upgrade from::$($rel.tag_name), data files: $((Get-ChildItem $data -File | ForEach-Object Name) -join ', ')"
       - name: Install and start it once
         shell: pwsh
@@ -110,6 +113,14 @@ jobs:
         run: |
           if (-not (Test-Path "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe")) { throw "not in its own folder" }
           if (Test-Path "$env:LOCALAPPDATA/Diehao/yizhuo.exe") { throw "old copy left behind" }
+      - name: Upgrade keeps members, chats and order
+        shell: pwsh
+        timeout-minutes: 5
+        env:
+          SHOT_DIR: shots
+        run: |
+          New-Item -ItemType Directory shots -Force | Out-Null
+          node scripts/upgrade-e2e.mjs after "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
       # 装上官方的 Claude Code，在群里 @ 一次；Claude 的服务器由测试冒充，不耗额度
       - name: Claude in a real group
         shell: pwsh
@@ -140,6 +151,13 @@ jobs:
           New-Item -ItemType Directory shots -Force | Out-Null
           $dir = Get-ChildItem "$env:LOCALAPPDATA","$env:ProgramFiles" -Directory | Where-Object { Test-Path (Join-Path $_.FullName "yizhuo.exe") } | Select-Object -First 1
           node scripts/useful-e2e.mjs (Join-Path $dir.FullName "yizhuo.exe")
+      # 几种聊法、群公告、搜索、图片文件、导出、笔记、排序、解散群
+      - name: Group chat tools
+        shell: pwsh
+        timeout-minutes: 12
+        env:
+          SHOT_DIR: shots
+        run: node scripts/groups-e2e.mjs "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
       # 同一个安装包换成 99.0.0 的版本号当「新版」，在软件里点一次更新
       - name: Pack a pretend newer version
         shell: pwsh

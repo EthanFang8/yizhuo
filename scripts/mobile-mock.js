@@ -55,13 +55,45 @@ if(location.hash==="#media"){
   M("b3","assistant",k("muse","m1"),"工作号","行程写好了，在文件里。",{task:{userMsgId:"b1",kind:"reply"},media:[doc]}),
   M("b4","user",null,"","照这张图配一段文案",{replyToId:"b2",targets:[k("muse","m1")],media:[doc,pic]})],mem)];
  S.activeGroupId=location.search.includes("windows")?"g1":null}
+if(location.hash==="#rich"){ // 账号多、群多，什么都有一点
+ const names=["工作号","备用号","资料号","文案号","选题号","翻译号","表格号","复盘号"];
+ S.accounts=names.map((n,i)=>A("muse","t"+i,n,{quotaPercent:[58,12,96,73,40,88,65,31][i],quotaText:"已用 "+(100-[58,12,96,73,40,88,65,31][i])+"%",quotaDetail:Q("5小时限额","已用一些","将在 今天 21:30 重置",100-[58,12,96,73,40,88,65,31][i])}))
+  .concat([A("dot","d1","家里的 GPT",{lightweightChat:true}),A("dot","d2","公司的 GPT",{lightweightChat:true}),A("xiaodou","x1","小豆",{lightweightChat:true,avatarUrl:"https://p3.example.invalid/avatar.png"})]);
+ S.externalAgents=[{id:"claude",name:"Claude",kind:"local_cli",providerPreset:"claude_code",command:"claude",args:[],createdAtMs:now},{id:"grok",name:"Grok",kind:"local_cli",providerPreset:"grok_build",command:"grok",args:[],createdAtMs:now}];
+ const m1=k("muse","t0"),m2=k("muse","t3"),gpt=k("dot","d1"),dou=k("xiaodou","x1"),cl=k("cli","claude"),gk=k("cli","grok");
+ const T=(m,min)=>({...m,createdAtMs:now-min*60000});
+ const talk=[T(M("k1","user",null,"","这周的视频讲哪个工具好？"),64),
+  T(M("k2","assistant",m1,"工作号","建议讲**语音转文字**：新手一学就会，搜的人也多。",{task:{userMsgId:"k1",kind:"reply"}}),63),
+  T(M("k3","assistant",gpt,"家里的 GPT","我也选语音转文字。开头先放一段乱糟糟的录音，再放整理好的稿子，对比很明显。",{task:{userMsgId:"k1",kind:"reply"}}),63),
+  T(M("k4","assistant",dou,"小豆","可以顺便做一张前后对比的封面图。",{task:{userMsgId:"k1",kind:"reply"},media:[{kind:"image",url:PIC,mimeType:"image/png",name:"封面草图.png",localPath:"pic.png",sizeBytes:182000}]}),62),
+  T(M("k5","user",null,"","把脚本写出来，30 秒以内",{targets:[m1]}),5),
+  T(M("k6","assistant",m1,"工作号","脚本写好了：\n\n1. **0-5 秒** 放录音，字幕写「你是不是也这样记笔记？」\n2. **5-20 秒** 演示三步\n3. **20-30 秒** 对比成品，引导收藏\n\n完整版在文件里。",{task:{userMsgId:"k5",kind:"reply"},media:[{kind:"document",url:"",mimeType:"application/vnd.openxmlformats-officedocument.wordprocessingml.document",name:"视频脚本.docx",localPath:"plan.docx",textPreview:"0-5 秒：放录音",sizeBytes:36000}]}),4)];
+ S.groupChats=[{...g("g1","选题会",talk,[m1,m2,gpt,dou,cl,gk]),workflowMode:"parallel",maxRelayHops:2,sharedContext:"账号讲 AI 工具怎么用，观众是新手。说话要简单，每条不超过 60 秒。"},
+  g("g2","周末去哪玩",[T(M("w1","assistant",m1,"工作号","宜兰两天，第二天泡脚。"),900)],[m1,gpt]),g("g3","翻译小组",[],[k("muse","t5"),gpt]),g("g4","旧项目",[],[m2])];
+ window.__old={"group:g1":Array.from({length:30},(_,i)=>T(M("o"+i,i%2?"assistant":"user",i%2?gpt:null,i%2?"家里的 GPT":"",i===3?"封面用大字，别放太多图标。":"早前聊的第 "+(i+1)+" 句"),3000-i))};
+ S.historyStarts={"group:g1":30};
+ S.cueDirectChats=[{providerId:"dot",accountUuid:"d1",messages:[T(M("q1","user",null,"","语音转文字的软件，哪个免费？"),40),T(M("q2","assistant",gpt,"家里的 GPT","手机自带的录音软件多半就能转。要更准的话：\n\n- **电脑**：用一桌里的任何一个成员，直接把录音稿贴给它整理\n- **手机**：先用自带的转，再让它改错字"),39)]},{providerId:"xiaodou",accountUuid:"x1",messages:[]}];
+ S.notes=[{id:"n1",title:"视频开头的三种写法",content:"先放问题，再放对比，最后放结果。",tags:[],pinned:false,sourceLabel:"选题会 · 工作号",createdAtMs:now,updatedAtMs:now}];
+ S.activeGroupId=location.search.includes("windows")?"g1":null}
 const upd={currentVersion:"0.1.4",latestVersion:"0.1.5",hasUpdate:true,releaseNotes:"",pubDate:null,downloadUrl:"https://x",sha256:"x",filename:"a.exe",size:9000000,releasePageUrl:"https://x",channel:"public"};
 let cb=0;
 const inv=async(c,a={})=>{window.__calls.push(c);
  if(c==="plugin:event|listen")return ++cb;
  if(c.startsWith("plugin:"))return null;
  if(c==="check_for_updates")return upd;
- if(c==="load_chat_history")return {messages:[],hasMore:false};
+ if(c==="load_chat_history")return (window.__old?.[a.owner]??[]).slice(0,a.before);
+ if(c==="search_chat_history"){const q=a.query.toLowerCase(),out=[];
+  const add=(owner,list)=>list.forEach(m=>{const i=m.content.toLowerCase().indexOf(q);if(i>=0)out.push({owner,id:m.id,role:m.role,senderName:m.senderName,snippet:m.content.slice(Math.max(0,i-14),i+40).replace(/\s+/g," "),createdAtMs:m.createdAtMs})});
+  for(const x of S.groupChats)add("group:"+x.id,[...(window.__old?.["group:"+x.id]??[]),...x.messages]);
+  for(const x of S.cueDirectChats)add(`direct:${x.providerId}:${x.accountUuid}:`,x.messages);
+  return out.reverse()}
+ const G=S.groupChats.find(x=>x.id===a.groupId);
+ if(c==="update_group_workflow")Object.assign(G,{workflowMode:a.workflowMode,maxRelayHops:a.maxRelayHops,commander:a.commander});
+ if(c==="update_group_knowledge")Object.assign(G,{sharedContext:a.sharedContext.trim(),memberRoles:a.memberRoles});
+ if(c==="clear_group_messages")G.messages=[];
+ if(c==="delete_group_chat"){S.groupChats=S.groupChats.filter(x=>x!==G);if(S.activeGroupId===a.groupId)S.activeGroupId=S.groupChats[0]?.id??null}
+ if(c==="upsert_note")S.notes.unshift({id:"n"+(++cb),pinned:false,tags:[],...a,id:a.id??"n"+cb,createdAtMs:Date.now(),updatedAtMs:Date.now()});
+ if(c==="export_chat_markdown"){window.__exported=a;return {filename:a.filename,savedPath:"下载/"+a.filename,downloadId:null}}
  if(c==="build_diagnostic_preview")return {reportServerConfigured:false,platform:"windows",appVersion:"0.1.5",osInfo:"Windows 11",logLines:12,byteSize:2048,meta:{},logsPreview:"log line"};
  if(c==="export_diagnostic_bundle")throw "写入本地诊断日志失败: disk full";
  if(c==="download_and_install_update")throw "更新包 SHA-256 校验失败，请重试";

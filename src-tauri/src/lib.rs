@@ -3026,6 +3026,19 @@ async fn load_chat_history(
 }
 
 #[tauri::command]
+async fn search_chat_history(
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  query: String,
+  limit: usize,
+) -> Result<Vec<storage::HistoryHit>, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以读取历史消息".to_string());
+  }
+  mgr.search_chat_history(query, limit).await
+}
+
+#[tauri::command]
 async fn load_cached_media(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -4504,6 +4517,7 @@ pub fn run() {
       resolve_group_approval,
       load_cached_media,
       load_chat_history,
+      search_chat_history,
       save_cached_media_to_downloads,
       save_media_url_to_downloads,
       stage_dropped_attachment_chunk,

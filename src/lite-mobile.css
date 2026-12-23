@@ -158,3 +158,59 @@
 .lite-mobile .lite-phrase-edit textarea { font-size: 16px; }
 /* 有「总结」时放不下那句说明，只剩一个字不如不写 */
 .lite-mobile .wx-composer-toolbar:has(.lite-summary-split) .lite-target-hint { display: none; }
+
+/* 首页搜索和排序 */
+.lite-mobile .lm-search {
+  flex: 0 0 auto; display: flex; align-items: center; gap: 8px; height: 42px; margin: 0 var(--lm-edge) 8px; padding: 0 12px;
+  border-radius: 14px; border: 1px solid var(--glass-border); background: var(--lg-mob-card-bg); color: var(--wx-mob-sub);
+}
+.lite-mobile .lm-search input { flex: 1 1 auto; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; color: var(--wx-mob-text); font-size: 16px; }
+.lite-mobile .lm-search .wx-search-clear { width: 36px; height: 36px; font-size: 20px; }
+.lite-mobile .lm-group { padding-right: 4px; }
+.lite-mobile [data-lite-sort] { user-select: none; -webkit-user-select: none; }
+.lite-mobile .lite-dragging { border-radius: 20px; }
+.lite-mobile .lm-members:has(.lite-dragging) { overflow: visible; }
+.lite-mobile .lite-hit { padding: 12px 14px; border-radius: 16px; background: var(--lg-mob-card-bg); margin-bottom: 8px; }
+.lite-mobile .lite-hit-top b { font-size: 15px; }
+.lite-mobile .lite-hit-text { font-size: 14px; }
+.lite-mobile .lite-hits-title { padding: 18px 4px 8px; font-size: 14px; }
+.lite-mobile .lm-group[data-chat-pinned="1"] .lm-name::after, .lite-mobile .lm-member[data-chat-pinned="1"] .lm-name::after {
+  content: ""; display: inline-block; width: 7px; height: 7px; margin-left: 7px; border-radius: 50%; vertical-align: middle; background: var(--primary);
+}
+
+/* 从底下升起来的菜单 */
+.lite-mobile .lite-menu-back { background: rgba(20, 28, 50, 0.32); }
+.lite-mobile .lite-menu {
+  left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom, 0px)); width: auto; padding: 8px; border-radius: 22px; animation: lite-up 0.18s ease-out;
+}
+.lite-mobile .lite-menu-title { padding: 10px 14px; font-size: 14px; text-align: center; }
+.lite-mobile .lite-menu-item { min-height: 52px; font-size: 17px; text-align: center; border-radius: 14px; }
+@keyframes lite-up { from { transform: translateY(40px); opacity: 0; } }
+
+/* 「···」面板 */
+.lite-mobile .lite-dots { min-width: 40px; width: 40px; height: 40px; display: grid; place-items: center; padding: 0; }
+.lite-mobile .lite-info-modal { width: 100%; max-height: 88%; }
+.lite-mobile .lite-info-row { min-height: 50px; font-size: 16px; padding: 0 14px; }
+.lite-mobile .lite-info-row > em { font-size: 14px; }
+.lite-mobile .lite-info-member { font-size: 12.5px; }
+.lite-mobile .lite-info-member .avatar { width: 50px; height: 50px; border-radius: 15px; }
+.lite-mobile .lite-info-modal .wx-drawer-close { width: 40px; height: 40px; font-size: 24px; }
+.lite-mobile .lite-info-modal .wx-drawer-header { font-size: 16px; }
+
+.lite-mobile .lite-notice-bar { margin: 2px 12px 4px; min-height: 40px; }
+.lite-mobile .lite-notice-bar span { font-size: 13.5px; }
+.lite-mobile .lite-mode-list { gap: 8px; }
+.lite-mobile .lite-mode strong { font-size: 15px; }
+.lite-mobile .lite-mode span { font-size: 12.5px; }
+.lite-mobile .lite-mode-opt .mini-btn { min-width: 40px; min-height: 36px; }
+.lite-mobile .lite-mode-opt select { height: 38px; font-size: 16px; }
+.lite-mobile .lite-files.image { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.lite-mobile .group-chat-header.wx-mob-chat-header { flex-direction: row; flex-wrap: nowrap; align-items: center; gap: 8px; }
+.lite-mobile .wx-mob-chat-header .wx-mob-direct-ident { min-width: 0; flex: 1 1 0; width: auto; }
+.lite-mobile .wx-mob-chat-header .wx-mob-hdr-ops { flex: 0 0 auto; width: auto; flex-wrap: nowrap; }
+.lite-mobile .wx-mob-chat-header .wx-stage-mode-pill { display: none; }
+.lite-mobile .wx-mob-chat-header .cue-direct-title-col { min-width: 0; }
+.lite-mobile .wx-mob-chat-header .cue-direct-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 上面那条「直接子元素都是 relative」会把菜单压扁 */
+.wx-mobile.lite-mobile > .lite-menu-back.lite-menu-back:not(.lg-blobs) { position: fixed !important; z-index: 400 !important; }
+.wx-mobile.lite-mobile > .lite-menu.lite-menu:not(.lg-blobs) { position: fixed !important; z-index: 401 !important; }

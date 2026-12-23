@@ -152,6 +152,24 @@ try {
   console.log("重开后成员", n);
   if (!n) fail("重开后成员没了");
   shot("d4-restart");
+  // 开着一桌时改系统字体、显示大小和语言，再按返回：以前会闪退
+  sh("logcat -c");
+  const was = pid();
+  const dpi = Number(sh("wm density").match(/\d+/)?.[0] ?? 420);
+  sh("settings put system font_scale 1.3"); await sleep(4000);
+  sh(`wm density ${Math.round(dpi * 1.15)}`); await sleep(4000);
+  shot("e1-big-font");
+  await js("document.querySelector('#settings-btn').click()"); await sleep(1500);
+  await back();
+  if (await js("Boolean(document.querySelector('.modal-card'))")) fail("改完字体大小，按返回没关掉设置");
+  if (!(await js("document.querySelectorAll('.lm-member').length"))) fail("改完字体大小，成员没了");
+  await back(); await sleep(3000);
+  sh(`am start -n ${PKG}/.MainActivity`); await sleep(6000);
+  if (!pid()) fail("改完字体大小再按返回，软件退出了");
+  console.log(`::notice title=android font::改字体前后是不是同一个进程：${was === pid()}`);
+  crashes("改字体大小");
+  sh("settings put system font_scale 1.0; wm density reset"); await sleep(3000);
+  shot("e2-font-back");
 } catch (e) {
   fail(String(e?.message ?? e));
   shot("z-error");

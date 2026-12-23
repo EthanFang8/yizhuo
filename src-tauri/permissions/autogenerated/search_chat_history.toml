@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-search-chat-history"
+description = "Enables the search_chat_history command without any pre-configured scope."
+commands.allow = ["search_chat_history"]
+
+[[permission]]
+identifier = "deny-search-chat-history"
+description = "Denies the search_chat_history command without any pre-configured scope."
+commands.deny = ["search_chat_history"]

@@ -101,6 +101,7 @@ const APP_COMMANDS: &[&str] = &[
   "resolve_group_approval",
   "load_cached_media",
   "load_chat_history",
+  "search_chat_history",
   "save_cached_media_to_downloads",
   "save_media_url_to_downloads",
   "stage_dropped_attachment_chunk",

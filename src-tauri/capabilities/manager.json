@@ -108,6 +108,7 @@
     "allow-resolve-group-approval",
     "allow-load-cached-media",
     "allow-load-chat-history",
+    "allow-search-chat-history",
     "allow-save-cached-media-to-downloads",
     "allow-save-media-url-to-downloads",
     "allow-stage-dropped-attachment-chunk",
