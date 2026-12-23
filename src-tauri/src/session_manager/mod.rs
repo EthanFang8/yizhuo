@@ -733,7 +733,7 @@ fn contains_ascii_word_phrase(haystack_lower: &str, phrase: &str) -> bool {
   false
 }
 
-fn is_dangerous_protocol_approval(approval: &DirectApprovalRequest) -> bool {
+pub(crate) fn is_dangerous_protocol_approval(approval: &DirectApprovalRequest) -> bool {
   if approval
     .options
     .iter()
@@ -1210,7 +1210,9 @@ impl SessionManager {
     #[cfg(desktop)]
     crate::grok_cli::init(&app_data_dir);
     let mut loaded = load_or_migrate_store(&app_data_dir.join("accounts.json"));
-    crate::observability::set_telemetry_enabled(loaded.store.settings.telemetry_enabled);
+    // 一桌不收集使用数据，以前存下来的开关也不算数
+    loaded.store.settings.telemetry_enabled = false;
+    crate::observability::set_telemetry_enabled(false);
     crate::observability::log_event(
       "INFO",
       "app",
@@ -2442,7 +2444,7 @@ impl SessionManager {
           &provider_label,
           "logged_out",
           self.notification_text(
-            "登录态已失效，请在看板中重新登录或切换其他可用账号",
+            "登录过期了，请重新登录，或者换一个账号",
             "Your session has expired. Sign in again or switch to another account.",
           ),
         )
@@ -2461,7 +2463,7 @@ impl SessionManager {
           &provider_label,
           "quota_depleted",
           self.notification_text(
-            "当前账号额度已耗尽，建议在看板中一键切换到其他可用账号",
+            "这个账号的额度用完了，可以换一个账号",
             "This account has reached its usage limit. Switch to another account.",
           ),
         )

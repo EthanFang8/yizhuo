@@ -320,7 +320,7 @@ async fn backend_api_json(
         .and_then(|d| d.get("message").or(Some(d)))
         .or_else(|| parsed.get("message")),
     )
-    .unwrap_or_else(|| "ChatGPT Dot 鉴权已过期，请重新登录".to_string());
+    .unwrap_or_else(|| "ChatGPT 登录过期了，请重新登录".to_string());
     return ProtocolOutcome::NeedsAuth(msg);
   }
   if status.as_u16() == 403 {
@@ -2663,7 +2663,8 @@ pub async fn resolve_session_info(
           }
           Err(err) => {
             if creds.expires_at_ms.map(|exp| exp <= now_ms()).unwrap_or(true) {
-              return ProtocolOutcome::NeedsAuth(format!("OpenAI 登录态已过期: {err}"));
+              crate::observability::log_event("WARN", "dot", &format!("refresh failed: {err}"));
+              return ProtocolOutcome::NeedsAuth("ChatGPT 登录过期了，请重新登录".to_string());
             }
           }
         }
@@ -2674,7 +2675,7 @@ pub async fn resolve_session_info(
   if has_dot_auth_cookie(cookie_header) {
     return fetch_session_info(proxy_url, cookie_header).await;
   }
-  ProtocolOutcome::NeedsAuth("请点击「打开系统浏览器登录」完成 OpenAI 授权".to_string())
+  ProtocolOutcome::NeedsAuth("还没登录 ChatGPT，请先登录".to_string())
 }
 
 pub fn extract_thread_id_from_url(raw_url: &str) -> Option<String> {
@@ -3143,7 +3144,7 @@ pub async fn fetch_session_info(
   cookie_header: &str,
 ) -> ProtocolOutcome<DotSessionInfo> {
   if cookie_header.trim().is_empty() {
-    return ProtocolOutcome::NeedsAuth("未读取到 ChatGPT 登录 Cookie，请先完成登录".to_string());
+    return ProtocolOutcome::NeedsAuth("还没登录 ChatGPT，请先登录".to_string());
   }
   let client = match build_protocol_http_client(proxy_url, 20) {
     Ok(c) => c,
@@ -3203,7 +3204,8 @@ pub async fn fetch_session_info(
     );
   }
   if status.as_u16() == 401 || status.as_u16() == 403 {
-    return ProtocolOutcome::NeedsAuth(format!("ChatGPT 登录已失效 (HTTP {})", status.as_u16()));
+    crate::observability::log_event("WARN", "dot", &format!("session HTTP {}", status.as_u16()));
+    return ProtocolOutcome::NeedsAuth("ChatGPT 登录过期了，请重新登录".to_string());
   }
   if !status.is_success() {
     return ProtocolOutcome::FallbackWebView(format!(
@@ -3226,7 +3228,7 @@ pub async fn fetch_session_info(
     .filter(|s| !s.is_empty())
     .map(ToString::to_string);
   let Some(access_token) = access_token else {
-    return ProtocolOutcome::NeedsAuth("ChatGPT 当前未登录，请重新授权登录".to_string());
+    return ProtocolOutcome::NeedsAuth("还没登录 ChatGPT，请先登录".to_string());
   };
 
   let (jwt_acc, jwt_plan) = parse_jwt_auth_claims(&access_token);
@@ -3319,7 +3321,7 @@ fn map_asb_error<T>(status_code: u16, body: &Value, raw_text: &str) -> ProtocolO
     .map(ToString::to_string);
   if status_code == 401 || code == Some(16) {
     return ProtocolOutcome::NeedsAuth(
-      msg.unwrap_or_else(|| "ChatGPT Dot 鉴权已过期，请重新登录".to_string()),
+      msg.unwrap_or_else(|| "ChatGPT 登录过期了，请重新登录".to_string()),
     );
   }
   if status_code == 403 || code == Some(7) {

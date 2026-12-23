@@ -21,13 +21,13 @@ const mem=[k("muse","m1"),k("dot","d1"),k("xiaodou","x1")];
 const S=window.__snap={stateVersion:1,platform:location.search.includes("ios")?"ios":location.search.includes("windows")?"windows":"android",providers:[P("muse","Muse · Meta","Muse"),P("dot","ChatGPT · Dot","Dot"),P("xiaodou","小豆 · 豆包","小豆"),P("hark","Hark","Hark")],accounts:accts,selectedProviderId:"muse",activeAccount:null,switchingAccount:null,warmAccounts:[],lastCommitted:null,pendingCleanup:[],conflicts:[],notice:null,modalActive:false,
  settings:{minimizeToTray:true,preventSleep:false,telemetryEnabled:false,globalShortcut:"",autoApprove:false,isolateSameProxyKeepAlive:false,silentSyncIntervalMins:10,enableProtocolTransport:true,uiZoomPercent:100,replyNotificationEnabled:true,replySoundEnabled:true,replySoundPreset:"crystal",replySoundVolume:60,notifyOnlyWhenBackground:true},
  globalShortcutActive:false,globalShortcutError:null,externalAgents:[],cueDirectChats:[
-  {providerId:"dot",accountUuid:"d1",messages:[M("q1","user",null,"","Hello"),M("q2","assistant",k("dot","d1"),"家里的 GPT","Hi there"),M("q3","assistant",k("dot","d1"),"家里的 GPT","",{status:"error",error:"ChatGPT Dot 鉴权已过期，请重新登录"})]},
+  {providerId:"dot",accountUuid:"d1",messages:[M("q1","user",null,"","Hello"),M("q2","assistant",k("dot","d1"),"家里的 GPT","Hi there"),M("q3","assistant",k("dot","d1"),"家里的 GPT","",{status:"error",error:"ChatGPT 登录过期了，请重新登录"})]},
   {providerId:"xiaodou",accountUuid:"x1",messages:[]}],
  groupChats:[g("g1","周末去哪玩",[
    M("a1","user",null,"","周末想带孩子出去玩两天，帮忙排一下",{targets:[k("muse","m1")]}),
    M("a2","assistant",k("muse","m1"),"工作号","可以去宜兰：\n\n1. **第一天** 上午坐火车，下午逛传艺中心\n2. **第二天** 礁溪泡脚，傍晚回来\n\n@家里的 GPT 你查一下这两天的天气",{task:{userMsgId:"a1",kind:"a2a_relay"}}),
-   M("a3","assistant",k("dot","d1"),"家里的 GPT","",{status:"waiting_approval",pendingApproval:{id:"ap",kind:"tool",title:"搜索网页",summary:"查宜兰周末天气",options:[]}}),
-   M("a4","assistant",k("xiaodou","x1"),"小豆","",{status:"error",error:"小豆登录态已失效，请重新登录或导入 Cookie"}),
+   M("a3","assistant",k("dot","d1"),"家里的 GPT","",{status:"waiting_approval",pendingApproval:{provider:"muse",approvalId:"ap",preferAlways:true,summary:"打开 cwa.gov.tw 查宜兰周末天气",options:[{label:"始终允许",decision:"allow_always",destructive:false},{label:"允许一次",decision:"allow_once",destructive:false},{label:"拒绝",decision:"deny",destructive:true}]}}),
+   M("a4","assistant",k("xiaodou","x1"),"小豆","",{status:"error",error:"小豆登录过期了，请重新登录"}),
    M("a5","assistant",k("xiaodou","x1"),"小豆","",{status:"streaming"}),
    M("a6","assistant",k("xiaodou","x1"),"小豆","",{status:"needs_auth"}),
    M("a7","assistant",k("xiaodou","x1"),"小豆","",{status:"queued"}),

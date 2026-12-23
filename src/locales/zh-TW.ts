@@ -332,7 +332,6 @@ export const words: Readonly<Record<string, string>> = {
   "交互": "互動",
   "粘性": "黏性",
   "头脑风暴": "腦力激盪",
-  "候场中": "等候中",
 };
 
 // 单字：每两个字一组，简体在前（字表取自 OpenCC，Apache-2.0）

@@ -279,17 +279,17 @@ impl SessionManager {
         let msg = if member_key.provider_id.is_cue() {
           "未读取到 Cue 登录凭据，请重新授权"
         } else if member_key.provider_id.is_dot() {
-          "请先在 Dot 账号页完成系统浏览器 OpenAI 授权"
+          "还没登录 ChatGPT，请先登录"
         } else if member_key.provider_id.is_gemini() {
           "缺少 Gemini 登录 Cookie（需包含 __Secure-1PSID），请在账号页导入 Cookie"
         } else if member_key.provider_id.is_xiaodou() {
-          "未读取到小豆登录 Cookie，请重新登录或导入 Cookie"
+          "还没登录小豆，请先登录"
         } else if member_key.provider_id.is_muse() {
-          "未读取到 Muse 登录 Cookie，请重新登录或同步登录态"
+          "还没登录 Muse，请先登录"
         } else if member_key.provider_id.is_hark() {
           "未读取到 Hark 登录 Cookie，请重新登录或同步登录态"
         } else {
-          "未读取到账号登录 Cookie，请重新登录或同步登录态"
+          "还没登录这个账号，请先登录"
         };
         self
           .update_group_message_state(
@@ -2382,6 +2382,7 @@ impl SessionManager {
               allow_always_scope: None,
               input_mode,
               input_placeholder,
+              prefer_always: false,
               summary,
               options,
             };
@@ -2815,7 +2816,7 @@ impl SessionManager {
     if Self::is_low_entropy_ack_reply(current_reply, current_deliverables, members)
       && chain_done_msgs.last().is_some_and(|(sender, _, _)| *sender == next_target)
     {
-      return Some("已拦截空转：双方仅确认收到，自动结束接力".to_string());
+      return Some("两边只是在互相确认，接力就到这里".to_string());
     }
     if current_deliverables.is_empty()
       && Self::strip_routing_mentions(current_reply, members).chars().count() <= 80
@@ -2830,7 +2831,7 @@ impl SessionManager {
         && Self::strip_routing_mentions(prev1.1, members).chars().count() <= 80
         && Self::strip_routing_mentions(prev2.1, members).chars().count() <= 80
       {
-        return Some("已拦截空转：同对成员连续短回复往返，自动结束接力".to_string());
+        return Some("这两位一直在短句来回，接力就到这里".to_string());
       }
     }
     None
@@ -3323,7 +3324,7 @@ impl SessionManager {
                 .find(|m| m.id == msg_id)
               {
                 pingpong_intercepted_msg = Some(cur_msg.stage_label.clone());
-                cur_msg.stage_label = Some("已拦截空转".to_string());
+                cur_msg.stage_label = Some("接力已结束".to_string());
               }
               blocked_reason = Some(reason);
             }

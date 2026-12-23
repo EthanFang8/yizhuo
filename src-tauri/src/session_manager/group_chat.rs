@@ -99,7 +99,7 @@ impl SessionManager {
       }
       if !already_member && !Self::is_account_group_eligible(acc, now) {
         return Err(format!(
-          "账号「{}」尚未完成有效登录（或登录态已过期）",
+          "「{}」还没登录，或者登录过期了",
           acc.alias
         ));
       }
@@ -3569,7 +3569,7 @@ impl SessionManager {
     if Self::find_group_member_account_locked(&locked, key)
       .is_some_and(|account| account.auth_state == AuthState::LoggedOut)
     {
-      return Err("该账号未登录或会话已失效，请前往原生页面重新登录".to_string());
+      return Err("这个账号还没登录，或者登录过期了，请重新登录".to_string());
     }
     let entry = locked.warm_pool.get_mut(key)
       .filter(|entry| entry.view_instance_id == view_id)

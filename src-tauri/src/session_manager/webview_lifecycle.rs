@@ -3997,7 +3997,7 @@ impl SessionManager {
       let snap = {
         let mut locked = self.inner.lock().await;
         locked.notice = Some(
-          "Google OAuth 按政策需使用系统浏览器，请使用邮箱/手机号登录，或在账号设置中通过「导入 Cookie」载入登录态"
+          "Google 不让在这里直接登录，请改用邮箱或手机号登录"
             .to_string(),
         );
         Self::snapshot_from_locked(&locked)
@@ -4582,9 +4582,9 @@ impl SessionManager {
         return;
       }
       locked.notice = Some(if opened {
-        "已在系统浏览器打开站点，登录后可在账号设置导入 Cookie"
+        "Google 不让在这里直接登录，已帮你在浏览器里打开。也可以改用邮箱或手机号登录"
       } else {
-        "Google OAuth 按政策禁止内嵌 WebView，请使用邮箱、手机号登录，或点击账号设置使用「导入 Cookie」载入系统浏览器登录态"
+        "Google 不让在这里直接登录，请改用邮箱或手机号登录"
       }.to_string());
       Self::snapshot_from_locked(&locked)
     };

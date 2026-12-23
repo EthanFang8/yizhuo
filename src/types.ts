@@ -640,6 +640,7 @@ export interface DirectApprovalRequest {
   messageRevision?: number | null;
   inputMode?: "password" | "text" | string | null;
   inputPlaceholder?: string | null;
+  preferAlways?: boolean;
   summary: string;
   options: DirectApprovalOption[];
 }

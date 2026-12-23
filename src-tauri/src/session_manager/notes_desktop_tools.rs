@@ -1313,6 +1313,7 @@ impl SessionManager {
           allow_always_scope: None,
           input_mode: None,
           input_placeholder: None,
+          prefer_always: false,
           summary: if max_steps == 0 {
             format!("步骤 {step}（{target_name}）：{summary}")
           } else {
@@ -3105,7 +3106,7 @@ impl SessionManager {
       let mut locked = self.inner.lock().await;
       let previous = locked.store.settings.clone();
       let next_prevent_sleep = prevent_sleep.unwrap_or(previous.prevent_sleep);
-      let next_telemetry_enabled = telemetry_enabled.unwrap_or(previous.telemetry_enabled);
+      let next_telemetry_enabled = telemetry_enabled.unwrap_or(false);
       let next_isolate = isolate_same_proxy_keep_alive.unwrap_or(previous.isolate_same_proxy_keep_alive);
       let next_max_warm = max_warm_desktop_views
         .map(normalize_max_warm_desktop_views)

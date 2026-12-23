@@ -3129,13 +3129,13 @@ impl SessionManager {
         let hint = if key.provider_id.is_cue() {
           "缺少 Cue 登录凭据，请重新授权".to_string()
         } else if key.provider_id.is_dot() {
-          "请点击「打开系统浏览器登录」完成 OpenAI 授权".to_string()
+          "还没登录 ChatGPT，请先登录".to_string()
         } else if key.provider_id.is_xiaodou() {
-          "缺少小豆（豆包）登录 Cookie，请切回网页登录或导入 Cookie".to_string()
+          "还没登录小豆，请先登录".to_string()
         } else if key.provider_id.is_gemini() {
           "缺少 Gemini 登录 Cookie（需包含 __Secure-1PSID），请导入 Cookie".to_string()
         } else {
-          "未读取到登录 Cookie，请切回网页端刷新或重新登录".to_string()
+          "还没登录这个账号，请先登录".to_string()
         };
         mgr
           .update_direct_reply(
@@ -4259,7 +4259,7 @@ impl SessionManager {
             &mid,
             GroupReplyStatus::NeedsAuth,
             None,
-            Some(Some("未读取到登录 Cookie，请切回网页端刷新或重新登录".to_string())),
+            Some(Some("还没登录这个账号，请先登录".to_string())),
             None,
             None,
             Some(None),
@@ -4723,7 +4723,7 @@ impl SessionManager {
             &mid,
             GroupReplyStatus::NeedsAuth,
             None,
-            Some(Some("未读取到登录 Cookie，请切回网页端刷新或重新登录".to_string())),
+            Some(Some("还没登录这个账号，请先登录".to_string())),
             true,
           )
           .await;

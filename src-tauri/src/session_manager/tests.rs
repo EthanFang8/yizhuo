@@ -1821,6 +1821,7 @@
       allow_always_scope: None,
       input_mode: None,
       input_placeholder: None,
+      prefer_always: false,
       summary: summary.to_string(),
       options: vec![
         DirectApprovalOption {
@@ -1908,6 +1909,24 @@
       pick_protocol_auto_approve_decision(&ProviderId::muse(), &perm_req).as_deref(),
       Some("allow_always")
     );
+    // 危险的，有「永久」也不自动批
+    let mut danger_req = perm_req.clone();
+    danger_req.summary = "Proceed with payment checkout".to_string();
+    assert_eq!(pick_protocol_auto_approve_decision(&ProviderId::muse(), &danger_req), None);
+    // 「始终拒绝」不能当成「始终允许」
+    let mut deny_req = perm_req.clone();
+    deny_req.options.remove(1);
+    deny_req.options.push(DirectApprovalOption {
+      label: "始终拒绝".to_string(),
+      decision: "deny_always".to_string(),
+      destructive: false,
+    });
+    assert_eq!(
+      pick_protocol_auto_approve_decision(&ProviderId::muse(), &deny_req).as_deref(),
+      Some("allow_once")
+    );
+    deny_req.options.retain(|o| o.decision.starts_with("deny"));
+    assert_eq!(pick_protocol_auto_approve_decision(&ProviderId::muse(), &deny_req), None);
   }
 
   #[test]
@@ -2474,6 +2493,7 @@
       allow_always_scope: None,
       input_mode: None,
       input_placeholder: None,
+      prefer_always: false,
       summary: "是否允许执行命令".to_string(),
       options: vec![
         DirectApprovalOption {

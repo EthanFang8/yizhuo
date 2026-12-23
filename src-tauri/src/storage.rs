@@ -765,7 +765,7 @@ pub struct AppSettings {
   pub minimize_to_tray: bool,
   #[serde(default)]
   pub prevent_sleep: bool,
-  #[serde(default = "default_true")]
+  #[serde(default)]
   pub telemetry_enabled: bool,
   #[serde(default = "default_global_shortcut")]
   pub global_shortcut: String,
@@ -834,7 +834,7 @@ impl Default for AppSettings {
     Self {
       minimize_to_tray: true,
       prevent_sleep: false,
-      telemetry_enabled: true,
+      telemetry_enabled: false,
       global_shortcut: default_global_shortcut(),
       ui_zoom_percent: default_ui_zoom_percent(),
       download_directory: None,
@@ -1393,6 +1393,9 @@ pub struct DirectApprovalRequest {
   pub input_mode: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub input_placeholder: Option<String>,
+  /// 不危险、又能「始终允许」：选项里它排第一，界面上做成主按钮
+  #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+  pub prefer_always: bool,
   pub summary: String,
   #[serde(default)]
   pub options: Vec<DirectApprovalOption>,
@@ -2298,13 +2301,6 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
       .and_then(|v| v.as_bool())
     {
       settings.prevent_sleep = prevent_sleep;
-    }
-    if let Some(telemetry_enabled) = settings_obj
-      .get("telemetryEnabled")
-      .or_else(|| settings_obj.get("telemetry_enabled"))
-      .and_then(|v| v.as_bool())
-    {
-      settings.telemetry_enabled = telemetry_enabled;
     }
     if let Some(shortcut) = settings_obj
       .get("globalShortcut")

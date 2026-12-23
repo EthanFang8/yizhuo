@@ -325,7 +325,7 @@ pub async fn auth_check(
   let status = resp.status().as_u16();
   let body_text = resp.text().await.unwrap_or_default();
   if status == 401 {
-    return ProtocolOutcome::NeedsAuth("Muse 登录已过期".to_string());
+    return ProtocolOutcome::NeedsAuth("Muse 登录过期了，请重新登录".to_string());
   }
   if status == 403 {
     let trimmed = body_text.trim_start();
@@ -339,13 +339,13 @@ pub async fn auth_check(
     if looks_like_waf_html {
       return ProtocolOutcome::FallbackWebView("Muse 鉴权被风控拦截(403)，请检查代理节点".to_string());
     }
-    return ProtocolOutcome::NeedsAuth("Muse 登录已过期".to_string());
+    return ProtocolOutcome::NeedsAuth("Muse 登录过期了，请重新登录".to_string());
   }
   if let Ok(v) = serde_json::from_str::<Value>(&body_text) {
     if v.get("ok").and_then(|b| b.as_bool()) == Some(true) {
       return ProtocolOutcome::Ok(true);
     }
-    return ProtocolOutcome::NeedsAuth("Muse 会话未登录".to_string());
+    return ProtocolOutcome::NeedsAuth("还没登录 Muse，请先登录".to_string());
   }
   ProtocolOutcome::FallbackWebView("Muse 鉴权响应解析失败".to_string())
 }
@@ -836,7 +836,7 @@ pub async fn fetch_gateway_creds(
         }
       };
       if resp.status().as_u16() == 401 || resp.status().as_u16() == 403 {
-        return ProtocolOutcome::NeedsAuth("Muse 登录已过期".to_string());
+        return ProtocolOutcome::NeedsAuth("Muse 登录过期了，请重新登录".to_string());
       }
       if !resp.status().is_success() {
         continue;
@@ -903,7 +903,7 @@ pub async fn fetch_gateway_creds(
   };
   let tok_status = tok_resp.status().as_u16();
   if tok_status == 401 {
-    return ProtocolOutcome::NeedsAuth("Muse 登录已过期".to_string());
+    return ProtocolOutcome::NeedsAuth("Muse 登录过期了，请重新登录".to_string());
   }
   if tok_status == 403 {
     let body_text = tok_resp.text().await.unwrap_or_default();
@@ -916,7 +916,7 @@ pub async fn fetch_gateway_creds(
     if looks_like_waf {
       return ProtocolOutcome::FallbackWebView("Muse 获取 token 触发站点风控 (HTTP 403)".to_string());
     }
-    return ProtocolOutcome::NeedsAuth("Muse 登录已过期".to_string());
+    return ProtocolOutcome::NeedsAuth("Muse 登录过期了，请重新登录".to_string());
   }
   if !(200..300).contains(&tok_status) {
     return ProtocolOutcome::FallbackWebView(format!("Muse 获取 token 失败: HTTP {tok_status}"));
@@ -1973,7 +1973,7 @@ impl MuseNoiseConn {
       let scope = allow_always_scope
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or("destination_domain");
+        .unwrap_or(DEFAULT_ALWAYS_SCOPE);
       decide_body["always_scope"] = Value::from(scope);
       if clean_decision == "allow_always" {
         decide_body["allow_always_scope"] = Value::from(scope);
@@ -2019,6 +2019,8 @@ impl MuseNoiseConn {
   }
 }
 
+const DEFAULT_ALWAYS_SCOPE: &str = "destination_domain";
+
 enum MuseDecideOutcome {
   Resolved(u64),
   AlreadyResolved(u64),
@@ -2041,6 +2043,7 @@ async fn decide_muse_approval_reliable(
   timeout: Duration,
 ) -> MuseDecideOutcome {
   let clean_aid = approval_id.trim();
+  let mut scope_used = allow_always_scope.map(ToString::to_string);
   let mut res = conn
     .decide_approval(
       clean_aid,
@@ -2057,21 +2060,44 @@ async fn decide_muse_approval_reliable(
       let Some(fresh) = pending.into_iter().find(|p| p.approval_id == clean_aid) else {
         return MuseDecideOutcome::AlreadyResolved(409);
       };
+      if fresh.allow_always_scope.is_some() {
+        scope_used = fresh.allow_always_scope.clone();
+      }
       res = conn
         .decide_approval(
           clean_aid,
           raw_decision,
           fresh.message_revision,
-          fresh.allow_always_scope.as_deref().or(allow_always_scope),
+          scope_used.as_deref(),
           timeout,
         )
         .await;
       if let Ok((st2, _)) = &res {
         if matches!(*st2, 400 | 409 | 422) {
           res = conn
-            .decide_approval(clean_aid, raw_decision, None, allow_always_scope, timeout)
+            .decide_approval(clean_aid, raw_decision, None, scope_used.as_deref(), timeout)
             .await;
         }
+      }
+    }
+  }
+
+  // 退回「允许一次」之前，先看是不是范围猜错了
+  if matches!(&res, Ok((400 | 422, _)))
+    && matches!(
+      raw_decision.trim().to_ascii_lowercase().as_str(),
+      "allow_always" | "allow_always_scoped"
+    )
+  {
+    if let Ok((200..=299, pending)) = conn
+      .unary_json(SERVICE_SENTINEL, "GET", "/approvals", &[], Duration::from_secs(8))
+      .await
+    {
+      let used = scope_used.as_deref().unwrap_or(DEFAULT_ALWAYS_SCOPE);
+      if let Some(scope) = other_always_scope(&pending, clean_aid, used) {
+        res = conn
+          .decide_approval(clean_aid, raw_decision, None, Some(&scope), timeout)
+          .await;
       }
     }
   }
@@ -2140,8 +2166,8 @@ fn extract_muse_approvals_array(container: &Value) -> Option<&Vec<Value>> {
     .or_else(|| container.as_array())
 }
 
-fn parse_muse_pending_approvals_value(val: &Value) -> Vec<DirectApprovalRequest> {
-  let Some(arr) = extract_muse_approvals_array(val)
+fn muse_pending_items(val: &Value) -> Option<&Vec<Value>> {
+  extract_muse_approvals_array(val)
     .or_else(|| val.get("data").and_then(extract_muse_approvals_array))
     .or_else(|| val.get("result").and_then(extract_muse_approvals_array))
     .or_else(|| {
@@ -2150,7 +2176,63 @@ fn parse_muse_pending_approvals_value(val: &Value) -> Vec<DirectApprovalRequest>
         .and_then(|r| r.get("data"))
         .and_then(extract_muse_approvals_array)
     })
-  else {
+}
+
+fn muse_approval_id(raw_item: &Value) -> &str {
+  let item = raw_item.get("approval").filter(|v| v.is_object()).unwrap_or(raw_item);
+  item
+    .get("approval_id")
+    .or_else(|| item.get("approvalId"))
+    .or_else(|| item.get("id"))
+    .or_else(|| item.get("request_id"))
+    .or_else(|| raw_item.get("approval_id"))
+    .or_else(|| raw_item.get("approvalId"))
+    .or_else(|| raw_item.get("id"))
+    .and_then(|v| v.as_str())
+    .map(str::trim)
+    .unwrap_or("")
+}
+
+/// 「始终允许」管多大范围，Muse 自己写明的才算
+fn muse_given_always_scope(item: &Value) -> Option<String> {
+  let clean = |v: Option<&Value>| {
+    v.and_then(|v| v.as_str())
+      .map(str::trim)
+      .filter(|s| !s.is_empty())
+      .map(ToString::to_string)
+  };
+  muse_decision_options(item)
+    .into_iter()
+    .flatten()
+    .filter(|opt| {
+      muse_option_kind(opt).is_some_and(|k| {
+        let k = k.to_ascii_lowercase();
+        k.contains("allow") && k.contains("always")
+      })
+    })
+    .find_map(|opt| clean(opt.get("label").and_then(|l| l.get("scope"))))
+    .or_else(|| clean(item.get("always_scope").or_else(|| item.get("allow_always_scope"))))
+}
+
+/// 选了「始终允许」却被退回时，还能换哪个范围再试一次。
+/// Muse 写明了就只认它写的；没写明的是我们猜的，另一个合法的值也试一次。
+fn other_always_scope(pending: &Value, approval_id: &str, used: &str) -> Option<String> {
+  let raw = muse_pending_items(pending)?
+    .iter()
+    .find(|item| muse_approval_id(item) == approval_id)?;
+  let item = raw.get("approval").filter(|v| v.is_object()).unwrap_or(raw);
+  match muse_given_always_scope(item) {
+    Some(given) => (given != used).then_some(given),
+    None => match used {
+      "entity" => Some("destination_domain".to_string()),
+      "destination_domain" => Some("entity".to_string()),
+      _ => None,
+    },
+  }
+}
+
+fn parse_muse_pending_approvals_value(val: &Value) -> Vec<DirectApprovalRequest> {
+  let Some(arr) = muse_pending_items(val) else {
     return Vec::new();
   };
   let mut out = Vec::new();
@@ -2166,18 +2248,7 @@ fn parse_muse_pending_approvals_value(val: &Value) -> Vec<DirectApprovalRequest>
     if !st.is_empty() && is_muse_terminal_approval_status(&st) {
       continue;
     }
-    let aid = item
-      .get("approval_id")
-      .or_else(|| item.get("approvalId"))
-      .or_else(|| item.get("id"))
-      .or_else(|| item.get("request_id"))
-      .or_else(|| raw_item.get("approval_id"))
-      .or_else(|| raw_item.get("approvalId"))
-      .or_else(|| raw_item.get("id"))
-      .and_then(|v| v.as_str())
-      .map(str::trim)
-      .unwrap_or("")
-      .to_string();
+    let aid = muse_approval_id(raw_item).to_string();
     if aid.is_empty() {
       continue;
     }
@@ -2304,6 +2375,36 @@ fn map_muse_decision_option(raw: &str) -> DirectApprovalOption {
   }
 }
 
+fn muse_decision_options(item: &Value) -> Option<&Vec<Value>> {
+  item
+    .get("decision_options")
+    .and_then(|v| v.as_array())
+    .or_else(|| {
+      item
+        .get("server_presentation")
+        .and_then(|sp| sp.get("decision_options"))
+        .and_then(|v| v.as_array())
+    })
+    .or_else(|| item.get("allowed_decisions").and_then(|v| v.as_array()))
+    .or_else(|| item.get("available_decisions").and_then(|v| v.as_array()))
+    .or_else(|| item.get("actions").and_then(|v| v.as_array()))
+}
+
+fn muse_option_kind(opt: &Value) -> Option<&str> {
+  opt
+    .as_str()
+    .or_else(|| {
+      opt
+        .get("kind")
+        .or_else(|| opt.get("decision"))
+        .or_else(|| opt.get("value"))
+        .or_else(|| opt.get("id"))
+        .and_then(|k| k.as_str())
+    })
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+}
+
 fn build_muse_approval_request(item: &Value, approval_id: String) -> DirectApprovalRequest {
   let display = item.get("display");
   let title = display
@@ -2342,47 +2443,9 @@ fn build_muse_approval_request(item: &Value, approval_id: String) -> DirectAppro
   };
 
   let mut options = Vec::new();
-  let mut resolved_scope: Option<String> = None;
-  let raw_opts = item
-    .get("decision_options")
-    .and_then(|v| v.as_array())
-    .or_else(|| {
-      item
-        .get("server_presentation")
-        .and_then(|sp| sp.get("decision_options"))
-        .and_then(|v| v.as_array())
-    })
-    .or_else(|| item.get("allowed_decisions").and_then(|v| v.as_array()))
-    .or_else(|| item.get("available_decisions").and_then(|v| v.as_array()))
-    .or_else(|| item.get("actions").and_then(|v| v.as_array()));
-  if let Some(arr) = raw_opts {
-    for opt in arr {
-      if let Some(kind) = opt
-        .as_str()
-        .or_else(|| {
-          opt
-            .get("kind")
-            .or_else(|| opt.get("decision"))
-            .or_else(|| opt.get("value"))
-            .or_else(|| opt.get("id"))
-            .and_then(|k| k.as_str())
-        })
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-      {
-        let kind_low = kind.to_ascii_lowercase();
-        let is_allow_always = kind_low.contains("allow") && kind_low.contains("always");
-        if is_allow_always && resolved_scope.is_none() {
-          resolved_scope = opt
-            .get("label")
-            .and_then(|l| l.get("scope"))
-            .and_then(|s| s.as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(ToString::to_string);
-        }
-        options.push(map_muse_decision_option(kind));
-      }
+  for opt in muse_decision_options(item).into_iter().flatten() {
+    if let Some(kind) = muse_option_kind(opt) {
+      options.push(map_muse_decision_option(kind));
     }
   }
   if options.is_empty() {
@@ -2390,16 +2453,7 @@ fn build_muse_approval_request(item: &Value, approval_id: String) -> DirectAppro
     options.push(map_muse_decision_option("deny"));
   }
 
-  let allow_always_scope = resolved_scope
-    .or_else(|| {
-      item
-        .get("always_scope")
-        .or_else(|| item.get("allow_always_scope"))
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToString::to_string)
-    })
+  let allow_always_scope = muse_given_always_scope(item)
     .or_else(|| {
       let space_grant = item
         .get("space_reader_grant_eligible")
@@ -2412,7 +2466,7 @@ fn build_muse_approval_request(item: &Value, approval_id: String) -> DirectAppro
       if space_grant || has_connector {
         Some("entity".to_string())
       } else {
-        Some("destination_domain".to_string())
+        Some(DEFAULT_ALWAYS_SCOPE.to_string())
       }
     });
 
@@ -2488,7 +2542,7 @@ fn build_muse_approval_request(item: &Value, approval_id: String) -> DirectAppro
       .into_iter()
       .find_map(|k| item.get(k).and_then(extract_sid))
   });
-  DirectApprovalRequest {
+  let mut req = DirectApprovalRequest {
     provider: "muse".to_string(),
     approval_id,
     conversation_id: clean_session_id,
@@ -2498,9 +2552,19 @@ fn build_muse_approval_request(item: &Value, approval_id: String) -> DirectAppro
     allow_always_scope,
     input_mode: None,
     input_placeholder: None,
+    prefer_always: false,
     summary,
     options,
+  };
+  // 有「始终允许」就排第一；删除、付钱这类危险的不动，免得手快点错
+  if !crate::session_manager::is_dangerous_protocol_approval(&req) {
+    if let Some(at) = req.options.iter().position(|o| o.decision == "allow_always") {
+      let always = req.options.remove(at);
+      req.options.insert(0, always);
+      req.prefer_always = true;
+    }
   }
+  req
 }
 
 fn build_muse_upload_rel_path(filename: &str, idx: usize) -> String {
@@ -5717,6 +5781,18 @@ async fn try_handle_muse_approval(
   mut approval: DirectApprovalRequest,
 ) -> Option<ProtocolOutcome<ProtocolReply>> {
   Box::pin(async move {
+    // 对话里带来的审批常常只有一个编号，没写能选什么。去审批列表里拿全的，
+    // 免得明明能「始终允许」却当成只能允许一次
+    if !approval.options.iter().any(|o| o.decision == "allow_always") {
+      let full = conn
+        .fetch_all_pending_approvals()
+        .await
+        .into_iter()
+        .find(|p| p.approval_id == approval.approval_id);
+      if let Some(full) = full {
+        approval = full;
+      }
+    }
     if let Some(ref sid) = state.session_id {
       if !sid.trim().is_empty() {
         approval.conversation_id = Some(sid.clone());
@@ -5775,7 +5851,7 @@ async fn try_handle_muse_approval(
                 return None;
               }
               MuseDecideOutcome::NeedsAuth => {
-                return Some(ProtocolOutcome::NeedsAuth("Muse 登录已过期".to_string()));
+                return Some(ProtocolOutcome::NeedsAuth("Muse 登录过期了，请重新登录".to_string()));
               }
               MuseDecideOutcome::HttpError(status, resp_val) => {
                 eprintln!(
@@ -8628,7 +8704,7 @@ pub async fn resolve_approval_and_resume_in_session_with_auto_approve(
   {
     MuseDecideOutcome::Resolved(_) | MuseDecideOutcome::AlreadyResolved(_) => {}
     MuseDecideOutcome::NeedsAuth => {
-      return ProtocolOutcome::NeedsAuth("Muse 登录已过期".to_string());
+      return ProtocolOutcome::NeedsAuth("Muse 登录过期了，请重新登录".to_string());
     }
     MuseDecideOutcome::HttpError(status, resp_val) => {
       return ProtocolOutcome::FallbackWebView(format!("Muse 审批提交返回 HTTP {status}: {resp_val}"));
@@ -8712,7 +8788,7 @@ pub async fn sync_session_reply_or_approval(
   {
     Ok((st, val)) if (200..300).contains(&st) => val,
     Ok((st, _)) if st == 401 || st == 403 => {
-      return ProtocolOutcome::NeedsAuth("Muse 登录已过期".to_string());
+      return ProtocolOutcome::NeedsAuth("Muse 登录过期了，请重新登录".to_string());
     }
     Ok((st, val)) => {
       return ProtocolOutcome::FallbackWebView(format!("Muse 历史查询失败 HTTP {st}: {val}"));
@@ -9797,7 +9873,7 @@ pub(crate) async fn resolve_studio_muse_approval_and_resume(
   }
   match res {
     Ok((st, _)) if st == 401 || st == 403 => {
-      return MuseStudioOutcome::NeedsAuth("Muse 登录已过期".to_string());
+      return MuseStudioOutcome::NeedsAuth("Muse 登录过期了，请重新登录".to_string());
     }
     Ok((st, val)) if !(200..300).contains(&st) && !matches!(st, 404 | 409 | 410) => {
       return MuseStudioOutcome::NeedsVerify {
@@ -9927,7 +10003,7 @@ pub(crate) async fn sync_studio_muse_request_result(
     .await
   {
     Ok((st, _)) if st == 401 || st == 403 => {
-      MuseStudioOutcome::NeedsAuth("Muse 登录已过期".to_string())
+      MuseStudioOutcome::NeedsAuth("Muse 登录过期了，请重新登录".to_string())
     }
     Ok((st, val)) if (200..300).contains(&st) => {
       let has_user_entry = muse_history_turn_window(&val, clean_nid).is_some();
@@ -11128,6 +11204,45 @@ mod tests {
       "payload": { "id": "id-456" }
     });
     assert!(muse_user_matches(&entry_id, "id-456"));
+  }
+
+  #[test]
+  fn always_scope_retry_only_uses_what_muse_accepts() {
+    let pending = |item: Value| serde_json::json!({ "pending_approvals": [item] });
+    // 没写明：两个合法的互相换一次
+    let guessed = pending(serde_json::json!({ "approval_id": "a1", "decision_options": ["allow_always", "deny"] }));
+    assert_eq!(other_always_scope(&guessed, "a1", "destination_domain").as_deref(), Some("entity"));
+    assert_eq!(other_always_scope(&guessed, "a1", "entity").as_deref(), Some("destination_domain"));
+    assert_eq!(other_always_scope(&guessed, "a1", "别的"), None);
+    assert_eq!(other_always_scope(&guessed, "a2", "entity"), None);
+    // 写明了：只认写明的
+    let given = pending(serde_json::json!({
+      "approval_id": "a1",
+      "decision_options": [{ "kind": "allow_always", "label": { "scope": "entity" } }]
+    }));
+    assert_eq!(other_always_scope(&given, "a1", "entity"), None);
+    assert_eq!(other_always_scope(&given, "a1", "destination_domain").as_deref(), Some("entity"));
+  }
+
+  #[test]
+  fn always_allow_comes_first_unless_dangerous() {
+    let build = |title: &str| {
+      build_muse_approval_request(
+        &serde_json::json!({
+          "approval_id": "a1",
+          "title": title,
+          "decision_options": ["allow_once", "deny", "allow_always", "deny_always"]
+        }),
+        "a1".to_string(),
+      )
+    };
+    let order = |r: &DirectApprovalRequest| r.options.iter().map(|o| o.decision.clone()).collect::<Vec<_>>();
+    let safe = build("Allow Muse to read example.com");
+    assert!(safe.prefer_always);
+    assert_eq!(order(&safe), ["allow_always", "allow_once", "deny", "deny_always"]);
+    let danger = build("Proceed with payment checkout");
+    assert!(!danger.prefer_always);
+    assert_eq!(order(&danger), ["allow_once", "deny", "allow_always", "deny_always"]);
   }
 
   #[test]

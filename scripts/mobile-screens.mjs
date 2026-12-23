@@ -95,6 +95,10 @@ await step("account", async () => {
 await step("settings", async () => {
   for (const t of ["general", "appearance", "notifications", "network"]) { await open("#home"); await go(`15-settings-${t}`, "#settings-btn", `[data-settings-tab="${t}"]`); }
   await go("16-update", "#about-check-update-btn", "#about-open-update-btn");
+  for (const t of ["general", "appearance", "notifications"]) {
+    await open("#home");
+    await go(`15-settings-${t}-more`, "#settings-btn", `[data-settings-tab="${t}"]`, ...(t === "general" ? [] : [".lite-more > summary"]));
+  }
 });
 // 总结、常用话、谁收不到文件。手机一遍，电脑一遍
 const FILE = `(()=>{const e=document.querySelector("#group-file-input"),d=new DataTransfer();
@@ -121,6 +125,23 @@ await step("useful", async () => {
   await send("Emulation.setDeviceMetricsOverride", { width: 1180, height: 760, deviceScaleFactor: 1.5, mobile: false });
   await useful("18-pc", () => open("?windows=1#team", "light", ".group-chat-stage"));
   await open("?windows=1#team", "dark", ".group-chat-stage"); await go("19-pc-dark", '[data-lite-panel="phrases"]');
+});
+// 电脑版：正在答的群、新话题的确认、四页设置、账号设置
+await step("pc", async () => {
+  await send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  await send("Emulation.setDeviceMetricsOverride", { width: 1180, height: 760, deviceScaleFactor: 1.5, mobile: false });
+  for (const theme of ["light", "dark"]) {
+    const pc = (hash) => open(`?windows=1${hash}`, theme, ".wx-stage");
+    await pc(""); await grab(`20-pc-${theme}-busy`);
+    await pc("#team"); await grab(`20-pc-${theme}-done`); await go(`21-pc-${theme}-new-topic`, "#group-new-topic-btn");
+    for (const t of ["general", "appearance", "notifications", "network"]) {
+      await pc(""); await go(`22-pc-${theme}-${t}`, "#settings-btn", `[data-settings-tab="${t}"]`);
+      if (t !== "network") await go(`23-pc-${theme}-${t}-more`, ".lite-more > summary");
+    }
+  }
+  await open("?windows=1", "light", ".wx-stage"); await go("24-pc-direct", '[data-switch-uuid="x1"]');
+  await open("?windows=1", "light", ".wx-stage"); await go("25-pc-login", '[data-switch-uuid="d2"]');
+  await open("?windows=1", "light", ".wx-stage"); await go("26-pc-account", '[data-switch-uuid="d1"]', '[data-rename-uuid="d1"]');
 });
 console.log("problems", bad);
 chrome.kill();

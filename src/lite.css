@@ -119,3 +119,8 @@
 .lite-file-note { padding: 4px 12px 0; font-size: 12px; line-height: 1.5; color: #c2571a; }
 .lite-file-note:last-child { padding-bottom: 4px; }
 :root[data-theme="dark"] .lite-file-note { color: #ffb27a; }
+
+/* 不常用的收在「更多」里 */
+.lite-more > summary { cursor: pointer; padding: 8px 4px; font-size: 13px; font-weight: 600; opacity: 0.72; user-select: none; }
+.lite-more > summary:hover { opacity: 1; }
+.lite-more-body { display: flex; flex-direction: column; gap: 10px; padding-top: 4px; }

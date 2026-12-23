@@ -1010,6 +1010,7 @@ where
           allow_always_scope: None,
           input_mode: None,
           input_placeholder: None,
+          prefer_always: false,
           summary: format!("{step_lbl}：{summary}"),
           options: vec![
             DirectApprovalOption {
@@ -1205,6 +1206,7 @@ where
         allow_always_scope: None,
         input_mode: None,
         input_placeholder: None,
+        prefer_always: false,
         summary: format!("已执行 {step} 步，任务尚未完成，是否继续？"),
         options: vec![
           DirectApprovalOption {

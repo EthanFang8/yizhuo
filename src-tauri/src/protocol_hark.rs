@@ -582,6 +582,7 @@ fn extract_hark_pending_approval_inner(
               allow_always_scope: None,
               input_mode: None,
               input_placeholder: None,
+              prefer_always: false,
               summary,
               options,
             });
