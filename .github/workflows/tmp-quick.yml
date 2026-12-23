@@ -11,12 +11,13 @@ concurrency:
 jobs:
   install:
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         old: [public, self-use]
-        how: [手动装, 软件里更新]
+        how: [软件里更新]
+        again: [1, 2, 3]
     env:
       GH_TOKEN: ${{ github.token }}
       SHOT_DIR: shots

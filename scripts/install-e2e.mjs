@@ -59,8 +59,11 @@ async function invoke(cmd, args = {}) {
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((ok, fail) => { ws.onopen = ok; ws.onerror = fail; });
   const expression = `window.__TAURI_INTERNALS__.invoke(${JSON.stringify(cmd)}, ${JSON.stringify(args)})`;
-  const got = await new Promise((ok) => {
+  // 一桌正好在这时重开，这条连接就永远等不到回话，断开或 30 秒没回就重来
+  const got = await new Promise((ok, fail) => {
     ws.onmessage = (m) => ok(JSON.parse(m.data));
+    ws.onclose = () => fail(new Error("连接断了"));
+    setTimeout(() => fail(new Error("30 秒没回话")), 30000).unref();
     ws.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true } }));
   });
   ws.close();
