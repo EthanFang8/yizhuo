@@ -33,7 +33,7 @@ Files changed from the original (Apache-2.0, section 4(b)):
 
 The self-use Windows installer also contains an unmodified copy of sing-box 1.12.24 (sing-box.exe),
 Copyright (C) 2022 nekohasekai, licensed under the GNU General Public License v3.0 or later. Its license
-is installed as sing-box-LICENSE.txt. Source code:
+is installed as sing-box-LICENSE.txt and sing-box-GPL-3.0.txt. Source code:
 https://github.com/SagerNet/sing-box/tree/v1.12.24
 
 The Simplified to Traditional character table in src/locales/zh-TW.ts is derived from

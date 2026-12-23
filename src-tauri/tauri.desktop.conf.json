@@ -2,7 +2,8 @@
   "bundle": {
     "externalBin": ["binaries/sing-box"],
     "resources": {
-      "binaries/sing-box-LICENSE.txt": "sing-box-LICENSE.txt"
+      "binaries/sing-box-LICENSE.txt": "sing-box-LICENSE.txt",
+      "sing-box-GPL-3.0.txt": "sing-box-GPL-3.0.txt"
     }
   }
 }
