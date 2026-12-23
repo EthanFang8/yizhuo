@@ -7,7 +7,7 @@
 - 聊天列表可以自己排：按住一行拖动，手机上长按再拖。右键一行（手机点「···」）能置顶、改名、解散或移除。
 - 列表顶上能搜聊天，也能搜以前说过的话，点一下跳到那一条。
 - 好的回答能存成笔记，在列表顶上的笔记按钮里找。
-- 修好了：小豆头像空白；安卓开着一桌时改字体或显示大小，再按返回会闪退。
+- 修好了：小豆头像空白；安卓开着一桌时改字体或显示大小，再按返回会闪退；有些安卓手机加过账号后，语言又变回去。
 
 一起答和轮流点评会让几个账号同时耗额度。Claude 和 Grok 还是 `@` 它才回答，除非你让它带队，或带队的派活给它。
 
@@ -20,7 +20,7 @@
 - Sort your chat list by dragging a row (long-press on a phone). Right-click a row, or tap "···" on a phone, to pin, rename or remove it.
 - Search chats and past messages from the top of the list, and jump to the one you want.
 - Save good answers as notes, and find them from the notes button at the top of the list.
-- Fixed: blank Xiaodou avatar; a crash on Android after changing font or display size and pressing back.
+- Fixed: blank Xiaodou avatar; a crash on Android after changing font or display size and pressing back; language resetting on some Android phones after adding an account.
 
 "All at once" and "Take turns" use quota on several accounts at once. Claude and Grok still answer only when you `@` them, unless one leads the group or the leader hands them work.
 
