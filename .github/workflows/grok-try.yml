@@ -8,6 +8,15 @@ concurrency:
   group: grok-try
   cancel-in-progress: true
 jobs:
+  links:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          # 只看地址和脚本文字，不运行
+          for c in stable unified/stable latest; do echo "== $c: $(curl -sL https://x.ai/cli/$c | head -c 80)"; done
+          for f in windows-x86_64.exe windows-x86_64 macos-aarch64 macos-x86_64; do echo "$f $(curl -sIL -o /dev/null -w '%{http_code} %{size_download}' https://x.ai/cli/grok-1.0.116-$f) gcs $(curl -sIL -o /dev/null -w '%{http_code}' https://storage.googleapis.com/grok-build-public-artifacts/cli/grok-1.0.116-$f)"; done
+          curl -sL https://x.ai/cli/install.ps1 | grep -nE "GROK_VERSION|param|artifactBase =|Position" | head
+          curl -sL https://x.ai/cli/install.sh | grep -nE 'TARGET=|artifact_base=|specific version' | head
   tests:
     runs-on: windows-2025
     timeout-minutes: 40

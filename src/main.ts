@@ -3262,9 +3262,9 @@ async function openLiteGrokModal(state: ManagerSnapshot): Promise<void> {
   void refreshLiteGrokStatus();
 }
 
-const LITE_GROK_INSTALL_CMD = "irm https://x.ai/cli/install.ps1 | iex";
-const LITE_GROK_INSTALL_CMD_MAC = "curl -fsSL https://x.ai/cli/install.sh | bash";
-const LITE_GROK_STABLE_CMD = "grok update --legacy-stable";
+// 官方安装脚本能指定版本，就装核对过的这一版
+const LITE_GROK_INSTALL_CMD = "$env:GROK_VERSION='1.0.116'; irm https://x.ai/cli/install.ps1 | iex";
+const LITE_GROK_INSTALL_CMD_MAC = "curl -fsSL https://x.ai/cli/install.sh | bash -s 1.0.116";
 
 function renderLiteGrokModal(state: ManagerSnapshot, m: Extract<ModalMode, { kind: "lite-grok" }>): string {
   const st = liteGrokStatus;
@@ -3273,10 +3273,9 @@ function renderLiteGrokModal(state: ManagerSnapshot, m: Extract<ModalMode, { kin
   const needLogin = Boolean(st?.installed && !st.loggedIn && !st.problem && !st.wrongVersion);
   const group = m.joinGroupId ? state.groupChats.find((g) => g.id === m.joinGroupId) : undefined;
   const mac = state.platform === "macos";
-  const cmdRow = (cmd: string) =>
-    `<span class="lite-cmd"><code>${escapeHtml(cmd)}</code><button class="mini-btn" data-lite-copy="${escapeHtml(cmd)}" type="button">${tHtml("复制")}</button></span>`;
-  const pasteStep = (cmd: string) =>
-    `<li>${mac ? tHtml("按 ⌘ 加空格，搜「终端」并打开，粘贴下面这行，按回车。") : tHtml("在开始菜单搜 PowerShell 并打开，粘贴下面这行，按回车。")}${cmdRow(cmd)}</li>`;
+  const cmd = mac ? LITE_GROK_INSTALL_CMD_MAC : LITE_GROK_INSTALL_CMD;
+  const cmdRow = `<span class="lite-cmd"><code>${escapeHtml(cmd)}</code><button class="mini-btn" data-lite-copy="${escapeHtml(cmd)}" type="button">${tHtml("复制")}</button></span>`;
+  const installStep = `<li>${mac ? tHtml("按 ⌘ 加空格，搜「终端」并打开，粘贴下面这行，按回车。") : tHtml("在开始菜单搜 PowerShell 并打开，粘贴下面这行，按回车。")}${cmdRow}</li>`;
   const link = (url: string, label: string) =>
     `<button class="mini-link-btn" data-lite-open-url="${url}" type="button">${label}</button>`;
   const codeRow = m.loginCode
@@ -3290,7 +3289,7 @@ function renderLiteGrokModal(state: ManagerSnapshot, m: Extract<ModalMode, { kin
     body = `
       <div class="lite-claude-state warn">${tHtml("这台电脑上还没有官方的命令行版 Grok，先装一下：")}</div>
       <ol class="lite-steps">
-        ${pasteStep(mac ? LITE_GROK_INSTALL_CMD_MAC : LITE_GROK_INSTALL_CMD)}
+        ${installStep}
         <li>${tHtml("等它跑完，回到这里，点「再检查一次」。")}</li>
         <li>${tHtml("再按这里的提示登录你的 Grok 账号。")}</li>
       </ol>
@@ -3301,8 +3300,8 @@ function renderLiteGrokModal(state: ManagerSnapshot, m: Extract<ModalMode, { kin
     body = `
       <div class="lite-claude-state warn">${tHtml("这台电脑上的 Grok 不是 1.0 版。一桌只核对过 1.0 版能锁成只聊天，要先换回去：")}</div>
       <ol class="lite-steps">
-        ${pasteStep(LITE_GROK_STABLE_CMD)}
-        <li>${tHtml("回到这里，点「再检查一次」。")}</li>
+        ${installStep}
+        <li>${tHtml("等它跑完，回到这里，点「再检查一次」。")}</li>
       </ol>
       <div class="lite-steps">${tHtml("这会把整台电脑上的命令行 Grok 换成 1.0 版。你平时在用新版的话，先别换。")}</div>`;
   } else if (needLogin) {
