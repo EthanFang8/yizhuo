@@ -17,7 +17,7 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 pub const PRESET: &str = "grok_build";
@@ -293,8 +293,24 @@ fn says_logged_in(output: &str) -> bool {
   output.to_ascii_lowercase().contains("you are logged in")
 }
 
-/// 让官方程序打开浏览器登录。登录存在一桌自己的文件夹里，不动用户别处的 Grok
-pub fn start_login() -> Result<(), String> {
+/// 网页让核对的代码，像 ABCD-1234。它只给用户自己看，不写进日志
+fn find_device_code(text: &str) -> Option<String> {
+  text
+    .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+    .find(|word| {
+      word.split_once('-').is_some_and(|(a, b)| {
+        let part = |s: &str| {
+          (3..=5).contains(&s.len()) && s.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+        };
+        part(a) && part(b) && word.chars().any(|c| c.is_ascii_uppercase())
+      })
+    })
+    .map(str::to_string)
+}
+
+/// 让官方程序打开浏览器登录，返回网页上可能要核对的代码。
+/// 登录存在一桌自己的文件夹里，不动用户别处的 Grok
+pub fn start_login() -> Result<Option<String>, String> {
   let program = find_grok().ok_or_else(|| ERR_NOT_INSTALLED.to_string())?;
   let dir = prepare_work_dir()?;
   if !version_is_checked(&run_short(&program, &dir, &["--version"])?) {
@@ -305,21 +321,36 @@ pub fn start_login() -> Result<(), String> {
   *slot = None;
   let mut child = command(&program, &dir)
     .arg("login")
-    .stdout(Stdio::null())
     .spawn()
     .map_err(|e| format!("Grok 打不开: {e}"))?;
   let stderr = collect_stderr(&mut child);
+  let printed = Arc::new(Mutex::new(String::new()));
+  if let Some(stdout) = child.stdout.take() {
+    let sink = Arc::clone(&printed);
+    std::thread::spawn(move || {
+      let mut reader = BufReader::new(stdout);
+      let mut line = Vec::new();
+      while reader.read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
+        let mut text = sink.lock().unwrap_or_else(|e| e.into_inner());
+        if text.len() < 4096 {
+          text.push_str(&String::from_utf8_lossy(&line));
+        }
+        line.clear();
+      }
+    });
+  }
+  let read = |buf: &Mutex<String>| buf.lock().unwrap_or_else(|e| e.into_inner()).clone();
+  let code = || find_device_code(&read(&printed)).or_else(|| find_device_code(&read(&stderr)));
   let pid = child.id();
   let mut guard = KillOnDrop(child);
-  let deadline = Instant::now() + Duration::from_secs(4);
-  while Instant::now() < deadline {
-    if let Ok(Some(code)) = guard.0.try_wait() {
-      if code.success() {
-        return Ok(());
+  let deadline = Instant::now() + Duration::from_secs(5);
+  while Instant::now() < deadline && code().is_none() {
+    if let Ok(Some(exit)) = guard.0.try_wait() {
+      if exit.success() {
+        return Ok(None);
       }
       std::thread::sleep(Duration::from_millis(100));
-      let text = stderr.lock().unwrap_or_else(|e| e.into_inner()).clone();
-      return Err(explain_error(&text));
+      return Err(explain_error(&read(&stderr)));
     }
     std::thread::sleep(Duration::from_millis(100));
   }
@@ -332,7 +363,7 @@ pub fn start_login() -> Result<(), String> {
       *slot = None;
     }
   });
-  Ok(())
+  Ok(code())
 }
 
 // ---------- 一次回答 ----------
@@ -572,6 +603,13 @@ mod tests {
     assert!(!version_is_checked("grok 2.0.13 (abc)"));
     assert!(!version_is_checked("agent-host 2.0.13"));
     assert!(!version_is_checked(""));
+  }
+
+  #[test]
+  fn device_code_is_picked_out_of_the_login_text() {
+    let text = "Open https://accounts.x.ai/device?user_code=QX7P-2MKD\nand confirm this code: QX7P-2MKD\n";
+    assert_eq!(find_device_code(text).as_deref(), Some("QX7P-2MKD"));
+    assert_eq!(find_device_code("Waiting for sign-in on 2026-12-23 at auth.x.ai"), None);
   }
 
   #[test]

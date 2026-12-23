@@ -198,6 +198,8 @@ try {
   check(!loginError, `点一下就去浏览器登录（${loginError || "没有报错"}）`);
   check(grokRunning().length > 0, "官方程序在等浏览器登录");
   console.log("打开的浏览器窗口：", ps("(Get-Process msedge,chrome,firefox -ErrorAction SilentlyContinue | Where-Object MainWindowTitle | ForEach-Object MainWindowTitle) -join ' | '; exit 0"));
+  const code = await ui.text(".lite-claude-card .lite-steps .lite-cmd code");
+  check(/^[A-Z0-9]{3,5}-[A-Z0-9]{3,5}$/.test(code), "网页要核对的代码写在窗口里");
   await ui.shot("grok-3-waiting");
 
   // 3. 登录好以后窗口自己变，不用再点

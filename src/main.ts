@@ -545,6 +545,8 @@ type ModalMode =
       join: boolean;
       /** 登录页打开了，正在等用户在浏览器里登录 */
       waitingLogin?: boolean;
+      /** 网页可能让用户核对的代码 */
+      loginCode?: string | null;
       saving?: boolean;
       error?: string;
     }
@@ -3239,7 +3241,10 @@ async function refreshLiteGrokStatus(quiet = false): Promise<void> {
     liteGrokStatus = { installed: true, loggedIn: false, wrongVersion: false, problem: String(err) };
   } finally {
     liteGrokChecking = false;
-    if (modal.kind === "lite-grok" && liteGrokStatus?.loggedIn) modal.waitingLogin = false;
+    if (modal.kind === "lite-grok" && modal.waitingLogin && liteGrokStatus?.loggedIn) {
+      modal.waitingLogin = false;
+      modal.loginCode = null;
+    }
     const changed = before !== JSON.stringify(liteGrokStatus);
     if ((!quiet || changed) && (modal.kind === "lite-grok" || modal.kind === "none")) rerenderPreservingScroll();
   }
@@ -3274,6 +3279,9 @@ function renderLiteGrokModal(state: ManagerSnapshot, m: Extract<ModalMode, { kin
     `<li>${mac ? tHtml("按 ⌘ 加空格，搜「终端」并打开，粘贴下面这行，按回车。") : tHtml("在开始菜单搜 PowerShell 并打开，粘贴下面这行，按回车。")}${cmdRow(cmd)}</li>`;
   const link = (url: string, label: string) =>
     `<button class="mini-link-btn" data-lite-open-url="${url}" type="button">${label}</button>`;
+  const codeRow = m.loginCode
+    ? `<div class="lite-steps">${tHtml("网页让你核对代码的话，应该是：")}<span class="lite-cmd"><code>${escapeHtml(m.loginCode)}</code></span></div>`
+    : "";
   const loginLink = `<button id="lite-grok-relogin-btn" class="mini-link-btn" type="button" ${m.saving ? "disabled" : ""}>${tHtml("重新登录或换账号")}</button>`;
   let body: string;
   if (!st) {
@@ -3299,11 +3307,11 @@ function renderLiteGrokModal(state: ManagerSnapshot, m: Extract<ModalMode, { kin
       <div class="lite-steps">${tHtml("这会把整台电脑上的命令行 Grok 换成 1.0 版。你平时在用新版的话，先别换。")}</div>`;
   } else if (needLogin) {
     body = m.waitingLogin
-      ? `<div class="lite-claude-state">${tHtml("登录页已经在浏览器里打开。登录好以后，这里会自己变成「可以用了」。")}</div>`
+      ? `<div class="lite-claude-state">${tHtml("登录页已经在浏览器里打开。登录好以后，这里会自己变成「可以用了」。")}</div>${codeRow}`
       : `<div class="lite-claude-state warn">${tHtml("Grok 装好了，还没登录。点下面的按钮，在浏览器里登录你自己的 Grok 账号。")}</div>`;
     body += link("https://grok.com/pricing", tHtml("哪档会员能用，看官方说明"));
   } else {
-    body = `<div class="lite-claude-state ok">${tHtml("可以用了，已登录你的 Grok 账号。")}</div>${loginLink}`;
+    body = `<div class="lite-claude-state ok">${tHtml("可以用了，已登录你的 Grok 账号。")}</div>${codeRow}${loginLink}`;
   }
   const joinRow =
     ready && group
@@ -3323,7 +3331,7 @@ function renderLiteGrokModal(state: ManagerSnapshot, m: Extract<ModalMode, { kin
         ${body}
         ${joinRow}
         <ul class="lite-claude-notes">
-          <li>${tHtml("它用的是你自己的 Grok 额度，每次 @ 它都会用掉一点，别的成员 @ 它也算。没 @ 它不会接话。")}</li>
+          <li>${tHtml("它用的是你自己的 Grok 额度，每次 @ 它都会用掉一点，别的成员 @ 它也算。没 @ 它不会接话，除非群里只有它。")}</li>
           <li>${tHtml("它在这里只聊天，看不到也动不了你电脑上的文件。发进群的文档它能看，图片看不了。")}</li>
           <li>${tHtml("这是官方的命令行版 Grok，不带你在 Grokbot 里的记忆和设定。")}</li>
         </ul>
@@ -3377,12 +3385,13 @@ function bindLiteGrokModal(state: ManagerSnapshot): void {
   const login = () =>
     run(async () => {
       try {
-        await invoke("start_grok_login");
+        current.loginCode = await invoke<string | null>("start_grok_login");
       } catch (err) {
         current.error = String(err);
         return false;
       }
-      if (current.waitingLogin) return false;
+      // 换账号时本来就登录着，看不出换没换好，不用等
+      if (current.waitingLogin || liteGrokStatus?.loggedIn) return false;
       current.waitingLogin = true;
       const watch = async () => {
         if (modal !== current || !current.waitingLogin) return;
