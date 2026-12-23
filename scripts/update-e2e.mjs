@@ -186,7 +186,9 @@ try {
     await ui.click('[data-settings-tab="network"]');
     await until(async () => /自用版|personal build/.test(await ui.js("document.body.innerText")), "关于里写着自用版");
     const res = await ui.invoke("check_for_updates");
-    check(res.channel === "self-use" && !res.hasUpdate && res.currentVersion === manifest.version, `更新后查的还是自用版那一页，已是最新（${res.currentVersion}）`);
+    // 99.0.0 只是把同一个程序换了安装包的版本号，程序里写的还是原来的
+    const latest = manifest.version === "99.0.0" || (!res.hasUpdate && res.currentVersion === manifest.version);
+    check(res.channel === "self-use" && latest, `更新后查的还是自用版那一页（程序 ${res.currentVersion}，页上 ${res.latestVersion}）`);
     await ui.shot("6-about");
   }
   ui.close();
