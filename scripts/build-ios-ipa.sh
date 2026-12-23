@@ -7,6 +7,15 @@ export IPHONEOS_DEPLOYMENT_TARGET="16.0"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
+# IOS_SIM=1 打模拟器用的 .app，不设就打给 iPhone 的未签名 ipa
+if [ "${IOS_SIM:-0}" = "1" ]; then
+  RUST_TARGET=aarch64-apple-ios-sim
+  SDK=iphonesimulator
+else
+  RUST_TARGET=aarch64-apple-ios
+  SDK=iphoneos
+fi
+
 npm run build
 
 if [ ! -f "src-tauri/gen/apple/project.yml" ]; then
@@ -17,9 +26,9 @@ if [ -d "$ROOT_DIR/src-tauri/icons/ios" ] && [ -d "$ROOT_DIR/src-tauri/gen/apple
   cp -f "$ROOT_DIR/src-tauri/icons/ios/"*.png "$ROOT_DIR/src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset/"
 fi
 
-cargo build --manifest-path src-tauri/Cargo.toml --target aarch64-apple-ios --release --lib --features tauri/custom-protocol
+cargo build --manifest-path src-tauri/Cargo.toml --target "$RUST_TARGET" --release --lib --features tauri/custom-protocol
 
-LIB_SRC="$ROOT_DIR/src-tauri/target/aarch64-apple-ios/release/libmulti_agent_account_manager_lib.a"
+LIB_SRC="$ROOT_DIR/src-tauri/target/$RUST_TARGET/release/libmulti_agent_account_manager_lib.a"
 LIB_DST_DIR="$ROOT_DIR/src-tauri/gen/apple/Externals/arm64/release"
 if [ ! -f "$LIB_SRC" ]; then
   echo "未找到编译后的 iOS 静态库: $LIB_SRC" >&2
@@ -65,11 +74,11 @@ for sdk_dep in ("CoreFoundation.framework", "SystemConfiguration.framework", "li
         if anchor in text:
             text = text.replace(anchor, f"{anchor}      {dep_line}\n", 1)
 
-text = text.replace("      PRODUCT_NAME: 叠号\n", "      PRODUCT_NAME: AccountManager\n")
+text = text.replace("      PRODUCT_NAME: 一桌\n", "      PRODUCT_NAME: Yizhuo\n")
 if "        CFBundleDisplayName:" not in text:
     text = text.replace(
         "        LSRequiresIPhoneOS: true\n",
-        "        CFBundleDisplayName: 叠号\n        LSRequiresIPhoneOS: true\n",
+        "        CFBundleDisplayName: 一桌\n        LSRequiresIPhoneOS: true\n",
         1,
     )
 if "        CFBundleDevelopmentRegion:" not in text:
@@ -88,22 +97,10 @@ for key in ("LSSupportsOpeningDocumentsInPlace", "UIFileSharingEnabled"):
     if f"        {key}:" not in text:
         anchor = "        LSRequiresIPhoneOS: true\n"
         text = text.replace(anchor, f"{anchor}        {key}: true\n", 1)
-if "        NSLocalNetworkUsageDescription:" not in text:
-    text = text.replace(
-        "        LSRequiresIPhoneOS: true\n",
-        "        LSRequiresIPhoneOS: true\n        NSLocalNetworkUsageDescription: 用于局域网多端加密同步账号与登录态\n",
-        1,
-    )
-if "        NSCameraUsageDescription:" not in text:
-    text = text.replace(
-        "        NSLocalNetworkUsageDescription: 用于局域网多端加密同步账号与登录态\n",
-        "        NSLocalNetworkUsageDescription: 用于局域网多端加密同步账号与登录态\n        NSCameraUsageDescription: 用于扫描局域网同步二维码，快速导入账号与登录态\n",
-        1,
-    )
 if "        NSMicrophoneUsageDescription:" not in text:
     text = text.replace(
-        "        NSCameraUsageDescription: 用于扫描局域网同步二维码，快速导入账号与登录态\n",
-        "        NSCameraUsageDescription: 用于扫描局域网同步二维码，快速导入账号与登录态\n        NSMicrophoneUsageDescription: 用于在 AI 助手页面中进行实时语音对话\n",
+        "        LSRequiresIPhoneOS: true\n",
+        "        LSRequiresIPhoneOS: true\n        NSMicrophoneUsageDescription: 用于在 AI 助手页面中进行实时语音对话\n",
         1,
     )
 if "        NSPhotoLibraryAddUsageDescription:" not in text:
@@ -161,12 +158,13 @@ PY
   xcodegen generate --spec project.yml
 )
 
-OUT_DIR="$ROOT_DIR/src-tauri/target/ios"
+OUT_DIR="$ROOT_DIR/src-tauri/target/$SDK"
 BUILD_DIR="$OUT_DIR/Build"
 SYM_DIR="$OUT_DIR/Sym"
 OBJ_DIR="$OUT_DIR/Obj"
 PAYLOAD_DIR="$OUT_DIR/Payload"
-IPA_PATH="$OUT_DIR/account-manager-ios-unsigned.ipa"
+IPA_NAME="yizhuo_$(node -p "require('./src-tauri/tauri.conf.json').version")_ios_unsigned.ipa"
+IPA_PATH="$OUT_DIR/$IPA_NAME"
 
 rm -rf "$BUILD_DIR" "$PAYLOAD_DIR" "$IPA_PATH"
 mkdir -p "$BUILD_DIR" "$SYM_DIR" "$OBJ_DIR"
@@ -175,7 +173,7 @@ SKIP_TAURI_XCODE_SCRIPT=1 xcodebuild \
   -project "$ROOT_DIR/src-tauri/gen/apple/multi-agent-account-manager.xcodeproj" \
   -target "multi-agent-account-manager_iOS" \
   -configuration release \
-  -sdk iphoneos \
+  -sdk "$SDK" \
   CONFIGURATION_BUILD_DIR="$BUILD_DIR" \
   SYMROOT="$SYM_DIR" \
   OBJROOT="$OBJ_DIR" \
@@ -209,6 +207,12 @@ if ! plutil -p "$APP_PATH/Info.plist" | grep -q "CFBundleIcons"; then
   exit 1
 fi
 
+if [ "$SDK" = iphonesimulator ]; then
+  codesign --force --deep --sign - "$APP_PATH"
+  echo "$APP_PATH"
+  exit 0
+fi
+
 mkdir -p "$PAYLOAD_DIR"
 cp -R "$APP_PATH" "$PAYLOAD_DIR/"
 APP_BASENAME="$(basename "$APP_PATH")"
@@ -216,7 +220,7 @@ rm -rf "$PAYLOAD_DIR/$APP_BASENAME/_CodeSignature"
 
 (
   cd "$OUT_DIR"
-  zip -qry "account-manager-ios-unsigned.ipa" "Payload"
+  zip -qry "$IPA_NAME" "Payload"
 )
 rm -rf "$PAYLOAD_DIR"
 
