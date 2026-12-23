@@ -17,7 +17,11 @@ notes="这是作者自己用的版本，现在是 ${version}。一般请下载[�
 if gh release view "$page" >/dev/null 2>&1; then
   gh release edit "$page" --title "一桌 自用版" --notes "$notes" --prerelease
 else
-  gh release create "$page" --target "$GITHUB_SHA" --title "一桌 自用版" --notes "$notes" --prerelease --latest=false
+  # 发布列表按标签所指提交的日期排；指向一个旧提交，这一页就排在公开版下面，朋友不会先看到它。
+  # 旧提交的打包流程和 main 不同，GitHub 可能不让自动流程指过去，那就指 main
+  old=$(gh api "repos/$GH_REPO/commits/v0.1.4" --jq .sha)
+  create() { gh release create "$page" --target "$1" --title "一桌 自用版" --notes "$notes" --prerelease --latest=false; }
+  create "$old" || create main
 fi
 # 安装包先放好，再换 latest.json，免得软件查到新版却下载不到
 gh release upload "$page" "$files/$exe" "$files/SHA256.txt" --clobber
