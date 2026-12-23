@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        copy: [1, 2, 3]
+        copy: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     env:
       ANDROID_AVD_HOME: /home/runner/.android/avd
       GH_TOKEN: ${{ github.token }}
@@ -43,10 +43,10 @@ jobs:
       - name: Open each one again and again
         run: |
           P=com.ethanfang.yizhuo
-          for i in 1 2 3 4; do for v in old new; do
+          for i in $(seq 8); do for v in old new; do
             adb logcat -c; adb install -r $(ls $v/*.apk | head -1) >/dev/null
             adb shell am start -n $P/.MainActivity >/dev/null
-            sleep 25; p=$(adb shell pidof $P || true)
+            sleep 9; p=$(adb shell pidof $P || true)
             echo "::notice title=open::$v 第 $i 次 $([ -n "$p" ] && echo 开着 || echo 没开着)"
             if [ -z "$p" ]; then
               adb shell dumpsys activity exit-info $P | head -30 || true
