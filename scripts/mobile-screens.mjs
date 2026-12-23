@@ -111,6 +111,12 @@ const useful = async (n, enter) => {
 };
 await step("useful", async () => {
   await useful("17-phone", async () => { await open("#team"); await js(`document.querySelector('[data-select-group-id="g1"]').click()`); await sleep(500); });
+  // 私聊里也要提醒
+  await open("#home"); await go("17-phone-6-direct", '[data-switch-uuid="d1"]');
+  await js(FILE.replace("#group-file-input", "#direct-file-input")); await sleep(1500); await grab("17-phone-6-direct");
+  const note = await js(`document.querySelector(".lite-file-note")?.innerText`);
+  console.log("私聊提醒：", note);
+  if (!note?.includes("收不到「旅行.mp4」")) bad++;
   await send("Emulation.setTouchEmulationEnabled", { enabled: false });
   await send("Emulation.setDeviceMetricsOverride", { width: 1180, height: 760, deviceScaleFactor: 1.5, mobile: false });
   await useful("18-pc", () => open("?windows=1#team", "light", ".group-chat-stage"));
