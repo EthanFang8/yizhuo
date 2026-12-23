@@ -25,6 +25,7 @@ pub enum ResolvedMemberTransport {
   WebView { key: AccountKey },
   OpenAiApi { agent: ExternalAgentRecord },
   LocalCli { agent: ExternalAgentRecord },
+  GrokBot { agent: ExternalAgentRecord },
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -53,6 +54,26 @@ pub fn normalize_external_agent_input(
   }
 
   match kind {
+    ExternalAgentKind::GrokBot => {
+      crate::grokbot::Relay::parse(command)?;
+      Ok(ExternalAgentRecord {
+        id: clean_id,
+        kind,
+        name: clean_name,
+        base_url: crate::grokbot::clean_webhook_url(base_url)?,
+        api_key: crate::grokbot::clean_webhook_key(api_key)?,
+        model: String::new(),
+        command: command.trim().to_string(),
+        args: Vec::new(),
+        workdir: None,
+        created_at_ms: created_at_ms.unwrap_or_else(now_ms),
+        provider_preset: String::new(),
+        supports_vision: false,
+        enable_computer_use: false,
+        host_device_id: None,
+        host_device_name: None,
+      })
+    }
     ExternalAgentKind::OpenaiApi => {
       let raw_url = base_url.trim();
       if raw_url.is_empty() {

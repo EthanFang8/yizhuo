@@ -561,7 +561,7 @@ export interface GroupThreadBinding {
   updatedAtMs: number;
 }
 
-export type ExternalAgentKind = "openai_api" | "local_cli";
+export type ExternalAgentKind = "openai_api" | "local_cli" | "grok_bot";
 
 export interface ExternalAgentRecord {
   id: string;

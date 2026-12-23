@@ -107,10 +107,30 @@ try {
   await sleep(4000);
   check(!(await ui.text(".lite-update-pill")) && !(await ui.js(`Boolean(document.querySelector(".inline-modal"))`)), "查不到更新时没有提示也没有弹窗");
 
-  // 放一个号进去，更新后要还在（没登录的号建不了群，群这里测不到）
+  // 放一个号、一个群和一句话进去，更新后要还在（没登录的号建不了群，群里放 Claude，答不答得出来不要紧）
   await ui.invoke("add_account", { providerId: "xiaodou", alias: "更新测试号" });
   let snap = await ui.invoke("get_manager_state");
-  const summary = (s) => JSON.stringify(s.accounts.map((a) => [a.uuid, a.alias]));
+  const findClaude = (s) => s.externalAgents.find((a) => a.providerPreset === "claude_code");
+  if (!findClaude(snap)) {
+    await ui.invoke("upsert_external_agent", {
+      id: null, kind: "local_cli", name: "Claude", baseUrl: "", apiKey: "", model: "", command: "claude",
+      args: [], workdir: null, providerPreset: "claude_code", supportsVision: true, enableComputerUse: false,
+    });
+    snap = await ui.invoke("get_manager_state");
+  }
+  snap = await ui.invoke("create_group_chat", { name: "更新测试群", members: [{ providerId: "cli", uuid: findClaude(snap).id }] });
+  const groupId = snap.groupChats.find((g) => g.name === "更新测试群").id;
+  await ui.invoke("select_group_chat", { groupId });
+  await ui.invoke("send_group_message", { groupId, content: "@Claude 更新前说的话", targetMembers: null, autoChannels: null, attachments: null, replyToId: null, templateId: null });
+  snap = await until(async () => {
+    const s = await ui.invoke("get_manager_state");
+    const last = s.groupChats.find((g) => g.id === groupId).messages.at(-1);
+    return last?.role === "assistant" && ["done", "error"].includes(last.status) ? s : null;
+  }, "群里那句话处理完", 90);
+  const summary = (s) => JSON.stringify([
+    s.accounts.map((a) => [a.uuid, a.alias]),
+    s.groupChats.map((g) => [g.id, g.name, g.messages.map((m) => [m.role, m.content])]),
+  ]);
   const before = summary(snap);
 
   // 2. 手动检查，校验值不对的不装
@@ -153,7 +173,22 @@ try {
   ui = await connect();
   await until(() => ui.js(`Boolean(document.querySelector("#settings-btn"))`), "更新后的主界面");
   snap = await ui.invoke("get_manager_state");
-  check(summary(snap) === before && snap.accounts.length > 0, `更新前加的号还在（${snap.accounts.length} 个）`);
+  check(summary(snap) === before && before.includes("更新前说的话"), `更新前加的号、群和聊天都还在（${snap.accounts.length} 个号，${snap.groupChats.length} 个群）`);
+
+  // 5. 自用版更新后还是自用版
+  if (process.env.YIZHUO_CHANNEL === "self-use") {
+    await ui.click("#desktop-quick-plus-btn");
+    const has = (sel) => ui.js(`Boolean(document.querySelector(${JSON.stringify(sel)}))`);
+    await until(() => has('.wx-plus-item[data-desktop-quick-action="sync"]'), "从叠号搬账号的入口");
+    check(await has(".wx-plus-item[data-lite-open-grokbot]"), "更新后有搬账号和加 Grokbot 的入口");
+    await ui.shot("5-menu");
+    await ui.click("#settings-btn");
+    await ui.click('[data-settings-tab="network"]');
+    await until(async () => /自用版|personal build/.test(await ui.js("document.body.innerText")), "关于里写着自用版");
+    const res = await ui.invoke("check_for_updates");
+    check(res.channel === "self-use" && !res.hasUpdate && res.currentVersion === manifest.version, `更新后查的还是自用版那一页，已是最新（${res.currentVersion}）`);
+    await ui.shot("6-about");
+  }
   ui.close();
 } catch (err) {
   failed = err;

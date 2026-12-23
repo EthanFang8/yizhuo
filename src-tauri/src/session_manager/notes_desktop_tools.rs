@@ -3532,6 +3532,7 @@ impl SessionManager {
                 Err("移动端暂不支持本地 CLI".to_string())
               }
             }
+            ExternalAgentKind::GrokBot => Err("Grokbot 只在群聊里回答".to_string()),
           };
           match res {
             Ok(out) if !out.trim().is_empty() => {

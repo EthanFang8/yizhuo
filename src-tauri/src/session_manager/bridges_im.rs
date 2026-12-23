@@ -172,6 +172,7 @@ impl SessionManager {
               })
               .await
             }
+            ExternalAgentKind::GrokBot => Err("Grokbot 只在群聊里回答".to_string()),
           }
         } => r,
       };
@@ -528,6 +529,7 @@ impl SessionManager {
       let pname = match ext.kind {
         ExternalAgentKind::OpenaiApi => "API".to_string(),
         ExternalAgentKind::LocalCli => "CLI".to_string(),
+        ExternalAgentKind::GrokBot => "Grokbot".to_string(),
       };
       out.push((ext.account_key(), pname, ext.name.clone(), true));
     }
@@ -577,6 +579,7 @@ impl SessionManager {
         let pname = match ext.kind {
           ExternalAgentKind::OpenaiApi => "API",
           ExternalAgentKind::LocalCli => "CLI",
+          ExternalAgentKind::GrokBot => "Grokbot",
         };
         let label = format!("{pname} · {}", ext.name);
         let name_l = ext.name.to_ascii_lowercase();

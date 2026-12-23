@@ -7,15 +7,18 @@ import { basename } from "node:path";
 const [exe, version, tag, out] = process.argv.slice(2);
 if (!exe || !version || !tag || !out) throw new Error("缺少参数");
 
-const releaseNotes = readFileSync(new URL("../docs/release-notes.md", import.meta.url), "utf8");
+// 自用版可以在 docs/self-use-notes.md 里另写一份；第一行的版本号对不上时不用，免得把旧的带进下一版
+const readDoc = (name) => readFileSync(new URL(`../docs/${name}`, import.meta.url), "utf8");
+const ownNotes = tag === "self-use-latest" ? readDoc("self-use-notes.md") : "";
+const notesText = ownNotes.split(/\r?\n/)[0].trim() === version ? ownNotes : readDoc("release-notes.md");
 const section = (title) => {
-  const found = releaseNotes.replace(/\r/g, "").match(new RegExp(`\\*\\*${title}\\*\\*\\n+([\\s\\S]*?)(?=\\n\\*\\*|$)`));
+  const found = notesText.replace(/\r/g, "").match(new RegExp(`\\*\\*${title}\\*\\*\\n+([\\s\\S]*?)(?=\\n\\*\\*|$)`));
   return found?.[1].replace(/\*\*|`/g, "").replace(/^- /gm, "• ").trim();
 };
 const chinese = section("这一版改了什么");
-if (!chinese) throw new Error("docs/release-notes.md 里没有「这一版改了什么」");
+if (!chinese) throw new Error("版本说明里没有「这一版改了什么」");
 const english = section("English");
-if (!english) throw new Error("docs/release-notes.md 里没有「English」");
+if (!english) throw new Error("版本说明里没有「English」");
 // 软件按「English」这一行分开，只显示用户那种语言；0.1.5 和更早的版本会两段都显示
 const notes = `${chinese}\n\nEnglish\n${english}`;
 

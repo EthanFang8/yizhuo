@@ -1,0 +1,6 @@
+{
+  "name": "yizhuo-relay",
+  "private": true,
+  "type": "module",
+  "scripts": { "deploy": "npx wrangler@4 deploy" }
+}

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-test-grokbot"
+description = "Enables the test_grokbot command without any pre-configured scope."
+commands.allow = ["test_grokbot"]
+
+[[permission]]
+identifier = "deny-test-grokbot"
+description = "Denies the test_grokbot command without any pre-configured scope."
+commands.deny = ["test_grokbot"]

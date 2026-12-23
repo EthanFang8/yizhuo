@@ -55,6 +55,7 @@ async function fetchBinaryForTarget(target, binDir) {
   const stampedVersion = existsSync(stampPath) ? readFileSync(stampPath, "utf8").trim() : "";
   if (
     existsSync(destPath) &&
+    existsSync(join(binDir, "sing-box-LICENSE.txt")) &&
     statSync(destPath).size > 1024 * 1024 &&
     stampedVersion === SING_BOX_VERSION
   ) {
@@ -103,6 +104,8 @@ async function fetchBinaryForTarget(target, binDir) {
     if (!existsSync(extracted)) {
       throw new Error(`Expected binary not found in archive: ${extracted}`);
     }
+    // 带着它的安装包要附上它的许可证
+    copyFileSync(join(tmpDir, innerFolder, "LICENSE"), join(binDir, "sing-box-LICENSE.txt"));
     const stagingPath = `${destPath}.tmp-${process.pid}`;
     copyFileSync(extracted, stagingPath);
     if (!spec.isZip) {

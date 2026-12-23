@@ -14,6 +14,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # 按发布时网页会建一个 self-use-v… 的页面；先标成预发布，不让它占「最新版」的位置
+  start:
+    if: startsWith(github.ref, 'refs/tags/self-use-v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: |
+          v=$(node -p 'require("./src-tauri/tauri.conf.json").version')
+          [ "self-use-v$v" = "$GITHUB_REF_NAME" ] || { echo "::error::标签 $GITHUB_REF_NAME 和软件版本 $v 对不上"; exit 1; }
+          for i in 1 2 3 4 5 6; do
+            if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+              gh release edit "$GITHUB_REF_NAME" --prerelease --title "自用版 $v 正在打包" \
+                --notes "打好后会放到「一桌 自用版」那一页，这一页会自动收掉。一般请下载最新的公开版。"
+              exit 0
+            fi
+            sleep 10
+          done
+
   windows:
     runs-on: windows-2025
     timeout-minutes: 70
@@ -65,7 +90,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $rel = gh api "repos/$env:GITHUB_REPOSITORY/releases" | ConvertFrom-Json | Where-Object { $_.assets.name -like "*-setup.exe" -and $_.tag_name -ne $env:GITHUB_REF_NAME } | Select-Object -First 1
+          $rel = gh api "repos/$env:GITHUB_REPOSITORY/releases" | ConvertFrom-Json | Where-Object { $_.assets.name -like "*-setup.exe" } | Sort-Object { $_.tag_name -ne "self-use-latest" } -Stable | Select-Object -First 1
           if (-not $rel) { Write-Output "::notice title=upgrade::no earlier release"; exit 0 }
           gh release download $rel.tag_name --pattern "*-setup.exe" --dir old
           $old = Get-ChildItem old/*-setup.exe | Select-Object -First 1
@@ -117,6 +142,18 @@ jobs:
           New-Item -ItemType Directory shots -Force | Out-Null
           $dir = Get-ChildItem "$env:LOCALAPPDATA","$env:ProgramFiles" -Directory | Where-Object { Test-Path (Join-Path $_.FullName "yizhuo.exe") } | Select-Object -First 1
           node scripts/claude-e2e.mjs (Join-Path $dir.FullName "yizhuo.exe")
+      # 要部署的那份中转在本机模拟，Grokbot 由测试冒充，不耗额度
+      - name: Grokbot in a real group
+        shell: pwsh
+        timeout-minutes: 10
+        env:
+          SHOT_DIR: shots
+        run: |
+          npm install -g wrangler@4
+          node relay/test/relay.test.mjs
+          if ($LASTEXITCODE) { exit 1 }
+          $dir = Get-ChildItem "$env:LOCALAPPDATA","$env:ProgramFiles" -Directory | Where-Object { Test-Path (Join-Path $_.FullName "yizhuo.exe") } | Select-Object -First 1
+          node scripts/grokbot-e2e.mjs (Join-Path $dir.FullName "yizhuo.exe")
       # 同一个安装包换成 99.0.0 的版本号当「新版」，在软件里点一次更新
       - name: Pack a pretend newer version
         shell: pwsh
@@ -165,7 +202,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/self-use-v')
-    needs: windows
+    needs: [start, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -177,11 +214,7 @@ jobs:
         with:
           name: yizhuo-self-use
           path: out
-      # 自用版固定放在 self-use-latest 这一页，不占「最新版」的位置
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          notes="自用版 ${GITHUB_REF_NAME#self-use-v}，带搬账号入口，只给自己更新用。一般请下载最新的公开版。"
-          gh release view self-use-latest >/dev/null 2>&1 || gh release create self-use-latest --target self-use --title "一桌 自用版" --notes "$notes" --prerelease --latest=false
-          gh release upload self-use-latest out/* --clobber
-          gh release edit self-use-latest --notes "$notes" --prerelease
+          GH_REPO: ${{ github.repository }}
+        run: bash scripts/publish-self-use.sh "$GITHUB_REF_NAME" out

@@ -1209,7 +1209,8 @@ impl SessionManager {
         }
       }
       ResolvedMemberTransport::OpenAiApi { agent }
-      | ResolvedMemberTransport::LocalCli { agent } => {
+      | ResolvedMemberTransport::LocalCli { agent }
+      | ResolvedMemberTransport::GrokBot { agent } => {
         self
           .execute_external_member_turn(
             app,
@@ -1573,6 +1574,31 @@ impl SessionManager {
           Err("移动端暂不支持本地 CLI 成员".to_string())
         }
       }
+      ExternalAgentKind::GrokBot => {
+        // 附件不会发过去，只告诉它有这回事，免得它答非所问
+        let names = user_uploads_with_paths
+          .iter()
+          .map(|(att, _)| att.name.as_str())
+          .collect::<Vec<_>>()
+          .join("、");
+        let prompt = if names.is_empty() {
+          full_prompt
+        } else {
+          format!("{full_prompt}\n\n[用户还附了文件：{names}。你这边看不到，需要的话请说明。]")
+        };
+        let stop_ver = self.group_stop_version(group_id);
+        let mgr_stop = Arc::clone(self);
+        let gid_stop = group_id.to_string();
+        crate::grokbot::ask(
+          &agent.base_url,
+          &agent.api_key,
+          &agent.command,
+          &prompt,
+          crate::grokbot::REPLY_TIMEOUT,
+          &move || mgr_stop.group_stop_version(&gid_stop) != stop_ver,
+        )
+        .await
+      }
     };
 
     drop(prog_tx);
@@ -1581,8 +1607,10 @@ impl SessionManager {
     match result {
       Ok(final_text) => {
         let dummy_pid = ProviderId::parse("api").unwrap_or_else(ProviderId::muse);
-        // Claude 只聊天：它回答里写的本机路径不去读，也不当附件带进群
-        let (clean_text, ext_media) = if agent.provider_preset == "claude_code" {
+        // Claude 和 Grokbot 只聊天：回答里写的本机路径不去读，也不当附件带进群
+        let (clean_text, ext_media) = if agent.provider_preset == "claude_code"
+          || agent.kind == ExternalAgentKind::GrokBot
+        {
           (final_text, Vec::new())
         } else {
           self

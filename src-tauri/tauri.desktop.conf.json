@@ -1,5 +1,8 @@
 {
   "bundle": {
-    "externalBin": ["binaries/sing-box"]
+    "externalBin": ["binaries/sing-box"],
+    "resources": {
+      "binaries/sing-box-LICENSE.txt": "sing-box-LICENSE.txt"
+    }
   }
 }
