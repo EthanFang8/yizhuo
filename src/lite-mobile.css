@@ -156,3 +156,5 @@
 .lite-mobile .lite-phrase-use { min-height: 42px; font-size: 14px; }
 .lite-mobile .lite-phrases .mini-btn { min-height: 38px; padding: 0 12px; }
 .lite-mobile .lite-phrase-edit textarea { font-size: 16px; }
+/* 有「总结」时放不下那句说明，只剩一个字不如不写 */
+.lite-mobile .wx-composer-toolbar:has(.lite-summary-split) .lite-target-hint { display: none; }

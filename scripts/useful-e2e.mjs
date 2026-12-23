@@ -242,13 +242,20 @@ try {
   ui.close();
   await stopApp();
   ui = await open();
-  await until(() => has(ui, '[data-lite-panel="phrases"]'), "重开后的群聊");
+  // 重开后停在首页，要先点一下群
+  const enterGroup = async () => {
+    await until(() => has(ui, `[data-select-group-id="${groupId}"]`), "重开后的群列表");
+    if (!(await has(ui, '[data-lite-panel="phrases"]'))) await ui.click(`[data-select-group-id="${groupId}"]`);
+    await until(() => has(ui, '[data-lite-panel="phrases"]'), "重开后的群聊");
+  };
+  await enterGroup();
   await ui.click('[data-lite-panel="phrases"]');
   check((await ui.text("[data-lite-phrase-use]")) === "每人两句话，先说结论。", "重开软件，常用话还在");
   check((await ui.text(".lite-summary-pill")) === "总结", "重开软件，总结的标记还在");
   for (const [lang, word] of [["zh-TW", "常用話"], ["en", "Saved lines"]]) {
     await ui.js(`localStorage.setItem("maam_language", ${q(lang)}); location.reload()`).catch(() => {});
     await sleep(3000);
+    await enterGroup();
     await until(async () => (await ui.text('[data-lite-panel="phrases"]')) === word, `${lang} 的常用话`);
     await ui.click('[data-lite-panel="phrases"]');
     await ui.shot(`useful-7-${lang}`);
