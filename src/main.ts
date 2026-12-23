@@ -4909,6 +4909,10 @@ function initLiteActions(): void {
       if (ev.key === "Escape" && modal.kind === "none") {
         if (liteDrag?.active) return liteDragEnd(false);
         if (closeLiteRowMenu()) return ev.preventDefault();
+        if (desktopQuickMenuOpen) {
+          ev.preventDefault();
+          return document.querySelector<HTMLElement>("#desktop-quick-backdrop")?.click();
+        }
         if (desktopSearchQuery) {
           desktopSearchQuery = "";
           queueLiteSearch("");

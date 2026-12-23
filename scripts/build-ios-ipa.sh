@@ -9,11 +9,9 @@ cd "$ROOT_DIR"
 
 # IOS_SIM=1 打模拟器用的 .app，不设就打给 iPhone 的未签名 ipa
 if [ "${IOS_SIM:-0}" = "1" ]; then
+  RUST_TARGET=aarch64-apple-ios-sim
   SDK=iphonesimulator
-  # 模拟器跟着电脑的芯片走
-  if [ "$(uname -m)" = "x86_64" ]; then ARCH=x86_64 RUST_TARGET=x86_64-apple-ios; else ARCH=arm64 RUST_TARGET=aarch64-apple-ios-sim; fi
 else
-  ARCH=arm64
   RUST_TARGET=aarch64-apple-ios
   SDK=iphoneos
 fi
@@ -31,7 +29,7 @@ fi
 cargo build --manifest-path src-tauri/Cargo.toml --target "$RUST_TARGET" --release --lib --features tauri/custom-protocol
 
 LIB_SRC="$ROOT_DIR/src-tauri/target/$RUST_TARGET/release/libmulti_agent_account_manager_lib.a"
-LIB_DST_DIR="$ROOT_DIR/src-tauri/gen/apple/Externals/$ARCH/release"
+LIB_DST_DIR="$ROOT_DIR/src-tauri/gen/apple/Externals/arm64/release"
 if [ ! -f "$LIB_SRC" ]; then
   echo "未找到编译后的 iOS 静态库: $LIB_SRC" >&2
   exit 1
@@ -179,9 +177,7 @@ SKIP_TAURI_XCODE_SCRIPT=1 xcodebuild \
   CONFIGURATION_BUILD_DIR="$BUILD_DIR" \
   SYMROOT="$SYM_DIR" \
   OBJROOT="$OBJ_DIR" \
-  ARCHS="$ARCH" \
-  VALID_ARCHS="$ARCH" \
-  EXCLUDED_ARCHS="" \
+  ARCHS=arm64 \
   ONLY_ACTIVE_ARCH=YES \
   CODE_SIGNING_ALLOWED=NO \
   CODE_SIGNING_REQUIRED=NO \

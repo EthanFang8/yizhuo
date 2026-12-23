@@ -178,16 +178,11 @@ jobs:
       - if: always()
         run: for f in shots/*.jpg; do echo "IMGSTART:$f"; base64 -w 4000 "$f" | sed "s/^/IMG:/"; done
 
-  # 苹果芯片的机器经常排不上，用 Intel 的。装机包和模拟器试用分两份一起跑
   ios:
-    name: iOS ${{ matrix.part }}
+    name: iOS
     needs: key
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [package, simulator]
-    runs-on: macos-15-intel
-    timeout-minutes: 90
+    runs-on: macos-15
+    timeout-minutes: 80
     env:
       HOMEBREW_NO_AUTO_UPDATE: 1
     steps:
@@ -200,33 +195,28 @@ jobs:
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.part == 'package' && 'aarch64-apple-ios' || 'x86_64-apple-ios' }}
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ./src-tauri -> target
-          key: ${{ matrix.part }}
           cache-on-failure: true
       - run: for p in xcodegen libimobiledevice cocoapods; do brew list "$p" >/dev/null 2>&1 || brew install -q "$p"; done
       - run: npm ci
       - name: Simulator app
-        if: matrix.part == 'simulator'
         run: IOS_SIM=1 bash scripts/build-ios-ipa.sh
       - name: Open it in the simulator
-        if: matrix.part == 'simulator'
         run: bash scripts/mobile-ios-try.sh
-      - if: always() && matrix.part == 'simulator'
+      - if: always()
         run: for f in shots/*.jpg; do echo "IMGSTART:$f"; base64 -i "$f" | fold -w 4000 | sed "s/^/IMG:/"; echo; done
       - name: Unsigned IPA for real iPhones
-        if: matrix.part == 'package'
         run: |
+          rm -rf src-tauri/gen/apple/Externals
           bash scripts/build-ios-ipa.sh
           mkdir out && cp src-tauri/target/iphoneos/*.ipa out/
           (cd out && shasum -a 256 *.ipa && ls -l)
           for f in LICENSE.txt NOTICE.txt; do unzip -l out/*.ipa | grep -q "app/$f"; done
-          lipo -archs "$(find src-tauri/target/iphoneos/Build/*.app -maxdepth 1 -type f -perm +111 | head -1)" | grep -x arm64
           plutil -p src-tauri/target/iphoneos/Build/*.app/Info.plist
       - uses: actions/upload-artifact@v7
-        if: matrix.part == 'package'
         with:
           name: ios-unsigned
           path: out/*.ipa

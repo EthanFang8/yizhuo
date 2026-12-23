@@ -50,10 +50,12 @@ ui press 设置 && ui press 关于与反馈 10 && sleep 1 && shot 1b-about
 ui press 关闭 5 || ui press 完成 5 || osascript -e 'tell application "System Events" to key code 53'
 sleep 1
 ui press 建群 5 && sleep 1 && shot 1c-plus-menu
-ui press 添加账号 10 && sleep 2 && shot 1d-add-account
-ui tree > "$shots/tree-add.txt"; osascript -e 'tell application "System Events" to key code 53'; sleep 1
+osascript -e 'tell application "System Events" to key code 53'; sleep 1
+ui gone "加一个 Muse" || fail "按 Esc 关不掉加号菜单"
 # 看 Muse 的登录页能不能在软件里打开
-ui press "新增 Muse" 5 && ui press 创建并打开 10 && sleep 25 && shot 1e-muse-login
+ui press 建群 5 && ui press "加一个 Muse" 10 || fail "加号菜单里没有 Muse"
+sleep 2; shot 1d-add-account; ui tree > "$shots/tree-add.txt"
+ui press 创建并打开 10 && sleep 25 && shot 1e-muse-login
 
 # 4. 关窗后留在后台，再点图标能回来
 first=$(pid)
