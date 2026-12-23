@@ -1,0 +1,32 @@
+name: tmp manual install
+on:
+  push:
+    branches: [claude/self-use-update-2oerku]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  t:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        run: ["51041516928", "51046426824", "v0.1.1"]
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: 22 }
+      - shell: pwsh
+        run: |
+          if ("${{ matrix.run }}" -like "v*") { gh release download ${{ matrix.run }} --pattern "*-setup.exe" --dir old } else { gh run download ${{ matrix.run }} -n yizhuo-self-use -D old }
+          gh release download self-use-latest --pattern "*-setup.exe" --dir new
+          $old = Get-ChildItem old -Recurse -Filter *-setup.exe | Select-Object -First 1
+          Write-Output "::notice::old $($old.Name)"
+          Start-Process $old.FullName -ArgumentList "/S" -Wait
+          $dir = Get-ChildItem "$env:LOCALAPPDATA","$env:ProgramFiles" -Directory | Where-Object { Test-Path (Join-Path $_.FullName "yizhuo.exe") } | Select-Object -First 1
+          node scripts/tmp-manual.mjs (Join-Path $dir.FullName "yizhuo.exe") (Get-ChildItem new/*-setup.exe).FullName
+          exit $LASTEXITCODE
