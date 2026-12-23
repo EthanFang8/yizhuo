@@ -88,7 +88,7 @@ const text = () => js("document.body.innerText.replace(/\\s+/g,' ').slice(0,400)
 const back = async () => { sh("input keyevent 4"); await sleep(2500); };
 try {
   await connect(isApp);
-  await js('localStorage.setItem("maam_language","zh-CN");setTimeout(()=>location.reload(),100);1');
+  await js('localStorage.setItem("maam_language","zh-CN");localStorage.setItem("e2e_mark","1");setTimeout(()=>location.reload(),100);1');
   await sleep(6000);
   await connect(isApp);
   console.log("ua", await js("navigator.userAgent"), "platform", await js("document.documentElement.dataset.platform"));
@@ -151,6 +151,10 @@ try {
   const n = await js("document.querySelectorAll('.lm-member').length");
   console.log("重开后成员", n);
   if (!n) fail("重开后成员没了");
+  // 中间开过登录网页、换过账号，一桌自己记的设置也要还在
+  const lang = await js("document.documentElement.lang"), order = await js('localStorage.getItem("e2e_mark")');
+  console.log("重开后语言", lang, "记号", order);
+  if (lang !== "zh-CN" || order !== "1") fail("重开后，语言和排序这些设置没了");
   shot("d4-restart");
   // 开着一桌时改系统字体、显示大小和语言，再按返回：以前会闪退
   sh("logcat -c");

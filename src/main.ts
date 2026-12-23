@@ -157,6 +157,9 @@ import type {
   UpdateCheckResult,
   UpdateProgressEvent,
 } from "./types";
+import { keepOwnSettings } from "./keep_settings";
+
+keepOwnSettings();
 
 type BatchCookieItemDraft = {
   alias: string;
