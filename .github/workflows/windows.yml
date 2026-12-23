@@ -3,7 +3,7 @@ name: Self-use installer
 on:
   workflow_dispatch:
   push:
-    branches: [self-use]
+    branches: [self-use, claude/self-use-update-2oerku]
     tags: ["self-use-v*"]
 
 permissions:
@@ -218,3 +218,82 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: bash scripts/publish-self-use.sh "$GITHUB_REF_NAME" out
+
+  # 临时：从他手上可能装着的旧自用版，用真安装包更新一次
+  tmp-from-old:
+    needs: windows
+    runs-on: windows-2025
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { old: "0.1.5", run: "51091517829" }
+          - { old: "0.1.6", run: "51121774641" }
+          - { old: "0.1.6-grokbot", run: "51171052872" }
+    env:
+      YIZHUO_CHANNEL: self-use
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v7
+        with:
+          name: yizhuo-self-use
+          path: new
+      - name: Install the old one
+        shell: pwsh
+        run: |
+          gh run download ${{ matrix.run }} -n yizhuo-self-use -D old
+          $old = Get-ChildItem old/*-setup.exe | Select-Object -First 1
+          Write-Output "::notice title=old::$($old.Name)"
+          Start-Process $old.FullName -ArgumentList "/S" -Wait
+      - name: Update from inside the app
+        shell: pwsh
+        timeout-minutes: 10
+        env:
+          SHOT_DIR: shots
+        run: |
+          New-Item -ItemType Directory next,shots -Force | Out-Null
+          $new = (Get-ChildItem new/*-setup.exe).FullName
+          $ssl = "C:/Program Files/Git/usr/bin/openssl.exe"
+          Set-Content next/leaf.ext "subjectAltName=DNS:github.com,DNS:api.github.com`nbasicConstraints=critical,CA:FALSE`nextendedKeyUsage=serverAuth"
+          & $ssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=yizhuo update test" -addext "basicConstraints=critical,CA:TRUE" -keyout next/ca.key -out next/ca.pem 2>$null
+          & $ssl req -newkey rsa:2048 -nodes -subj "/CN=github.com" -keyout next/leaf.key -out next/leaf.csr 2>$null
+          & $ssl x509 -req -in next/leaf.csr -CA next/ca.pem -CAkey next/ca.key -CAcreateserial -days 2 -extfile next/leaf.ext -out next/leaf.pem 2>$null
+          $ca = Import-Certificate -FilePath next/ca.pem -CertStoreLocation Cert:/LocalMachine/Root
+          $hosts = "$env:SystemRoot/System32/drivers/etc/hosts"
+          $saved = Get-Content $hosts -Raw
+          try {
+            Add-Content $hosts "`n127.0.0.1 github.com api.github.com"
+            Clear-DnsClientCache
+            $dir = Get-ChildItem "$env:LOCALAPPDATA","$env:ProgramFiles" -Directory | Where-Object { Test-Path (Join-Path $_.FullName "yizhuo.exe") } | Select-Object -First 1
+            node scripts/update-e2e.mjs (Join-Path $dir.FullName "yizhuo.exe") $new new/latest.json next/leaf.pem next/leaf.key
+            $code = $LASTEXITCODE
+          } finally {
+            Set-Content $hosts $saved
+            Remove-Item $ca.PSPath
+            Clear-DnsClientCache
+          }
+          exit $code
+      - name: Look inside what was installed
+        shell: pwsh
+        run: |
+          $dir = Get-ChildItem "$env:LOCALAPPDATA","$env:ProgramFiles" -Directory | Where-Object { Test-Path (Join-Path $_.FullName "yizhuo.exe") } | Select-Object -First 1
+          $files = Get-ChildItem $dir.FullName -Recurse -File
+          Write-Output "::notice title=files::$(($files | ForEach-Object { "$($_.Name) $($_.Length)" }) -join ', ')"
+          Copy-Item (Join-Path $dir.FullName "yizhuo.exe") yz.exe
+          $latin = [Text.Encoding]::GetEncoding(28591)
+          $bad = '[A-Za-z0-9.]{5,}@gmail[.]com','ghp_[A-Za-z0-9]{30}','github_pat_[A-Za-z0-9_]{30}','sk-ant-[A-Za-z0-9-]{20}','sk-proj-[A-Za-z0-9]{20}','AIza[A-Za-z0-9_-]{35}','BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----\s*[A-Za-z0-9+/]{40}','workers\.dev'
+          foreach ($f in $files) {
+            $t = $latin.GetString([IO.File]::ReadAllBytes($f.FullName))
+            foreach ($b in $bad) { $m = [regex]::Matches($t, $b); if ($m.Count) { Write-Output "::warning title=scan::$($f.Name): $b x$($m.Count) $($m[0].Value)" } }
+          }
+          Write-Output "::notice title=scan::done"
