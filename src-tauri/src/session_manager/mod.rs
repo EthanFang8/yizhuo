@@ -1206,6 +1206,8 @@ impl SessionManager {
     crate::observability::init(app_data_dir.clone());
     #[cfg(desktop)]
     crate::claude_code::init(&app_data_dir);
+    #[cfg(desktop)]
+    crate::grok_cli::init(&app_data_dir);
     let mut loaded = load_or_migrate_store(&app_data_dir.join("accounts.json"));
     crate::observability::set_telemetry_enabled(loaded.store.settings.telemetry_enabled);
     crate::observability::log_event(

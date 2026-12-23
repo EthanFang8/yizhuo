@@ -2565,6 +2565,82 @@
 
   #[cfg(desktop)]
   #[tokio::test]
+  async fn grok_and_claude_are_added_once_each_and_wait_for_a_mention() {
+    let temp_dir = std::env::temp_dir().join(format!("yizhuo-grok-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let mgr = SessionManager::new(temp_dir.clone());
+    let add = |name: &str, preset: &str| {
+      mgr.upsert_external_agent(
+        None,
+        ExternalAgentKind::LocalCli,
+        name.to_string(),
+        String::new(),
+        String::new(),
+        String::new(),
+        "anything".to_string(),
+        vec!["--always-approve".to_string()],
+        Some("C:\\".to_string()),
+        Some(preset.to_string()),
+        None,
+        None,
+      )
+    };
+    add("Claude", "claude_code").await.expect("add claude");
+    let snap = add("Grok", "grok_build").await.expect("add grok");
+    assert!(add("Grok 2", "grok_build").await.is_err());
+    let grok = snap.external_agents.iter().find(|e| e.provider_preset == "grok_build").unwrap();
+    assert_eq!((grok.command.as_str(), grok.args.len(), grok.workdir.is_none()), ("grok", 0, true));
+    assert!(!grok.supports_vision);
+
+    let members: Vec<(AccountKey, String)> = snap
+      .external_agents
+      .iter()
+      .map(|e| (e.account_key(), e.name.clone()))
+      .chain([(
+        AccountKey {
+          provider_id: ProviderId::muse(),
+          uuid: "00000000-0000-4000-8000-000000000702".to_string(),
+        },
+        "Muse1".to_string(),
+      )])
+      .collect();
+    let mut locked = mgr.inner.lock().await;
+    locked.store.group_chats.push(GroupChatRecord {
+      id: "g-grok".to_string(),
+      name: "群".to_string(),
+      members: members.iter().map(|m| m.0.clone()).collect(),
+      created_at_ms: 1,
+      messages: Vec::new(),
+      shared_context: String::new(),
+      shared_skills: Vec::new(),
+      member_roles: Vec::new(),
+      workflow_mode: GroupWorkflowMode::A2aRelay,
+      max_relay_hops: 2,
+      commander: None,
+      thread_bindings: Vec::new(),
+      cross_member_context: true,
+      allow_relay_return: true,
+      max_revisits_per_member: 3,
+      task_cards: Vec::new(),
+      relay_templates: Vec::new(),
+      automation: Default::default(),
+    });
+    let mut ask = |text: &str| {
+      SessionManager::resolve_group_dispatch_targets_locked(
+        &mut locked, "g-grok", text, &members, None, None, 100,
+      )
+      .map(|list| list.into_iter().map(|(_, alias, _)| alias).collect::<Vec<_>>())
+    };
+    assert_eq!(ask("大家好").unwrap(), vec!["Muse1"]);
+    assert_eq!(ask("@Grok 你好").unwrap(), vec!["Grok"]);
+    assert_eq!(ask("@Claude 你好").unwrap(), vec!["Claude"]);
+
+    drop(locked);
+    let _ = std::fs::remove_dir_all(&temp_dir);
+  }
+
+  #[cfg(desktop)]
+  #[tokio::test]
   async fn claude_only_answers_when_mentioned_unless_alone() {
     let temp_dir = std::env::temp_dir().join(format!("yizhuo-claude-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&temp_dir).unwrap();

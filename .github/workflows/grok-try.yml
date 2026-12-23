@@ -1,0 +1,45 @@
+name: Grok try (temporary)
+on:
+  push:
+    branches: [claude/grokbot-member-tdp2hh]
+permissions:
+  contents: read
+concurrency:
+  group: grok-try
+  cancel-in-progress: true
+jobs:
+  tests:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: 22, cache: npm }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: "./src-tauri -> target" }
+      - run: npm ci
+      - run: node scripts/check-i18n.mjs
+      - run: npm run build
+      - run: cargo test --lib -- grok claude
+        working-directory: src-tauri
+  app:
+    runs-on: windows-2025
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: 22, cache: npm }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: "./src-tauri -> target" }
+      - run: npm ci
+      - run: npm run tauri -- build --no-bundle --ci
+      - name: Click through
+        shell: pwsh
+        env: { SHOT_DIR: shots, SHOT_LOG: "1" }
+        run: |
+          New-Item -ItemType Directory shots -Force | Out-Null
+          node scripts/grok-e2e.mjs (Resolve-Path src-tauri/target/release/yizhuo.exe)

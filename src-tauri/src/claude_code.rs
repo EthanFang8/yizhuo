@@ -200,7 +200,7 @@ fn command(program: &Path, cwd: &Path) -> Command {
 }
 
 /// 不管怎么离开（停止、超时、出错），都不让它在后台接着耗额度
-struct KillOnDrop(Child);
+pub(crate) struct KillOnDrop(pub(crate) Child);
 
 impl Drop for KillOnDrop {
   fn drop(&mut self) {
@@ -211,7 +211,7 @@ impl Drop for KillOnDrop {
   }
 }
 
-fn collect_stderr(child: &mut Child) -> Arc<Mutex<String>> {
+pub(crate) fn collect_stderr(child: &mut Child) -> Arc<Mutex<String>> {
   let buf = Arc::new(Mutex::new(String::new()));
   if let Some(stderr) = child.stderr.take() {
     let sink = Arc::clone(&buf);
