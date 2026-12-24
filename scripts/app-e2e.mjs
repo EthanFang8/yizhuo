@@ -68,7 +68,7 @@ export async function open(appExe, env = {}) {
       const r = await send("Page.captureScreenshot", { format: "png" }).catch(() => null);
       if (r?.result?.data) writeFileSync(join(shotDir, `${name}.png`), Buffer.from(r.result.data, "base64"));
       if (process.env.SHOT_LOG) {
-        const j = await send("Page.captureScreenshot", { format: "jpeg", quality: 55 }).catch(() => null);
+        const j = await send("Page.captureScreenshot", { format: "jpeg", quality: 72 }).catch(() => null);
         for (const part of j?.result?.data?.match(/.{1,3000}/g) ?? []) console.log(`@@${name}@@${part}`);
       }
     },
@@ -90,6 +90,8 @@ export async function open(appExe, env = {}) {
       for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x, y, button: "right", clickCount: 1 });
       await sleep(400);
     },
+    // 打包机的屏幕只有 1024 宽，按平常窗口的大小来排版和截图
+    size: (width, height) => send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1.5, mobile: false }),
     close: () => ws.close(),
   };
   await until(() => js(`Boolean(document.querySelector("#settings-btn"))`), "主界面");

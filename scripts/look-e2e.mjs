@@ -32,6 +32,9 @@ let ui;
 try {
   ui = await open(appExe);
   const state = () => ui.invoke("get_manager_state");
+  // 前一项测试没过时会留下群和成员，先清掉
+  for (const g of (await state()).groupChats) await ui.invoke("delete_group_chat", { groupId: g.id });
+  for (const a of (await state()).externalAgents) await ui.invoke("delete_external_agent", { id: a.id });
   for (const [name, model] of [["工作号", "gong"], ["备用号", "bei"], ["小助手", "zhu"]]) {
     await ui.invoke("upsert_external_agent", {
       id: null, kind: "openai_api", name, baseUrl: `http://127.0.0.1:${API_PORT}/v1`, apiKey: "test", model,
@@ -57,6 +60,13 @@ try {
   await ui.js("location.reload()").catch(() => {});
   await sleep(3000);
   await until(() => has(ui, INPUT), "群聊界面");
+  // 窗口窄时，右边栏盖在聊天上面
+  await ui.click(".wx-group-header .lite-dots");
+  await until(() => has(ui, ".lite-info-modal"), "窄窗口的右边栏");
+  await ui.shot("look-0-narrow-info");
+  await ui.click("#modal-cancel-btn");
+  await ui.size(1280, 800);
+  await sleep(500);
   await send(main, "这周的视频讲哪个工具好？");
   await settle(main, 4);
 
@@ -148,11 +158,16 @@ try {
   check(true, "能展开看全部，也能收起");
 
   // 7. 右边栏，深色也看一眼
-  if (!(await has(ui, ".lite-info"))) await ui.click(".wx-group-header .lite-dots");
-  await until(() => has(ui, ".lite-info"), "右边栏");
+  const info = async () => {
+    if (!(await has(ui, ".lite-info"))) await ui.click(".wx-group-header .lite-dots");
+    await until(() => has(ui, ".lite-info"), "右边栏");
+  };
+  const closeInfo = async () => { if (await has(ui, ".lite-info-modal")) await ui.click("#modal-cancel-btn"); };
+  await info();
   await ui.shot("look-8-info");
   await ui.click('.lite-info [data-lite-do="mute"]');
   await until(async () => (await state()).settings.mutedChats.includes(`group:${main}`), "右边栏里开免打扰");
+  await info();
   await ui.click('.lite-info [data-lite-do="mute"]');
   await until(async () => !(await state()).settings.mutedChats.includes(`group:${main}`), "再点一下关掉");
   check(true, "右边栏的免打扰开得了、关得掉");
@@ -165,8 +180,9 @@ try {
   };
   await dark(true);
   await ui.shot("look-9-dark");
-  if (!(await has(ui, ".lite-info"))) await ui.click(".wx-group-header .lite-dots");
+  await info();
   await ui.shot("look-10-dark-info");
+  await closeInfo();
   await ui.click('[data-lite-tab="members"]');
   await ui.shot("look-11-dark-members");
   await dark(false);

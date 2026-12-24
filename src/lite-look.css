@@ -324,3 +324,9 @@
 .wx-group-grid.count-1 .wx-gg-cell { font-size: 15px; }
 .wx-group-grid.count-2 { grid-template-rows: 1fr; }
 .wx-group-grid-empty { background: linear-gradient(135deg, #60a5fa, #2563eb); }
+/* 窗口窄、放不下整栏时，也从右边滑出来，盖在聊天上面 */
+.wx-desktop > .inline-modal:has(> .lite-info-modal) { justify-content: stretch; align-items: stretch; padding: 14px; }
+.wx-desktop > .inline-modal .modal-card.lite-info-modal { width: 320px; margin: 0 0 0 auto; max-height: none; height: auto; border-radius: 22px; }
+.wx-desktop > .inline-modal.animate-in .modal-card.lite-info-modal { animation: lite-slide-in 0.24s cubic-bezier(0.22, 1, 0.36, 1) both; }
+@keyframes lite-slide-in { from { transform: translateX(40px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .wx-desktop > .inline-modal.animate-in .modal-card.lite-info-modal { animation: none; } }

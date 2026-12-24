@@ -79,6 +79,12 @@ try {
     await idle();
     return requests.map((r) => r.model).join();
   };
+  // 窗口窄时右边栏是盖上去的，点完一项会收起来，要用再点开
+  const info = async (what) => {
+    if (!(await has(ui, ".lite-info"))) await ui.click(".wx-group-header .lite-dots");
+    await until(() => has(ui, ".lite-info"), "右边栏");
+    await ui.click(`.lite-info [data-lite-do="${what}"]`);
+  };
   const pick = async (mode) => {
     if (!(await has(ui, `[data-lite-mode="${mode}"]`))) await ui.click('[data-lite-panel="mode"]');
     await ui.click(`[data-lite-mode="${mode}"]`);
@@ -117,7 +123,7 @@ try {
   // 2. 群公告
   await ui.click(".wx-group-header .lite-dots");
   await until(() => has(ui, ".lite-info"), "群信息");
-  await ui.click('.lite-info [data-lite-do="notice"]');
+  await info("notice");
   await type(ui, "#lite-notice-input", "暗号是蓝色海豚");
   await ui.click('[data-lite-do="notice-save"]');
   await until(async () => (await ui.text(".lite-notice-bar")).includes("蓝色海豚"), "标题下面显示公告");
@@ -141,7 +147,7 @@ try {
   }
   const start = (await state()).historyStarts[`group:${groupId}`];
   check(start > 8, `早的 ${start} 条已经不在界面里`);
-  await ui.click('.lite-info [data-lite-do="files"]');
+  await info("files");
   await until(() => ui.js(`document.querySelectorAll(".lite-file.pic").length === 1`), "列出那张图");
   check((await ui.text(".lite-files")).includes("保存") && (await has(ui, ".lite-files [data-lite-forward]")), "图片和文件：很早的图也列得出来，能存能转发");
   await ui.shot("groups-6-files");
@@ -158,7 +164,7 @@ try {
   await ui.shot("groups-8-jump");
 
   // 5. 导出
-  await ui.click('.lite-info [data-lite-do="export"]');
+  await info("export");
   const saved = await until(() => ui.js(`document.body.innerText.match(/已导出至[：:]\\s*(.+\\.md)/)?.[1] ?? ""`), "导出好了");
   const md = readFileSync(saved.trim(), "utf8");
   check(md.includes("大家好") && md.includes(`快问 ${FAST - 1}`), "导出：从第一句到最后一句都在文件里");
@@ -195,18 +201,18 @@ try {
   await ui.click(`[data-chat-entry-id="group:${groupId}"]`);
   await until(() => has(ui, ".wx-group-header .lite-dots"), "群聊");
   await ui.click(".wx-group-header .lite-dots");
-  await ui.click('.lite-info [data-lite-do="disband"]');
+  await info("disband");
   await until(async () => (await ui.text(".modal-title")) === "解散「选题会」？", "解散前再问一次");
   await ui.shot("groups-11-disband");
   await ui.click("#modal-cancel-btn");
   await sleep(800);
   check((await state()).groupChats.length === 2, "点取消就不解散");
-  await ui.click('.lite-info [data-lite-do="clear"]');
+  await info("clear");
   await ui.click('[data-lite-do="confirm"]');
   await until(async () => (await group()).messages.length === 0, "清空聊天记录");
   check((await group()).sharedContext.includes("蓝色海豚"), "清空后群和群公告还在");
   await ask("临走前说一句");
-  await ui.click('.lite-info [data-lite-do="disband"]');
+  await info("disband");
   await ui.click("#modal-confirm-btn");
   await until(async () => (await state()).groupChats.length === 1, "解散");
   check(!(await has(ui, `[data-chat-entry-id="group:${groupId}"]`)) && (await state()).externalAgents.length === 5, "解散群：群没了，成员都还在");
