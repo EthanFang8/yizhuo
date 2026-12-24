@@ -715,12 +715,12 @@ export interface GroupChatMessage {
     awaitDispatch?: boolean;
     hasDispatch?: boolean;
     summaryOf?: string;
-    /** 问出去或答的时候断线了，在等网络恢复 */
+    /** 断线了在等网络恢复，或者对方说太频繁在等过一会儿 */
     waitingLinkMs?: number;
     /** 这句是替谁答的 */
     standInFor?: string;
     /** 没答成的原因 */
-    failKind?: "offline" | "login" | "quota" | "blocked";
+    failKind?: "offline" | "login" | "quota" | "throttled" | "blocked";
     /** 分段接力里的第几段，从 0 数 */
     relayStep?: number;
   };
@@ -743,7 +743,7 @@ export interface RelayRun {
     error?: string;
   }[];
   state: "running" | "stopping" | "paused" | "done";
-  pause?: "by_user" | "quota_out" | "nobody_left" | "offline" | "blocked" | "keeps_failing" | "app_closed";
+  pause?: "by_user" | "quota_out" | "nobody_left" | "offline" | "throttled" | "blocked" | "keeps_failing" | "app_closed";
   createdAtMs: number;
 }
 

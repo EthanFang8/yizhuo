@@ -1528,7 +1528,7 @@ impl SessionManager {
       max_rounds: MAX_PROTOCOL_AUTO_APPROVALS,
       pick_decision: &pick_muse_auto_approve_decision,
     };
-    let res = Box::pin(crate::protocol_muse::send_and_stream_reply_with_auto_approve(
+    let res = crate::muse_pace::urgent(Box::pin(crate::protocol_muse::send_and_stream_reply_with_auto_approve(
       proxy_url,
       cookie_header,
       prompt,
@@ -1536,7 +1536,7 @@ impl SessionManager {
       progress_tx,
       Some(&muse_auto),
       checkpoint,
-    ))
+    )))
     .await;
     drop(_in_flight_guard);
     let mut locked = self.inner.lock().await;
@@ -1571,7 +1571,7 @@ impl SessionManager {
       max_rounds: MAX_PROTOCOL_AUTO_APPROVALS,
       pick_decision: &pick_muse_auto_approve_decision,
     };
-    let res = Box::pin(crate::protocol_muse::send_side_chat_stream_reply(
+    let res = crate::muse_pace::urgent(Box::pin(crate::protocol_muse::send_side_chat_stream_reply(
       &key.uuid,
       title,
       proxy_url,
@@ -1581,7 +1581,7 @@ impl SessionManager {
       progress_tx,
       Some(&muse_auto),
       checkpoint,
-    ))
+    )))
     .await;
     drop(_in_flight_guard);
     let mut locked = self.inner.lock().await;
@@ -1665,7 +1665,7 @@ impl SessionManager {
       max_rounds: MAX_PROTOCOL_AUTO_APPROVALS,
       pick_decision: &pick_muse_auto_approve_decision,
     };
-    let res = Box::pin(crate::protocol_muse::resolve_approval_and_resume_in_session_with_auto_approve(
+    let res = crate::muse_pace::urgent(Box::pin(crate::protocol_muse::resolve_approval_and_resume_in_session_with_auto_approve(
       proxy_url,
       cookie_header,
       session_id,
@@ -1676,7 +1676,7 @@ impl SessionManager {
       None,
       progress_tx,
       allow_inline_auto.then_some(&muse_auto),
-    ))
+    )))
     .await;
     drop(_in_flight_guard);
     let mut locked = self.inner.lock().await;

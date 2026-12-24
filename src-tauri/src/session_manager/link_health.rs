@@ -11,9 +11,13 @@ pub(super) const AUTO_FILL_WINDOW_MS: u64 = 30 * 60_000;
 const WORKER_WINDOW_MS: u64 = 5 * 60_000;
 /// 网络时好时坏时，同一句最多自动重发几次，两次之间隔多久
 const RESEND_WAITS_SECS: &[u64] = &[0, 10, 30];
+/// 对方说太频繁：一次比一次等得久，等过这几次还不行就停
+const BUSY_WAITS_SECS: &[u64] = &[15, 30, 60, 120, 240];
+const BUSY_WINDOW_MS: u64 = 10 * 60_000;
 
 pub(super) const ERR_TOO_LONG: &str = "断线太久，没有自动补答。还要的话点重试";
 pub(super) const ERR_UNSTABLE: &str = "网络一直不稳，补了几次都没成。网络好了再点重试";
+pub(super) const ERR_STILL_BUSY: &str = "对方一直说太频繁，等了几次都没成。过几分钟再点重试";
 pub(super) const ERR_HALF: &str = "答到一半断线了，上面是断线前的部分。点重试会重新问一遍，再耗一次额度";
 pub(super) const ERR_UNKNOWN: &str = "断线前可能已经问出去了。点重试会再问一遍，再耗一次额度";
 
@@ -37,6 +41,13 @@ pub(super) enum Recovered {
   Approval,
   /// 分不清
   Unknown,
+}
+
+/// 这一句已经自动重发过几次，断网和太频繁分开数
+#[derive(Default)]
+struct Resends {
+  offline: usize,
+  busy: usize,
 }
 
 enum AfterFail {
@@ -65,6 +76,8 @@ impl SessionManager {
   pub(super) fn note_link_locked(locked: &mut InnerState, key: &AccountKey, kind: Option<FailKind>) -> bool {
     let key = base_account_key(key);
     match kind {
+      // 说太频繁只是临时的，不挂在号上。能回这句话，说明连得上
+      Some(FailKind::Throttled) if locked.link_issues.get(&key).is_some_and(|(old, _)| *old == FailKind::Blocked) => false,
       Some(kind @ (FailKind::Offline | FailKind::Blocked)) => {
         if locked.link_issues.get(&key).is_some_and(|(old, _)| *old == kind) {
           return false;
@@ -258,7 +271,7 @@ impl SessionManager {
     true
   }
 
-  /// 群里的一个人答一次。断网了就在这里等，恢复后接着答，外面的几种聊法都不用管。
+  /// 群里的一个人答一次。断网了、对方说太频繁，都在这里等，好了接着答，外面的几种聊法都不用管。
   #[allow(clippy::too_many_arguments)]
   pub(super) async fn run_group_member_turn(
     self: &Arc<Self>,
@@ -273,7 +286,7 @@ impl SessionManager {
     attachment: Option<&GroupAttachment>,
     hop_depth: u8,
   ) -> Option<String> {
-    let mut resends = 0;
+    let mut resends = Resends::default();
     loop {
       let reply = Box::pin(self.run_group_member_turn_inner(
         app,
@@ -307,7 +320,7 @@ impl SessionManager {
     group_id: &str,
     member_key: &AccountKey,
     msg_id: &str,
-    resends: &mut usize,
+    resends: &mut Resends,
   ) -> AfterFail {
     let (kind, submitted, half, task_kind) = {
       let mut locked = self.inner.lock().await;
@@ -339,30 +352,53 @@ impl SessionManager {
     if kind.is_some() {
       self.note_turn_result(app, member_key, kind).await;
     }
-    if kind != Some(FailKind::Offline) {
+    let busy = kind == Some(FailKind::Throttled);
+    if kind != Some(FailKind::Offline) && !busy {
       return AfterFail::GiveUp;
     }
     let can_look_back = member_key.provider_id.is_muse()
       || member_key.provider_id.is_xiaodou()
       || member_key.provider_id.is_dot();
     if (submitted || half) && !can_look_back {
+      if busy {
+        return AfterFail::GiveUp;
+      }
       let text = if half { ERR_HALF } else { ERR_UNKNOWN };
       self.set_waiting_link(app, group_id, msg_id, None, GroupReplyStatus::Error, Some(text)).await;
       return AfterFail::GiveUp;
     }
-    let Some(&pause) = RESEND_WAITS_SECS.get(*resends) else {
-      self.set_waiting_link(app, group_id, msg_id, None, GroupReplyStatus::Error, Some(ERR_UNSTABLE)).await;
+    let (waits, tried, give_up, window) = if busy {
+      (BUSY_WAITS_SECS, &mut resends.busy, ERR_STILL_BUSY, BUSY_WINDOW_MS)
+    } else {
+      (RESEND_WAITS_SECS, &mut resends.offline, ERR_UNSTABLE, AUTO_FILL_WINDOW_MS)
+    };
+    let Some(&pause) = waits.get(*tried) else {
+      self.set_waiting_link(app, group_id, msg_id, None, GroupReplyStatus::Error, Some(give_up)).await;
       return AfterFail::GiveUp;
     };
-    *resends += 1;
+    *tried += 1;
 
     let since = now_ms();
-    let window = if task_kind == GroupTaskKind::CommanderWorker { WORKER_WINDOW_MS } else { AUTO_FILL_WINDOW_MS };
+    let window = if task_kind == GroupTaskKind::CommanderWorker { window.min(WORKER_WINDOW_MS) } else { window };
+    if busy && member_key.provider_id.is_muse() {
+      let proxy = Self::member_proxy_locked(&*self.inner.lock().await, member_key);
+      if crate::muse_pace::cooling(proxy.as_ref()).is_zero() {
+        // 连上了、说话时才被说太频繁的，也记下来，大家一起缓一缓
+        crate::muse_pace::busy(proxy.as_ref(), None);
+      }
+      let cooling = crate::muse_pace::cooling(proxy.as_ref()).as_secs();
+      if cooling * 1000 > window {
+        let text = format!("Muse 说太频繁，要等 {} 分钟。到时候再点重试", cooling.div_ceil(60));
+        self.set_waiting_link(app, group_id, msg_id, None, GroupReplyStatus::Error, Some(&text)).await;
+        return AfterFail::GiveUp;
+      }
+    }
     if !self.set_waiting_link(app, group_id, msg_id, Some(since), GroupReplyStatus::Queued, None).await {
       return AfterFail::GiveUp;
     }
-    if !self.wait_for_link(group_id, msg_id, member_key, since, window, pause).await {
-      self.set_waiting_link(app, group_id, msg_id, None, GroupReplyStatus::Error, Some(ERR_TOO_LONG)).await;
+    if !self.wait_for_link(group_id, msg_id, member_key, since, window, pause, busy).await {
+      let text = if busy { ERR_STILL_BUSY } else { ERR_TOO_LONG };
+      self.set_waiting_link(app, group_id, msg_id, None, GroupReplyStatus::Error, Some(text)).await;
       return AfterFail::GiveUp;
     }
     if submitted || half {
@@ -413,7 +449,14 @@ impl SessionManager {
     true
   }
 
-  /// 等到这个号连得上。用户按了停止、消息没了、等太久都返回 false
+  fn member_proxy_locked(locked: &InnerState, key: &AccountKey) -> Option<Url> {
+    Self::find_group_member_account_locked(locked, key)
+      .and_then(|acc| Self::resolve_account_effective_proxy(&locked.store, acc).ok())
+      .flatten()
+  }
+
+  /// 等到这个号连得上，或者对方说的「太频繁」过去了。用户按了停止、消息没了、等太久都返回 false
+  #[allow(clippy::too_many_arguments)]
   async fn wait_for_link(
     &self,
     group_id: &str,
@@ -422,6 +465,7 @@ impl SessionManager {
     since: u64,
     window_ms: u64,
     pause_secs: u64,
+    busy: bool,
   ) -> bool {
     let key = base_account_key(member_key);
     loop {
@@ -434,7 +478,13 @@ impl SessionManager {
       if !Self::message_locked(&locked, group_id, msg_id).is_some_and(|m| m.status == GroupReplyStatus::Queued) {
         return false;
       }
-      if waited >= pause_secs * 1000 && !locked.link_issues.contains_key(&key) {
+      let ready = if busy && key.provider_id.is_muse() {
+        // Muse 有自己的节奏，对方说等多久就等多久
+        crate::muse_pace::cooling(Self::member_proxy_locked(&locked, &key).as_ref()).is_zero()
+      } else {
+        waited >= pause_secs * 1000 && (busy || !locked.link_issues.contains_key(&key))
+      };
+      if ready {
         return true;
       }
     }
@@ -528,7 +578,12 @@ mod tests {
       assert_eq!(SessionManager::link_issues_locked(&locked).len(), 1);
       assert!(SessionManager::note_link_locked(&mut locked, &key, None), "答成了就清掉");
       assert!(!SessionManager::note_link_locked(&mut locked, &key, Some(FailKind::Login)), "登录过期另外有标记");
+      assert!(!SessionManager::note_link_locked(&mut locked, &key, Some(FailKind::Throttled)), "说太频繁不算被限制");
       assert!(SessionManager::link_issues_locked(&locked).is_empty());
+      SessionManager::note_link_locked(&mut locked, &key, Some(FailKind::Blocked));
+      assert!(!SessionManager::note_link_locked(&mut locked, &key, Some(FailKind::Throttled)));
+      assert_eq!(SessionManager::link_issues_locked(&locked).len(), 1, "真被限制的，标记还在");
+      SessionManager::note_link_locked(&mut locked, &key, None);
 
       let group = serde_json::json!({
         "id": "g", "name": "群", "members": [key], "createdAtMs": 1,

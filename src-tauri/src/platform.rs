@@ -3269,7 +3269,7 @@ fn parse_hms_utc(raw: &str) -> Option<(i64, i64, i64)> {
   Some((hh, mm, ss))
 }
 
-fn parse_http_cookie_expires_utc_secs(raw: &str) -> Option<i64> {
+pub(crate) fn parse_http_cookie_expires_utc_secs(raw: &str) -> Option<i64> {
   if let Some(ts) = parse_iso8601_utc_secs(raw) {
     return Some(ts);
   }

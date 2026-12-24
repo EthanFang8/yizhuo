@@ -1,6 +1,9 @@
 // 软件后端发来的提示的英文。{0}、{1} 是名字、编号或原因，按顺序对应。
 export const backendEnglish: Readonly<Record<string, string>> = {
   // 断线和分段接力
+  "Muse 说连得太频繁了（HTTP 429），过一两分钟再试": "Muse says it's getting too many connections (HTTP 429). Try again in a minute or two",
+  "Muse 说太频繁，要等 {0} 分钟。到时候再点重试": "Muse asks to wait {0} minutes. Press Retry after that",
+  "对方一直说太频繁，等了几次都没成。过几分钟再点重试": "It kept saying there were too many requests, even after waiting a few times. Press Retry in a few minutes",
   "断线太久，没有自动补答。还要的话点重试": "Offline for too long, so it wasn't answered automatically. Press Retry if you still want it",
   "网络一直不稳，补了几次都没成。网络好了再点重试": "The network kept dropping and several tries failed. Press Retry when it's stable",
   "答到一半断线了，上面是断线前的部分。点重试会重新问一遍，再耗一次额度": "The connection dropped midway. The part above is what arrived. Retry asks again and uses quota again",

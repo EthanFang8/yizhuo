@@ -1509,7 +1509,7 @@ pub struct GroupReplyTask {
   /// 一桌：没答成是因为什么
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub fail_kind: Option<crate::turn_failure::FailKind>,
-  /// 一桌：连不上，从什么时候起在等网络恢复。有值就是还在等，恢复后自动接着答
+  /// 一桌：连不上或对方说太频繁，从什么时候起在等。有值就是还在等，好了自动接着答
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub waiting_link_ms: Option<u64>,
   /// 一桌：这条是替谁答的（那个号额度用完了）
@@ -1687,6 +1687,8 @@ pub enum RelayPause {
   /// 剩下的号都要重新登录或者连不上
   NobodyLeft,
   Offline,
+  /// 对方一直说太频繁，等了几次还不行
+  Throttled,
   /// 当前的号被平台限制，不自动换号
   Blocked,
   /// 连着两段没做成
