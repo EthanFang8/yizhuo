@@ -225,6 +225,13 @@ impl SessionManager {
       _ => return false,
     };
     let out = self.check_quota_out(app, key).await;
+    // 正常答完的一句话里提到「额度用完」，也许只是在聊这个：查得到用量的，以用量为准
+    let says_so = says_so
+      && (out || status == GroupReplyStatus::Error || {
+        let locked = self.inner.lock().await;
+        !Self::find_group_member_account_locked(&locked, key)
+          .is_some_and(|acc| acc.quota_percent.is_some() || acc.quota_detail.is_some())
+      });
     if says_so && !out {
       self.mark_quota_out(key).await;
     }
