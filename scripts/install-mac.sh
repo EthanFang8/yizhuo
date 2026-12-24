@@ -6,9 +6,15 @@ install_yizhuo() {
     echo '一桌需要 macOS 14 或更新版本。' >&2
     return 1
   fi
-  if [[ -e /Applications/一桌.app ]]; then
+  local destination=/Applications
+  if [[ -e "$destination/一桌.app" || -e "$HOME/Applications/一桌.app" ]]; then
     echo '应用程序里已有一桌。请打开它，点右上角的更新按钮查看新版。'
     return
+  fi
+  if [[ ! -w "$destination" ]]; then
+    destination="$HOME/Applications"
+    mkdir -p "$destination"
+    echo '将安装到个人目录下的「应用程序」。'
   fi
 
   work=$(mktemp -d)
@@ -28,8 +34,8 @@ install_yizhuo() {
     return 1
   fi
   tar -xzf "$work/app.tar.gz" -C "$work"
-  mv -n "$work/一桌.app" /Applications/
-  open /Applications/一桌.app
+  mv -n "$work/一桌.app" "$destination/"
+  open "$destination/一桌.app"
 }
 
 install_yizhuo

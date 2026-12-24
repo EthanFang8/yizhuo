@@ -16,7 +16,7 @@
 irm https://raw.githubusercontent.com/EthanFang8/yizhuo/main/scripts/install.ps1 | iex
 ```
 
-**Mac（macOS 14 起）**：按 Command + 空格，搜「终端」并打开。若「应用程序」里已有一桌，脚本会保留原版。[查看安装脚本](scripts/install-mac.sh)
+**Mac（macOS 14 起）**：按 Command + 空格，搜「终端」并打开。没有权限写入共享的「应用程序」时，会装到个人目录的「应用程序」（`~/Applications`）。这两个位置已有一桌时会保留原版。[查看安装脚本](scripts/install-mac.sh)
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/EthanFang8/yizhuo/main/scripts/install-mac.sh | /bin/bash
