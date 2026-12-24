@@ -1,0 +1,36 @@
+name: Verify Windows PowerShell 5.1 installer
+on:
+  push:
+    branches: [devin/1798105361-install-preflight]
+    paths: [.github/workflows/verify-ps51.yml]
+permissions:
+  contents: read
+jobs:
+  install:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - name: Fresh install and running process protection
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          Write-Output "PowerShell $($PSVersionTable.PSVersion) $($PSVersionTable.PSEdition)"
+          if ($PSVersionTable.PSVersion.ToString(2) -ne '5.1') { throw 'Expected 5.1' }
+          $url = "https://raw.githubusercontent.com/$env:GITHUB_REPOSITORY/$env:GITHUB_SHA/scripts/install.ps1"
+          Write-Output $url
+          $exe = Join-Path $env:LOCALAPPDATA 'Yizhuo\yizhuo.exe'
+          if ((Test-Path $exe) -or (Get-Process yizhuo -ErrorAction SilentlyContinue)) { throw 'Not clean' }
+          irm $url | iex
+          if (!(Test-Path $exe)) { throw 'Executable missing' }
+          for ($i=0; $i -lt 30; $i++) {
+            $app = Get-Process yizhuo -ErrorAction SilentlyContinue | Where-Object Path -eq $exe | Select-Object -First 1
+            if ($app) { break }
+            Start-Sleep 1
+          }
+          if (!$app) { throw 'App not running' }
+          Write-Output "Fresh install PASS $exe PID=$($app.Id)"
+          $output = (irm $url | iex 6>&1 | Out-String).Trim()
+          Write-Output "Running message: $output"
+          if ($output -ne '请先退出一桌再安装' -or $app.HasExited) { throw 'Running check failed' }
+          Write-Output "Running check PASS PID=$($app.Id)"
