@@ -24,17 +24,32 @@ const FORGET_AFTER: Duration = Duration::from_secs(600);
 const COOLDOWNS: [u64; 5] = [15, 30, 60, 120, 240];
 const LONGEST_COOLDOWN: Duration = Duration::from_secs(3600);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Rank {
+  Urgent,
+  Background,
+}
+
 tokio::task_local! {
-  static URGENT: ();
+  static RANK: Rank;
 }
 
 /// 用户正盯着等的，不跟群里的一起排队
 pub async fn urgent<F: std::future::Future>(work: F) -> F::Output {
-  URGENT.scope((), work).await
+  RANK.scope(Rank::Urgent, work).await
+}
+
+/// 后台顺便看一眼的：不占名额，不让别人往后排，没连上就算了
+pub async fn background<F: std::future::Future>(work: F) -> F::Output {
+  RANK.scope(Rank::Background, work).await
 }
 
 pub fn is_urgent() -> bool {
-  URGENT.try_with(|_| ()).is_ok()
+  RANK.try_with(|rank| *rank == Rank::Urgent).unwrap_or(false)
+}
+
+pub fn is_background() -> bool {
+  RANK.try_with(|rank| *rank == Rank::Background).unwrap_or(false)
 }
 
 #[derive(Default)]
@@ -112,6 +127,16 @@ pub fn cooling(proxy_url: Option<&url::Url>) -> Duration {
   exit(proxy_url).pace().cooling(Instant::now())
 }
 
+/// 没有人在连、在排队，也没被说过太频繁，后台才好去看一眼
+pub fn quiet(proxy_url: Option<&url::Url>) -> bool {
+  let exit = exit(proxy_url);
+  let pace = exit.pace();
+  let now = Instant::now();
+  exit.gate.available_permits() == LANES as usize
+    && pace.cooling(now).is_zero()
+    && pace.next_start.is_none_or(|at| at <= now)
+}
+
 /// 对方说太频繁了。`retry_after` 是它给的等待时间
 pub fn busy(proxy_url: Option<&url::Url>, retry_after: Option<Duration>) {
   exit(proxy_url).pace().busy(Instant::now(), retry_after, rand::random());
@@ -119,6 +144,9 @@ pub fn busy(proxy_url: Option<&url::Url>, retry_after: Option<Duration>) {
 
 /// 跟别的 Muse 错开一点再出发
 pub async fn stagger(proxy_url: Option<&url::Url>) {
+  if is_background() {
+    return;
+  }
   let wait = exit(proxy_url).pace().reserve(Instant::now(), is_urgent(), rand::random());
   if !wait.is_zero() {
     tokio::time::sleep(wait).await;
@@ -130,7 +158,7 @@ pub async fn stagger(proxy_url: Option<&url::Url>) {
 pub async fn enter(proxy_url: Option<&url::Url>) -> Option<OwnedSemaphorePermit> {
   let exit = exit(proxy_url);
   let lanes = if exit.pace().slow(Instant::now()) { LANES } else { 1 };
-  let pass = if is_urgent() {
+  let pass = if is_urgent() || is_background() {
     None
   } else {
     let queue = Arc::clone(&exit.gate).acquire_many_owned(lanes);
@@ -213,6 +241,17 @@ mod tests {
     assert!(cooling(Some(&fine)).is_zero());
     assert!(!is_urgent());
     assert!(urgent(async { is_urgent() }).await);
+    assert!(!background(async { is_urgent() }).await);
+  }
+
+  #[tokio::test]
+  async fn a_background_look_never_holds_anyone_up() {
+    let proxy = url::Url::parse("http://127.0.0.1:41004").unwrap();
+    assert!(quiet(Some(&proxy)));
+    assert!(background(enter(Some(&proxy))).await.is_none());
+    assert!(quiet(Some(&proxy)), "看过一眼，后面的人照样马上能连");
+    busy(Some(&proxy), Some(secs(30)));
+    assert!(!quiet(Some(&proxy)), "刚被说过太频繁就不去看");
   }
 
   #[tokio::test]
@@ -227,6 +266,7 @@ mod tests {
     assert!(tokio::time::timeout(secs(1), &mut next).await.is_err(), "满了就等");
     let alone = tokio::time::timeout(secs(1), urgent(enter(Some(&proxy)))).await;
     assert!(alone.is_ok(), "私聊照样连");
+    assert!(!quiet(Some(&proxy)), "有人在连，后台就让一让");
     passes.pop();
     assert!(tokio::time::timeout(secs(3), &mut next).await.is_ok_and(|pass| pass.is_some()), "空出来就轮到它");
   }

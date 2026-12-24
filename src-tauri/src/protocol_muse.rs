@@ -3009,7 +3009,8 @@ async fn connect_muse_noise_once(
   force_refresh_first: bool,
 ) -> ProtocolOutcome<MuseNoiseConn> {
   let mut last_ws_err = None;
-  for attempt in 0..3 {
+  let tries = if crate::muse_pace::is_background() { 1 } else { 3 };
+  for attempt in 0..tries {
     if attempt > 0 {
       tokio::time::sleep(Duration::from_millis(800)).await;
     }
