@@ -159,6 +159,7 @@ await step("media", async () => {
 });
 // 「···」、怎么聊、群公告、图片文件、搜索、笔记、解散群
 await step("rich", async () => {
+  await phone(); await send("Emulation.setTouchEmulationEnabled", { enabled: true });
   const group = '[data-select-group-id="g1"]', panel = (a) => [".lite-dots", `[data-lite-do="${a}"]`];
   await open("#rich"); await hold(".lm-group"); await grab("30-phone-1-row-menu");
   same("长按一行出菜单", await js(`Boolean(document.querySelector(".lite-menu"))`), true);

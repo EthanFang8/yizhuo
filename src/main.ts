@@ -4639,8 +4639,11 @@ async function liteForwardTo(target: LiteTarget): Promise<void> {
   }
   if (missed > 0) showInlineNotice(t("{0} 个文件没存在这台设备上，转不了", missed));
   const input = document.querySelector<HTMLTextAreaElement>("#group-chat-input, #cue-direct-input");
-  input?.focus();
-  input?.setSelectionRange(input.value.length, input.value.length);
+  if (!input) return;
+  autoResizeComposerTextarea(input);
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+  input.scrollTop = input.scrollHeight;
 }
 
 /** 点引用的那行小字，跳回原话 */
@@ -16766,7 +16769,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                       <div class="tpl-preview">${escapeHtml(n.content.replace(/[*`#]+/g, "").replace(/\s+/g, " ").trim().slice(0, 100))}</div>
                     </div>
                     <div class="tpl-item-ops">
-                      <button class="mini-btn primary-text" data-pick-note-id="${escapeHtml(n.id)}" type="button">${tHtml("引用")}</button>
+                      <button class="mini-btn primary-text" data-pick-note-id="${escapeHtml(n.id)}" type="button">${tHtml("插入")}</button>
                     </div>
                   </div>
                 `

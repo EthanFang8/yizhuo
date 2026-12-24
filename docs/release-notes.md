@@ -18,7 +18,7 @@
 The layout is cleaner. Colours and existing features stay the same.
 
 - The chat list shows the last message, who sent it and when. Quotas are still there.
-- A slim bar on the left of the desktop app holds Chats, Members and Notes, with Link phone and Settings at the bottom. Updates show there too. On phones, Chats, Members and Settings are at the bottom.
+- A slim bar on the left of the desktop app holds Chat, Members and Notes, with Link phone and Settings at the bottom. Updates show there too. On phones, Chat, Members and Settings are at the bottom.
 - Members have their own page, grouped by service and searchable. Tap one to chat privately.
 - The message box buttons sit in one row below the text: reply style, who answers, files, saved phrases and summary.
 - "···" opens a panel on the right with members and quotas, the pinned note, reply style, files, search, export, mute, pin and disband. "New topic" is there too and asks before it clears anything.
