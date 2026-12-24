@@ -34,4 +34,14 @@ grep -E "error:|Test Case|没有|退出|Executed" /tmp/ui.log | tail -40
 [ $code -eq 0 ] || tail -30 /tmp/ui.log
 for f in /tmp/yizhuo-ios/*.png; do sips -s format jpeg -s formatOptions 60 --resampleWidth 590 "$f" --out "shots/$(basename "${f%.png}").jpg" >/dev/null; done
 [ $code -eq 0 ] || { echo "::error title=ios::点一遍时有问题"; exit 1; }
+# 每 7 天要重签重装一次：盖着装一遍，看加的号还在不在
+data() { xcrun simctl get_app_container "$DEV" "$ID" data; }
+xcrun simctl terminate "$DEV" "$ID" 2>/dev/null; sleep 2
+accounts() { (cd "$(data)" && find . -type f -not -path "*/Caches/*" -not -path "*/tmp/*" -print0 | xargs -0 grep -alE "待登录账号|xiaodou" | sort); }
+before=$(accounts)
+xcrun simctl install "$DEV" "$APP" || { echo "::error title=ios::盖着装装不上"; exit 1; }
+after=$(accounts)
+echo "盖着装以后还在的数据：$after"
+[ -n "$before" ] && [ "$before" = "$after" ] || { echo "::error title=ios::盖着装以后数据不一样了：$before / $after"; exit 1; }
+xcrun simctl launch "$DEV" "$ID" >/dev/null; sleep 15; shot 3-reinstalled
 echo "::notice title=ios::模拟器里能装、能打开、能重开"

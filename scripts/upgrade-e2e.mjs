@@ -1,11 +1,20 @@
 // 从上一版更新上来，成员、群、聊天、排序、常用话都要在。先对旧版跑 before，装上新版再跑 after。
 // 用法：node scripts/upgrade-e2e.mjs before|after <yizhuo.exe>
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { check, closePolicy, has, open, q, stopApp, until } from "./app-e2e.mjs";
 
 const [when, appExe] = process.argv.slice(2);
 const API_PORT = 8934;
+// 每个号的登录信息都在自己的文件夹里
+const loginMark = (uuid) => join(process.env.APPDATA, "com.ethanfang.yizhuo", "profiles", uuid, "upgrade-check.txt");
+const accountNames = ["旧版的 Muse", "旧版的小豆"];
+const accountsKept = (s) => accountNames.every((name) => {
+  const a = s.accounts.find((x) => x.alias === name);
+  return a && existsSync(loginMark(a.uuid));
+});
 const api = createServer((req, res) => {
   req.resume();
   req.on("end", () => {
@@ -20,7 +29,7 @@ let ui;
 try {
   ui = await open(appExe);
   const state = () => ui.invoke("get_manager_state");
-  const rows = () => ui.js(`[...document.querySelectorAll(".wx-chat-row[data-chat-entry-id]")].map((e) => e.dataset.chatEntryId).join()`);
+  const rows = () => ui.js(`[...document.querySelectorAll('.wx-chat-row[data-chat-entry-id^="group:"]')].map((e) => e.dataset.chatEntryId).join()`);
   if (when === "before") {
     for (const name of ["甲", "乙"]) {
       await ui.invoke("upsert_external_agent", {
@@ -28,6 +37,12 @@ try {
         command: "", args: [], workdir: null, providerPreset: null, supportsVision: false, enableComputerUse: false,
       });
     }
+    for (const [i, providerId] of ["muse", "xiaodou"].entries()) await ui.invoke("add_account", { providerId, alias: accountNames[i] });
+    for (const a of (await state()).accounts.filter((x) => accountNames.includes(x.alias))) {
+      mkdirSync(join(loginMark(a.uuid), ".."), { recursive: true });
+      writeFileSync(loginMark(a.uuid), "keep");
+    }
+    check(accountsKept(await state()), "旧版里加好两个号");
     const members = (await state()).externalAgents.map((a) => ({ providerId: "api", uuid: a.id }));
     const ids = [];
     for (const name of ["群一", "群二", "群三"]) ids.push((await ui.invoke("create_group_chat", { name, members })).groupChats.find((g) => g.name === name).id);
@@ -47,6 +62,7 @@ try {
     await sleep(2000);
   } else if (await ui.js(`Boolean(localStorage.getItem("upgrade-check"))`)) {
     const s = await state();
+    check(accountsKept(s), "更新后号还在，每个号存登录信息的文件夹也在");
     const old = s.groupChats.find((g) => g.name === "群二");
     check(s.externalAgents.length === 2 && s.groupChats.length === 3, "更新后成员和群都在");
     check(old.messages.length === 2 && old.messages[1].content === "旧版里的回答", "更新后聊天记录在");
@@ -58,6 +74,7 @@ try {
     await ui.click(`[data-chat-entry-id="group:${old.id}"]`);
     await until(() => has(ui, ".lite-mode-chip"), "打开旧群");
     await ui.shot("upgrade-after");
+    for (const a of s.accounts) await ui.invoke("remove_account", { providerId: a.providerId, uuid: a.uuid });
     for (const g of s.groupChats) await ui.invoke("delete_group_chat", { groupId: g.id });
     for (const a of s.externalAgents) await ui.invoke("delete_external_agent", { id: a.id });
     for (const p of s.promptTemplates.filter((x) => !x.id.startsWith("builtin-"))) await ui.invoke("delete_prompt_template", { id: p.id });

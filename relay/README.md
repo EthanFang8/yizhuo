@@ -9,7 +9,7 @@
 
 ## 搭一个，照着点就行
 
-先把电脑和手机上的一桌都更新到 0.1.12 或更新。再要有一个 GitHub 账号和一个 [Cloudflare](https://dash.cloudflare.com/sign-up) 账号，都是免费的。
+先把电脑和手机上的一桌都更新到 0.1.13 或更新。再要有一个 GitHub 账号和一个 [Cloudflare](https://dash.cloudflare.com/sign-up) 账号，都是免费的。
 
 1. 点这个按钮：
 
