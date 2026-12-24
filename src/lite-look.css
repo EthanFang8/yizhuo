@@ -1,0 +1,314 @@
+/* 一桌 0.1.13 的版式：窄栏、列表、输入框、右边栏、菜单、手机底栏。放在最后，盖住前面的。
+   颜色只用玻璃和蓝色那一套变量，深浅两种都在这里调。 */
+:root {
+  --lite-panel: rgba(252, 253, 255, 0.985);
+  --lite-hover: rgba(59, 130, 246, 0.09);
+  --lite-line: rgba(100, 120, 170, 0.16);
+  --lite-dim: #5f6c86;
+  --lite-warn: #b54708;
+}
+:root[data-theme="dark"] {
+  --lite-panel: rgba(32, 38, 56, 0.985);
+  --lite-hover: rgba(120, 165, 255, 0.13);
+  --lite-line: rgba(160, 180, 230, 0.14);
+  --lite-dim: #a3aec6;
+  --lite-warn: #ffb27a;
+}
+.lite-rail-gap { flex: 1 1 auto; }
+
+/* ---------- 最左边的窄栏 ---------- */
+.wx-desktop .wx-workspace-body { gap: 12px; }
+.lite-rail {
+  flex: 0 0 60px; width: 60px; min-height: 0; display: flex; flex-direction: column; align-items: center; gap: 4px;
+  padding: 4px 0 2px; position: relative; z-index: 3;
+}
+.wx-desktop.is-macos .lite-rail { padding-top: 46px; }
+.lite-rail-logo { flex: 0 0 auto; width: 34px; height: 34px; margin-bottom: 12px; border-radius: 10px; }
+.lite-nav, .lite-tab {
+  border: 0; background: transparent; color: var(--lite-dim); display: flex; flex-direction: column; align-items: center;
+  gap: 3px; cursor: pointer; font-family: inherit;
+}
+.lite-nav { flex: 0 0 auto; width: 58px; padding: 7px 0 6px; border: 1px solid transparent; border-radius: 14px; font-size: 11px; font-weight: 500; transition: background-color 0.16s ease, color 0.16s ease; }
+.lite-nav > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lite-nav i, .lite-tab i { position: relative; display: grid; place-items: center; font-style: normal; }
+.lite-nav svg { width: 22px; height: 22px; }
+.lite-nav:hover { background: var(--lite-hover); color: var(--wx-text); }
+.lite-nav.on { color: var(--wx-accent); background: var(--lg-lens-bg); border-color: var(--lg-lens-border); box-shadow: 0 2px 10px rgba(60, 90, 160, 0.1); }
+:root[data-theme="dark"] .lite-nav.on, :root[data-theme="dark"] .lite-tab.on { color: #8fbcff; }
+.lite-nav .wx-unread-badge, .lite-tab .wx-unread-badge { top: -6px; right: -11px; }
+.lite-rail .lite-update-pill { height: 24px; max-width: 58px; padding: 0 8px; margin-bottom: 4px; font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
+.lite-nav.lite-sync-pill.ok::after, .lite-nav.lite-sync-pill.warn::after { top: 6px; right: 14px; }
+.lite-unread-dot {
+  position: absolute; top: -3px; right: -3px; width: 10px; height: 10px; box-sizing: border-box; border-radius: 50%;
+  background: #fa5151; border: 1.5px solid var(--lite-panel);
+}
+
+/* ---------- 列表 ---------- */
+.wx-desktop .lite-list-head { padding: 11px 12px 7px; border-bottom: 0; background: transparent; }
+.wx-desktop .wx-list-scroll { padding: 0 8px 8px; }
+.wx-desktop .wx-chat-row {
+  min-height: 56px; box-sizing: border-box; padding: 6px 10px; gap: 10px; align-items: center; border: 0; border-radius: 13px;
+}
+.wx-desktop .wx-chat-row .wx-chat-avatar { width: 38px; height: 38px; min-width: 38px; flex: 0 0 38px; border-radius: 10px; }
+.wx-desktop .wx-chat-row.active { background: color-mix(in srgb, var(--primary) 15%, transparent); box-shadow: none; }
+.wx-chat-row .wx-chat-body, .lm-row .wx-chat-body { flex: 1 1 0; min-width: 0; gap: 3px; }
+.wx-desktop .wx-chat-row .wx-chat-name { flex: 0 0 auto; font-size: 14px; line-height: 19px; font-weight: 600; }
+.lite-row-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 16px; color: var(--lite-dim); }
+.lite-row-side {
+  flex: 0 0 auto; align-self: stretch; display: flex; flex-direction: column; align-items: flex-end; justify-content: center;
+  font-size: 11px; line-height: 14px; color: var(--lite-dim); font-variant-numeric: tabular-nums;
+}
+.lite-row-side time { display: flex; align-items: center; gap: 4px; opacity: 0.86; }
+.lite-row-side time i { display: grid; }
+.lite-row-side time svg { width: 12px; height: 12px; }
+.lite-row-side .lite-row-status { margin: 0; font-size: 11px; line-height: 14px; opacity: 1; color: var(--lite-dim); }
+.lite-row-side .lite-row-extra { font-size: 11px; line-height: 14px; }
+.lite-row-side .lite-row-status.warn { color: var(--lite-warn); font-weight: 600; }
+.lite-row-side .lite-row-status.wait { margin-top: 2px; padding: 1px 8px; color: #fff; background: #d9480f; }
+/* 只有时间时和名字平齐 */
+.lite-row-side:has(time:only-child) { justify-content: flex-start; padding-top: 5px; }
+.wx-desktop .wx-middle-col.is-narrow .lite-row-side .lite-row-extra { display: none; }
+.wx-desktop .lite-hit { border-radius: 13px; }
+
+.wx-gg-cell.muse { background: linear-gradient(135deg, #60a5fa, #2563eb); }
+
+/* 成员页 */
+.lite-members + .lite-members { margin-top: 4px; }
+.lite-members-head {
+  width: 100%; display: flex; align-items: center; gap: 7px; padding: 8px 10px 5px; border: 0; background: transparent;
+  color: var(--lite-dim); font: inherit; font-size: 12px; cursor: pointer; text-align: left;
+}
+.lite-members-head b { font-weight: 600; color: var(--wx-text); }
+.lite-members-head svg { width: 14px; height: 14px; margin-left: auto; transition: transform 0.16s ease; }
+.lite-members-head[aria-expanded="false"] svg { transform: rotate(-90deg); }
+
+/* ---------- 聊天区 ---------- */
+.wx-desktop .wx-stage .group-chat-header, .wx-desktop .wx-stage .cue-direct-header, .wx-desktop .wx-stage .wx-stage-header {
+  background: transparent; border-bottom: 1px solid var(--lite-line);
+}
+.wx-desktop .wx-stage > .wx-win-controls { position: absolute; z-index: 8; top: 12px; right: 12px; margin: 0; }
+/* 给右上角的窗口按钮留位置；右边栏打开时它们在右边栏上面 */
+.wx-desktop.is-windows .wx-stage:not(.with-drawer) :is(.group-chat-header, .cue-direct-header, .wx-stage-header) { padding-right: 118px !important; }
+.wx-desktop.is-windows .wx-stage.with-drawer.wx-stage-webview > .wx-stage-header { padding-right: 118px !important; }
+.wx-desktop .wx-hdr-btn.lite-dots { border-color: transparent; background: transparent; box-shadow: none; }
+.wx-desktop .wx-hdr-btn.lite-dots:hover { background: var(--lite-hover); }
+.wx-desktop .group-chat-title { font-size: 15px; }
+.wx-group-count-txt { flex: 0 0 auto; font-weight: 400; font-size: 14px; color: var(--lite-dim); }
+.lite-title-bell { display: grid; color: var(--lite-dim); }
+.lite-title-bell svg { width: 15px; height: 15px; }
+.wx-desktop .group-messages { background: transparent; }
+.wx-desktop .chat-user-avatar { background: linear-gradient(135deg, #60a5fa, #2563eb); border-radius: 9px; }
+.wx-desktop .group-target-chip.active {
+  color: var(--wx-accent); border-color: color-mix(in srgb, var(--primary) 45%, transparent); background: color-mix(in srgb, var(--primary) 13%, transparent);
+}
+:root[data-theme="dark"] .wx-desktop .group-target-chip.active { color: #8fbcff; }
+.group-target-chip.target-auto-chip:not(.active) { color: var(--lite-dim); border-color: var(--lite-line); background: transparent; }
+
+/* 几条新消息 */
+.lite-fresh-slot { position: relative; flex: 0 0 0; height: 0; z-index: 6; }
+.lite-fresh {
+  position: absolute; right: 18px; display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px 0 11px;
+  border-radius: 999px; border: 1px solid var(--glass-border); background: var(--lite-panel); color: var(--wx-accent, var(--primary));
+  font: inherit; font-size: 13px; font-weight: 600; box-shadow: 0 6px 20px rgba(40, 70, 150, 0.18); cursor: pointer; animation: lite-pop 0.16s ease-out;
+}
+.lite-fresh[hidden] { display: none; }
+.lite-fresh.up { top: 12px; }
+.lite-fresh.down { bottom: 10px; }
+.lite-fresh svg { width: 14px; height: 14px; }
+:root[data-theme="dark"] .lite-fresh { color: #8fbcff; }
+
+/* 引用：发出去以后跟在气泡下面，点一下跳回原话 */
+.group-msg-user-col .group-msg-quote-ref {
+  display: block; align-self: flex-end; max-width: min(100%, 380px); margin: 5px 2px 0 0; padding: 2px 10px 2px 0; border: 0;
+  border-right: 2px solid var(--lite-line); border-radius: 0; background: transparent; color: var(--lite-dim);
+  font: inherit; font-size: 12.5px; line-height: 18px; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
+}
+.group-msg-user-col .group-msg-quote-ref:hover { color: var(--wx-accent, var(--primary)); }
+.group-msg-quote-sender { font-weight: 600; }
+.group-quote-bar {
+  margin: 2px 6px 6px; padding: 3px 4px 3px 10px; border: 0; border-left: 2px solid var(--wx-accent, var(--primary)); border-radius: 4px 9px 9px 4px;
+  background: var(--lite-hover); color: var(--lite-dim); font-size: 12.5px;
+}
+.group-quote-bar-text strong { color: var(--wx-text); }
+
+/* ---------- 输入框：字在上，一排按钮在下 ---------- */
+.wx-desktop .group-composer.group-composer { padding: 6px 16px 16px; }
+.group-composer .group-input-row { flex-direction: column; align-items: stretch; gap: 0; padding: 4px 8px 8px; border-radius: 20px; container-type: inline-size; }
+.group-composer .group-input-row .composer-input-box, .group-composer .group-input-row .composer-input-box:focus-within {
+  flex: 0 1 auto; width: 100%; min-height: 0; border: 0; background: transparent; box-shadow: none;
+}
+.wx-desktop .group-composer .group-input-row:focus-within { border-color: color-mix(in srgb, var(--primary) 42%, transparent); }
+.wx-desktop .group-composer .group-chat-input { min-height: 44px; font-size: 14px; }
+.group-chat-input::placeholder { color: var(--lite-dim); opacity: 0.82; }
+.lite-tools { display: flex; align-items: center; gap: 3px; min-width: 0; padding: 0 2px; }
+.lite-tool {
+  flex: 0 0 auto; height: 32px; min-width: 34px; padding: 0 7px; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  border: 0; border-radius: 10px; background: transparent; color: var(--lite-dim); font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer; white-space: nowrap;
+}
+.lite-tool svg { flex: 0 0 auto; width: 20px; height: 20px; }
+.lite-tool:hover:not(:disabled) { background: var(--lite-hover); color: var(--wx-text); }
+.lite-tool:disabled { opacity: 0.45; cursor: default; }
+.lite-tool.text { padding: 0 10px 0 8px; }
+.lite-tool.on { color: var(--wx-accent, var(--primary)); background: color-mix(in srgb, var(--primary) 13%, transparent); }
+:root[data-theme="dark"] .lite-tool.on, :root[data-theme="dark"] .lite-summary-split .lite-tool { color: #8fbcff; }
+#wx-group-target-popover-btn span { max-width: 130px; overflow: hidden; text-overflow: ellipsis; }
+.lite-tools .lite-target-hint { flex: 1 1 0; min-width: 0; padding: 0 8px; text-align: right; font-size: 12px; opacity: 1; color: var(--lite-dim); }
+/* 还没打字时，这句已经写在输入框里了 */
+.group-input-row:has(#group-chat-input:placeholder-shown) .lite-target-hint { visibility: hidden; }
+.lite-tools .wx-toolbar-stop-wrap .wx-toolbar-chip { height: 32px; padding: 0 14px; border-radius: 999px; font-size: 12.5px; }
+.lite-summary-split .lite-tool { color: var(--wx-accent, var(--primary)); font-weight: 600; }
+.lite-summary-split .lite-tool svg { width: 17px; height: 17px; }
+.lite-summary-split .lite-summary-who { min-width: 24px; padding: 0 4px; }
+.lite-summary-split .lite-summary-who svg { width: 14px; height: 14px; }
+.lite-tools .group-send-btn.group-send-btn { flex: 0 0 auto; margin-left: 6px; min-height: 0; height: 32px; padding: 0 18px; border-radius: 999px; font-size: 13px; }
+@container (max-width: 430px) {
+  .lite-tools .lite-target-hint { display: none; }
+  .lite-tools .wx-toolbar-stop-wrap { margin-left: auto; }
+  .lite-tools .lite-summary-split .lite-tool.text > span { display: none; }
+  .lite-tools .lite-summary-split .lite-tool.text { min-width: 30px; padding: 0 4px; }
+}
+.wx-desktop .wx-target-popover { margin-bottom: 8px; padding: 12px 14px 14px; border-radius: 18px; box-shadow: 0 10px 34px rgba(40, 70, 150, 0.16); }
+
+/* ---------- 好几张图合成一张卡 ---------- */
+.lite-bundle { width: 340px; max-width: 100%; }
+.group-msg-text + .lite-bundle { margin-top: 8px; }
+.lite-bundle-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; border-radius: 14px; overflow: hidden; }
+.lite-bundle-grid.n3 { grid-template-columns: repeat(3, 1fr); }
+.lite-bundle-cell { position: relative; min-width: 0; padding: 0; border: 0; aspect-ratio: 4 / 3; overflow: hidden; background: rgba(90, 120, 190, 0.14); cursor: pointer; }
+.lite-bundle-grid.n3 .lite-bundle-cell { aspect-ratio: 3 / 4; }
+.lite-bundle-cell img, .lite-bundle-cell video { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+.lite-bundle-cell em {
+  position: absolute; left: 6px; bottom: 6px; max-width: calc(100% - 12px); box-sizing: border-box; padding: 1px 8px; border-radius: 999px;
+  background: rgba(15, 30, 75, 0.62); color: #fff; font-style: normal; font-size: 11px; line-height: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.lite-bundle-cell b { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(15, 30, 75, 0.5); color: #fff; font-size: 20px; font-weight: 600; }
+.lite-bundle-play { position: absolute; left: 50%; top: 50%; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%; background: rgba(15, 30, 75, 0.55); }
+.lite-bundle-play::after { content: ""; position: absolute; left: 13px; top: 10px; border-left: 11px solid #fff; border-top: 7px solid transparent; border-bottom: 7px solid transparent; }
+.lite-bundle-ops { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; padding: 8px 2px 0; font-size: 12.5px; }
+.lite-bundle-ops > span { margin-right: auto; color: var(--lite-dim); }
+.group-bubble.user .lite-bundle-ops > span, .group-bubble.user .lite-bundle-ops .mini-link-btn { color: #fff; }
+.lite-bundle-close { align-self: flex-start; }
+
+@container (max-width: 350px) {
+  .wx-desktop .lite-tools { gap: 0; }
+  .wx-desktop .lite-tools .lite-mode-chip > span { max-width: 44px; overflow: hidden; text-overflow: ellipsis; }
+  .wx-desktop .lite-tools .lite-tool { min-width: 30px; padding: 0 5px; }
+  .wx-desktop .lite-tools .group-send-btn.group-send-btn { padding: 0 13px; }
+}
+
+/* ---------- 右边栏 ---------- */
+/* 宽度要和 mod.rs 里的 DESKTOP_RIGHT_DRAWER_WIDTH 一样 */
+.wx-desktop .wx-detail-drawer.lite-info { width: 278px; flex: 0 0 278px; min-width: 278px; max-width: 278px; background: rgba(250, 252, 255, 0.5); border-left: 1px solid var(--lite-line); }
+:root[data-theme="dark"] .wx-desktop .wx-detail-drawer.lite-info { background: rgba(255, 255, 255, 0.025); }
+.wx-desktop .wx-detail-drawer.lite-info .wx-drawer-header { justify-content: flex-start; gap: 6px; padding: 0 12px 0 8px; background: transparent; border-bottom: 1px solid var(--lite-line); font-size: 14px; }
+.wx-desktop .lite-info #desktop-drawer-close-btn { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 10px; }
+#desktop-drawer-close-btn svg { width: 18px; height: 18px; }
+.lite-info-members { gap: 10px 4px; }
+.lite-info-member { position: relative; gap: 3px; }
+.lite-info-member small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; line-height: 14px; color: var(--lite-warn); }
+.lite-info-member small.muted { color: var(--lite-dim); opacity: 1; }
+.lite-info-member.add { color: var(--lite-dim); }
+.lite-info-member.add .avatar svg { width: 18px; height: 18px; }
+.lite-drop-mark { position: absolute; top: -5px; left: calc(50% + 11px); width: 18px; height: 18px; display: grid; place-items: center; border-radius: 50%; background: #e5484d; color: #fff; }
+.lite-drop-mark svg { width: 13px; height: 13px; stroke-width: 3; }
+.lite-info .lite-member-search { flex: 0 0 auto; height: 34px; border-radius: 11px; }
+.lite-info-fold { align-self: center; margin: -4px 0; padding: 4px 12px; border: 0; background: transparent; color: var(--wx-accent, var(--primary)); font: inherit; font-size: 12.5px; cursor: pointer; }
+.lite-info-row.two { display: grid; grid-template-columns: 1fr 12px; align-items: center; gap: 3px 10px; padding: 9px 12px; }
+.lite-info-row.two p {
+  grid-column: 1; margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--lite-dim); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+.lite-info-row.two svg { grid-column: 2; grid-row: 1 / 3; margin: 0 !important; }
+.lite-info-row > em { color: var(--lite-dim); }
+.lite-info-row { flex: 0 0 auto; }
+
+/* ---------- 菜单、转发 ---------- */
+.lite-menu { background: var(--lite-panel); }
+.lite-menu-line { display: block; height: 1px; margin: 5px 10px; background: var(--lite-line); }
+.lite-msg-menu { width: 180px; }
+.lite-msg-menu .lite-menu-item { display: flex; align-items: center; gap: 10px; }
+.lite-msg-menu .lite-menu-item i { display: grid; place-items: center; width: 18px; color: var(--lite-dim); }
+.lite-msg-menu .lite-menu-item svg { width: 16px; height: 16px; }
+.lite-forward-card { width: min(400px, calc(100vw - 32px)); }
+.lite-forward-what { display: flex; gap: 8px; padding: 9px 12px; border-radius: 12px; background: var(--lite-hover); font-size: 13px; }
+.lite-forward-what b { flex: 0 0 auto; font-weight: 600; }
+.lite-forward-what span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--lite-dim); }
+.lite-forward-list { max-height: min(340px, 46vh); overflow-y: auto; margin: 0 -6px; }
+.lite-forward-row { width: 100%; min-height: 50px; display: flex; align-items: center; gap: 11px; padding: 5px 10px 5px 6px; border: 0; border-radius: 12px; background: transparent; color: inherit; font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+.lite-forward-row:hover { background: var(--lite-hover); }
+.lite-forward-row > span { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lite-forward-row .avatar, .lite-forward-row .wx-chat-avatar { flex: 0 0 38px; width: 38px; height: 38px; border-radius: 10px; }
+.lite-forward-row > svg { flex: 0 0 auto; color: var(--lite-dim); }
+
+/* ---------- 手机 ---------- */
+.lite-mobile { --lite-side: 16px; }
+.lite-mobile .mobile-im-body { display: flex; flex-direction: column; min-height: 0; }
+.lite-mobile .lm-header { padding: 6px var(--lite-side) 8px 20px; }
+.lite-mobile .lm-title { font-size: 27px; }
+.lite-mobile .lm-scroll { padding: 2px 10px 12px; }
+.lite-mobile .lm-row {
+  position: relative; display: flex; align-items: center; gap: 12px; min-height: 68px; box-sizing: border-box; padding: 8px 10px;
+  border: 0; border-radius: 18px; background: transparent; box-shadow: none; cursor: pointer;
+}
+.lite-mobile .lm-row:active { background: var(--lite-hover); }
+.lite-mobile .lm-row + .lm-row::before { content: ""; position: absolute; top: 0; left: 72px; right: 10px; height: 1px; background: var(--lite-line); }
+.lite-mobile .lm-row.lm-row .wx-chat-avatar { width: 50px; height: 50px; flex: 0 0 50px; border-radius: 14px; font-size: 18px; }
+.lite-mobile .lm-row .wx-chat-name { flex: 0 0 auto; font-size: 16.5px; line-height: 22px; font-weight: 600; color: var(--wx-mob-text); }
+.lite-mobile .lm-row .lite-row-preview { font-size: 13.5px; line-height: 18px; }
+.lite-mobile .lite-row-side, .lite-mobile .lite-row-side .lite-row-status, .lite-mobile .lite-row-side .lite-row-extra { font-size: 12px; line-height: 16px; }
+.lite-mobile .lm-row[data-chat-pinned="1"] .lm-name::after {
+  content: ""; display: inline-block; width: 7px; height: 7px; margin-left: 7px; border-radius: 50%; vertical-align: middle; background: var(--primary);
+}
+.lite-mobile .lm-row.lite-dragging::before { display: none; }
+.lite-mobile .lm-list + .lm-adds, .lite-mobile .lm-empty + .lm-list, .lite-mobile .lm-empty + .lm-adds { margin-top: 14px; }
+.lite-mobile .lm-empty, .lite-mobile .lm-adds { margin-left: 6px; margin-right: 6px; }
+.lite-mobile .lite-members-head { min-height: 40px; padding: 8px 12px 4px; font-size: 14px; }
+.lite-mobile .lite-members-head b { color: var(--wx-mob-text); }
+/* 底栏自己占一行，不盖住列表 */
+.lite-tabbar {
+  flex: 0 0 auto; position: relative; z-index: 20; display: flex; gap: 4px; margin: 4px 14px calc(10px + env(safe-area-inset-bottom, 0px)); padding: 5px;
+  height: 62px; box-sizing: border-box; border-radius: 31px; border: 1px solid var(--glass-border); background: var(--lg-mob-card-bg);
+  box-shadow: 0 8px 26px rgba(50, 80, 160, 0.14);
+}
+.lite-tab { flex: 1 1 0; min-width: 0; justify-content: center; border-radius: 26px; font-size: 11.5px; font-weight: 600; }
+.lite-tab svg { width: 24px; height: 24px; }
+.lite-tab.on { color: var(--primary); background: color-mix(in srgb, var(--primary) 13%, transparent); }
+.lite-back { flex: 0 0 auto; width: 38px; height: 44px; display: grid; place-items: center; padding: 0; border: 0; background: transparent; color: var(--wx-mob-text, var(--wx-text)); }
+.lite-back svg { width: 26px; height: 26px; }
+.lite-mobile .wx-mob-group-left { gap: 4px; justify-content: flex-start; }
+.lite-mobile .wx-mob-group-title { flex: 0 1 auto; width: auto; min-width: 0; }
+.lite-mobile .wx-mob-group-left .wx-group-count-txt { margin-left: 2px; }
+.lite-mobile .lite-dots { border-color: transparent; background: transparent; box-shadow: none; }
+.lite-mobile .group-composer .group-input-row { padding: 0; border: 0; background: transparent; box-shadow: none; }
+.lite-mobile .lite-tools > #lite-summary-slot, .lite-mobile .lite-tools > .group-send-btn:not(#group-send-btn) { margin-left: auto; }
+.lite-mobile .group-composer .group-chat-input.group-chat-input { min-height: 40px; background: transparent; border: 0; box-shadow: none; }
+.lite-mobile .lite-tools { gap: 0; padding: 0; }
+.lite-mobile .lite-tool { height: 40px; min-width: 40px; font-size: 14px; }
+.lite-mobile .lite-tool svg { width: 23px; height: 23px; }
+.lite-mobile .lite-tool.text { padding: 0 9px 0 7px; }
+.lite-mobile .lite-tools .group-send-btn.group-send-btn { height: 38px; min-height: 38px; font-size: 14.5px; }
+/* 上面那条进度里已经有停止 */
+.lite-mobile .lite-tools .wx-toolbar-stop-wrap { display: none; }
+.lite-mobile .lite-target-hint { visibility: hidden; }
+.lite-mobile .lite-summary-split .lite-summary-who { min-width: 30px; }
+/* 长按出菜单，旁边那排小按钮就不用了 */
+.lite-mobile .group-bubble .group-save-ctx-wrap { display: none; }
+.lite-mobile .group-bubble { -webkit-touch-callout: none; }
+.lite-mobile .lite-msg-menu .lite-menu-item { gap: 14px; padding: 0 18px; text-align: left; font-size: 16.5px; min-height: 50px; }
+.lite-mobile .lite-msg-menu .lite-menu-item i { width: 24px; }
+.lite-mobile .lite-msg-menu .lite-menu-item svg { width: 20px; height: 20px; }
+.lite-mobile .lite-info-member small { font-size: 11.5px; line-height: 15px; }
+.lite-mobile .lite-info-row.two p { font-size: 14px; }
+.lite-mobile .lite-info .lite-member-search { height: 42px; }
+.lite-mobile .lite-member-search .wx-search-input { font-size: 16px; }
+.lite-mobile .lite-forward-row { min-height: 58px; font-size: 16px; }
+.lite-mobile .lite-forward-row .avatar, .lite-mobile .lite-forward-row .wx-chat-avatar { flex-basis: 44px; width: 44px; height: 44px; }
+.lite-mobile .lite-fresh { height: 40px; right: 14px; font-size: 14px; }
+.lite-mobile .lite-bundle-ops .mini-link-btn { min-height: 36px; font-size: 14px; }
+.lite-mobile .group-msg-user-col .group-msg-quote-ref { max-width: 74vw; min-height: 24px; }
+/* 私聊也用同一张底 */
+:root:not([data-theme="dark"]) .lite-mobile .inline-modal.direct-fullscreen-overlay { background: linear-gradient(180deg, #e9effe, #f4f0fd 55%, #eaf6fd); }
+:root[data-theme="dark"] .lite-mobile .inline-modal.direct-fullscreen-overlay { background: linear-gradient(180deg, #0c1222, #10172b 55%, #0b1424); }
+.lite-mobile .direct-fullscreen-overlay .cue-direct-modal, .lite-mobile .direct-fullscreen-overlay .group-messages, .lite-mobile .direct-fullscreen-overlay .wx-mob-chat-header { background: transparent !important; }
+.lite-mobile .cue-direct-sub { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root[data-theme="dark"] .mini-link-btn, :root[data-theme="dark"] .lite-stage-pill { color: #8fbcff; }

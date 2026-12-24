@@ -125,6 +125,8 @@ const inv=async(c,a={})=>{window.__calls.push(c);
  if(c==="chat_sync_leave"){window.__sync=a;S.chatSync={...SYNC,linked:false}}
  if(c==="chat_sync_match"){window.__sync=a;S.chatSync.others=S.chatSync.others.filter(o=>o.key.uuid!==a.theirs.uuid)}
  if(c==="check_links")S.linkIssues=(S.linkIssues??[]).filter(x=>x.kind!=="offline");
+ if(c==="set_chat_muted"){const l=(S.settings.mutedChats??[]).filter(x=>x!==a.chatId);S.settings.mutedChats=a.muted?[...l,a.chatId]:l}
+ if(c==="update_group_chat")Object.assign(G,{name:a.name??G.name,members:a.members??G.members});
  if(c==="set_quota_stand_in")S.settings.quotaStandIn=a.enabled;
  if(c==="clear_group_messages")G.messages=[];
  if(c==="delete_group_chat"){S.groupChats=S.groupChats.filter(x=>x!==G);if(S.activeGroupId===a.groupId)S.activeGroupId=S.groupChats[0]?.id??null}

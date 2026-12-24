@@ -17,6 +17,8 @@ export const backendEnglish: Readonly<Record<string, string>> = {
   "还在做，先停下来再收": "Still running. Stop it before closing",
   "没写出内容": "Nothing was written",
   "等了很久没等到第 {0} 段的成品": "Waited a long time, but part {0} never arrived",
+  // 免打扰
+  "找不到这个聊天": "That chat no longer exists",
   // 更新
   "更新包不是来自一桌的发布页，没有下载": "The update isn't from Yizhuo's release page, so it wasn't downloaded",
   "创建网络客户端失败: {0}": "Couldn't start a network connection: {0}",

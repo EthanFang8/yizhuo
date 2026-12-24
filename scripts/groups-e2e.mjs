@@ -165,9 +165,9 @@ try {
 
   // 6. 存笔记
   await ui.click(".group-msg.assistant [data-lite-note]");
-  await ui.click('.glass-topbar [data-lite-do="notes"]');
+  await ui.click('.lite-rail [data-lite-do="notes"]');
   await until(() => has(ui, "[data-open-note-id]"), "笔记列表");
-  check((await state()).notes.length === 1, "存成笔记，右上角找得到");
+  check((await state()).notes.length === 1, "存成笔记，左边窄栏里找得到");
   await ui.shot("groups-9-notes");
   await ui.click("#modal-cancel-btn");
 

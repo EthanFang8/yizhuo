@@ -1903,6 +1903,20 @@ async fn set_ai_note_access(
 }
 
 #[tauri::command]
+async fn set_chat_muted(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  chat_id: String,
+  muted: bool,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以改这个设置".to_string());
+  }
+  mgr.set_chat_muted(&app, chat_id, muted).await
+}
+
+#[tauri::command]
 async fn set_quota_stand_in(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -4627,6 +4641,7 @@ pub fn run() {
       export_note_markdown,
       set_ai_note_access,
       set_quota_stand_in,
+      set_chat_muted,
       check_links,
       start_group_relay,
       control_group_relay,

@@ -158,6 +158,13 @@ jobs:
         env:
           SHOT_DIR: shots
         run: node scripts/groups-e2e.mjs "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
+      # 新界面：窄栏、成员页、右键菜单、引用、转发、免打扰、几条新消息、多图合成一张卡
+      - name: New layout
+        shell: pwsh
+        timeout-minutes: 12
+        env:
+          SHOT_DIR: shots
+        run: node scripts/look-e2e.mjs "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
       # 分段接力、额度用完换人、断线后自动补答
       - name: Relay and reconnect
         shell: pwsh

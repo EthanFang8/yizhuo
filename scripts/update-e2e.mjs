@@ -136,7 +136,7 @@ try {
   await ui.click('[data-settings-tab="network"]');
   await ui.shot("1-settings");
   await ui.click("#about-check-update-btn");
-  await until(async () => (await ui.text(".lite-update-pill")).includes(manifest.version), "右上角的新版提示");
+  await until(() => ui.js(`document.querySelector(".lite-rail .lite-update-pill")?.title.includes(${JSON.stringify(manifest.version)})`), "左边窄栏的新版提示");
   await ui.shot("2-found");
   await ui.click("#about-open-update-btn");
   check((await ui.text(".update-notes")).length > 5, "窗口里写了改了什么");

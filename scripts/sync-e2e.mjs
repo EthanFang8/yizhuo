@@ -58,7 +58,7 @@ try {
   await until(async () => (await local()).messages.at(-1).status === "done", "连之前先聊一轮");
 
   // 1. 开始同步，出二维码
-  await ui.click('.glass-topbar [data-lite-do="sync-open"]');
+  await ui.click('.lite-rail [data-lite-do="sync-open"]');
   await until(() => has(ui, "#lite-sync-url"), "连手机窗口");
   await ui.shot("sync-1-start");
   await type(ui, "#lite-sync-url", `http://127.0.0.1:${RELAY}`);
@@ -125,7 +125,7 @@ try {
   check((await local()).messages.length > 5, "别的群不受影响");
 
   // 7. 全部断开并清空
-  await ui.click('.glass-topbar [data-lite-do="sync-open"]');
+  await ui.click('.lite-rail [data-lite-do="sync-open"]');
   await ui.click('[data-lite-do="sync-leave-all"]');
   await ui.click('[data-lite-do="confirm"]');
   await until(async () => !(await state()).chatSync.linked, "断开了");

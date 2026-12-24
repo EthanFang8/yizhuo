@@ -329,6 +329,8 @@ export interface AppSettings {
   globalShortcut: string;
   autoApprove: boolean;
   quotaStandIn?: boolean;
+  /** 免打扰的聊天，编号像 group:xx、acc:平台:xx */
+  mutedChats?: string[];
   isolateSameProxyKeepAlive: boolean;
   maxWarmDesktopViews?: number;
   idleReclaimMins?: number;

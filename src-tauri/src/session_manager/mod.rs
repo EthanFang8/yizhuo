@@ -53,7 +53,11 @@ const LEFT_PANE_WIDTH: f64 = 340.0;
 #[cfg_attr(not(desktop), allow(dead_code))]
 const DESKTOP_WEBVIEW_TOP_OFFSET: f64 = 130.0;
 #[cfg(desktop)]
-const DESKTOP_RIGHT_DRAWER_WIDTH: f64 = 258.0;
+// 和 lite-look.css 里右边栏的宽度一样
+const DESKTOP_RIGHT_DRAWER_WIDTH: f64 = 278.0;
+/// 聊天区比这个窄，右边栏就不展开。和 main.ts 里的 LITE_DRAWER_ROOM 一样
+#[cfg(desktop)]
+const DRAWER_ROOM: f64 = 620.0;
 #[cfg(desktop)]
 const GROUP_MAX_CONCURRENT_WORKERS: usize = 6;
 #[cfg(desktop)]
@@ -89,6 +93,7 @@ use webview_scripts::*;
 mod accounts_proxy;
 mod auth_providers;
 mod bridges_im;
+mod chat_mute;
 mod chat_sync;
 mod chat_wire;
 mod cloud_sync;
@@ -2351,17 +2356,16 @@ impl SessionManager {
         }
         _ => false,
       };
+      let muted = Self::is_muted_locked(&locked, kind, provider_id.as_deref(), account_uuid.as_deref(), group_id.as_deref());
       (
-        settings.reply_notification_enabled,
-        settings.reply_sound_enabled,
+        settings.reply_notification_enabled && !muted,
+        settings.reply_sound_enabled && !muted,
         settings.notify_only_when_background,
         same_chat,
       )
     };
 
-    if !show_popup && !play_sound {
-      return;
-    }
+    // 不弹也不响时照样告诉界面，列表上才有红点
     if only_when_background
       && cfg!(desktop)
       && self.main_window_focused.load(Ordering::SeqCst)
@@ -4247,7 +4251,7 @@ impl SessionManager {
       .min(phys_size.height.saturating_sub(top_phys));
     let drawer_w = DESKTOP_RIGHT_DRAWER_WIDTH * zoom_x;
     let right_inset_logical = locked.desktop_right_inset * zoom_x;
-    let drawer_open = locked.desktop_drawer_open && (win_w - left_pane_w - right_inset_logical) >= 605.0;
+    let drawer_open = locked.desktop_drawer_open && (win_w - left_pane_w - right_inset_logical) >= DRAWER_ROOM;
     let drawer_phys = if drawer_open {
       ((drawer_w * scale).round().max(0.0) as u32)
         .min(phys_size.width.saturating_sub(left_phys).saturating_sub(right_inset_phys))

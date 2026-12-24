@@ -1,28 +1,38 @@
 **这一版改了什么**
 
-- 电脑和手机的聊天能同步了：电脑上点右上角的「连手机」，手机点右上角加号里的「连电脑」，扫一下二维码。群聊和私聊两边都有，以前聊的也会带过去。
-- 新消息自动过来。手机锁屏、电脑关着时错过的，打开就补齐。
-- 一句话只由发出的那台去问，另一台显示结果，不会重复耗额度。那边正在回答时，这边也看得到。
-- 只同步聊天、群和群公告。账号和登录信息不传，两边的号各自登录。同一个号会自动对上，对不上的会写明在哪台设备上，也可以自己点一下对上。
-- 同步要用一个自己的中转，放在你自己的 Cloudflare 上，免费额度够一个人用。「连手机」的窗口里有教程，照着点几下就能搭好。内容先加密再放上去，中转看不到，别人也用不了你的。不搭也能照常用一桌。
+界面重新排过，更清爽，颜色和原来的功能都没变。
 
-单个超过 30MB 的文件不同步，只在原来那台上看。连手机的二维码等于钥匙，不要发给别人。
+- 聊天列表能看到最后一句话是谁说的、几点说的，额度照旧显示。
+- 电脑最左边多了一条窄栏：聊天、成员、笔记，下面是连手机和设置，有新版也在这里提醒。手机放在底部，分聊天、成员、设置。
+- 成员单独一页，按 Muse、ChatGPT、小豆分好类，能搜，点一个就单独聊。
+- 输入框的按钮收到下面一排：聊法、选谁来答、文件、常用话、总结。
+- 点「···」从右边滑出一整栏：成员和额度、群公告、聊法、图片和文件、查找、导出、免打扰、置顶、解散群。「新话题」也搬到这里，点了会先问一次。
+- 右键一条回答（手机上长按），能复制、存笔记、转发、引用。引用的话跟在消息下面，点一下跳回原话。
+- 转发可以选另一个群或一个号，先放进那边的输入框，你看过再发。
+- 往上翻的时候来了新消息，会写「几条新消息」，点一下就跳过去。
+- 群和单独聊天都能开免打扰：不弹提醒、不响，列表上只留一个红点。
+- 一次发来三个以上的图片或视频，合成一张卡片，能展开，也能全部保存。接力连着做好的几段也一样。
 
 **English**
 
-- Chats now sync between your computer and phone. Choose "Link phone" at the top right on your computer. On your phone, tap +, choose "Link computer" and scan the QR code. Group chats, private chats and your earlier messages appear on both.
-- New messages arrive by themselves. Anything missed while the phone was locked or the computer was off is filled in when you open Yizhuo.
-- Only the device you send from asks the question. The other one shows the answer, so no quota is used twice. You can also see when the other device is still waiting for an answer.
-- Only chats, groups and pinned notes are synced. Accounts and sign-ins are never sent, so you sign in on each device. The same account is matched automatically. If it can't be matched, Yizhuo shows which device it's on and you can match it yourself.
-- Syncing needs a relay of your own on your Cloudflare account. The free plan is enough for one person. The "Link phone" window has a guide, and setup takes a few clicks. Everything is encrypted before it leaves your device, the relay can't read it, and nobody else can use yours. Yizhuo works as before without it.
+The layout is cleaner. Colours and existing features stay the same.
 
-Files over 30 MB don't sync. The link QR code is a key to your chats, so don't share it.
+- The chat list shows the last message, who sent it and when. Quotas are still there.
+- A slim bar on the left of the desktop app holds Chats, Members and Notes, with Link phone and Settings at the bottom. Updates show there too. On phones, Chats, Members and Settings are at the bottom.
+- Members have their own page, grouped by service and searchable. Tap one to chat privately.
+- The message box buttons sit in one row below the text: reply style, who answers, files, saved phrases and summary.
+- "···" opens a panel on the right with members and quotas, the pinned note, reply style, files, search, export, mute, pin and disband. "New topic" is there too and asks before it clears anything.
+- Right-click a reply, or press and hold on a phone, to copy, save, forward or quote it. A quote appears under your message, and clicking it takes you back to the original.
+- Forward to another group or account. It goes into that chat's message box so you can check it before sending.
+- If new messages arrive while you're reading further up, a button shows how many. Click it to jump there.
+- Mute any chat. No pop-ups or sounds, just a red dot in the list.
+- Three or more images or videos in one message become a single card that you can expand or save in one go. Finished relay parts work the same way.
 
 **怎么装**
 
-1. 下载下面的 `yizhuo_0.1.12_x64-setup.exe`，双击安装。已经装了 0.1.4 或更新的，点右上角的「有新版」就能更新，账号和聊天都会保留。
+1. 下载下面的 `yizhuo_0.1.13_x64-setup.exe`，双击安装。已经装了 0.1.4 或更新的，点右上角或左边窄栏下面的「有新版」就能更新，账号和聊天都会保留。
 2. 安装包没有代码签名，Windows 可能会弹出提醒。文件的校验值在 `SHA256.txt` 里。
-3. 打开后点左上角的 `+` 加账号，再建一个群。
+3. 打开后点搜索框旁边的 `+` 加账号，再建一个群。
 
 0.1.3 和更早的版本没有更新按钮，这次要手动装，以后就能在软件里更新。
 

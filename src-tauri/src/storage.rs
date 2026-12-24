@@ -804,6 +804,9 @@ pub struct AppSettings {
   /// 一桌：群里某个号额度用完，换群里同类的号接着答
   #[serde(default = "default_true")]
   pub quota_stand_in: bool,
+  /// 一桌：免打扰的聊天，编号像 group:xx、acc:平台:xx
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub muted_chats: Vec<String>,
   #[serde(default)]
   pub relay_proxy: RelayProxyConfig,
   #[serde(default)]
@@ -856,6 +859,7 @@ impl Default for AppSettings {
       notify_only_when_background: false,
       ai_note_access_enabled: false,
       quota_stand_in: true,
+      muted_chats: Vec::new(),
       relay_proxy: RelayProxyConfig::default(),
       webdav: WebDavConfig::default(),
       browser_bridge: BrowserBridgeConfig::default(),
@@ -2542,6 +2546,9 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
     }
     if let Some(on) = settings_obj.get("quotaStandIn").and_then(|v| v.as_bool()) {
       settings.quota_stand_in = on;
+    }
+    if let Some(ids) = settings_obj.get("mutedChats").and_then(|v| v.as_array()) {
+      settings.muted_chats = ids.iter().filter_map(|v| v.as_str()).map(str::to_string).collect();
     }
     if let Some(eng) = settings_obj
       .get("translationEngine")

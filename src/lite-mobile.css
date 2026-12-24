@@ -6,7 +6,6 @@
   position: relative; z-index: 30; display: flex; align-items: center; gap: 8px; flex: 0 0 auto;
   padding: 10px var(--lm-edge) 10px;
 }
-.lite-mobile .lm-logo { width: 28px; height: 28px; flex: 0 0 auto; }
 .lite-mobile .lm-title { flex: 1 1 auto; font-size: 22px; font-weight: 700; color: var(--wx-mob-text); }
 .lite-mobile .lm-icon-btn {
   width: 44px; height: 44px; flex: 0 0 auto; display: grid; place-items: center; padding: 0; border-radius: 15px;
@@ -21,45 +20,10 @@
   flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch;
   padding: 6px var(--lm-edge) calc(24px + env(safe-area-inset-bottom, 0px));
 }
-.lite-mobile .lm-section + .lm-section { margin-top: 22px; }
-.lite-mobile .lm-section-title { margin: 0 4px 8px; font-size: 14px; font-weight: 600; color: var(--wx-mob-sub); }
-
-.lite-mobile .lm-groups { display: flex; flex-direction: column; gap: 10px; }
-.lite-mobile .lm-group, .lite-mobile .lm-members, .lite-mobile .lm-empty, .lite-mobile .lm-add {
-  background: var(--lg-mob-card-bg); border: 1px solid var(--glass-border); box-shadow: var(--lg-mob-card-shadow);
-  border-radius: 20px;
+.lite-mobile .lm-empty, .lite-mobile .lm-add {
+  background: var(--lg-mob-card-bg); border: 1px solid var(--glass-border); box-shadow: var(--lg-mob-card-shadow); border-radius: 20px;
 }
-.lite-mobile .lm-group { display: flex; align-items: center; gap: 12px; padding: 14px; cursor: pointer; }
-.lite-mobile .lm-group:active, .lite-mobile .lm-add:active { background: var(--lg-mob-card-hover); }
-.lite-mobile .lm-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.lite-mobile .lm-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.lite-mobile .lm-name {
-  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-size: 16px; font-weight: 600; color: var(--wx-mob-text);
-}
-.lite-mobile .lm-count, .lite-mobile .lm-time, .lite-mobile .lm-kind { font-size: 12px; color: var(--wx-mob-sub); white-space: nowrap; }
-.lite-mobile .lm-time { margin-left: auto; font-variant-numeric: tabular-nums; }
-.lite-mobile .lm-preview {
-  flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-size: 14px; color: var(--wx-mob-sub);
-}
-.lite-mobile .lm-group .wx-chat-avatar { width: 48px; height: 48px; flex: 0 0 48px; }
-
-.lite-mobile .lm-members { overflow: hidden; }
-.lite-mobile .lm-member {
-  display: flex; align-items: center; gap: 12px; min-height: 62px; padding: 8px 4px 8px 14px; cursor: pointer;
-}
-.lite-mobile .lm-member + .lm-member { border-top: 1px solid var(--glass-inner-border); }
-.lite-mobile .lm-member:active { background: var(--lg-mob-card-hover); }
-.lite-mobile .lm-member .wx-chat-avatar { width: 38px; height: 38px; flex: 0 0 38px; }
-.lite-mobile .lm-member .lm-main { gap: 0; }
-.lite-mobile .lm-member .lm-name { font-size: 15px; }
-.lite-mobile .lite-row-status { font-size: 13px; }
-.lite-mobile .lm-more {
-  width: 44px; height: 44px; flex: 0 0 auto; display: grid; place-items: center; padding: 0;
-  border: 0; background: transparent; color: var(--wx-mob-sub);
-}
-
+.lite-mobile .lm-add:active { background: var(--lg-mob-card-hover); }
 .lite-mobile .lm-empty { padding: 22px 18px; text-align: center; }
 .lite-mobile .lm-empty-title { font-size: 17px; font-weight: 650; color: var(--wx-mob-text); }
 .lite-mobile .lm-empty-text { margin-top: 6px; font-size: 14px; line-height: 1.6; color: var(--wx-mob-sub); }
@@ -82,10 +46,8 @@
 
 /* 群聊 */
 .lite-mobile .wx-mob-group-top-row { min-height: 48px; }
-.lite-mobile .mobile-chat-back-btn { width: 44px; height: 44px; font-size: 20px; }
 .lite-mobile .wx-mob-group-title { font-size: 17px; }
 .lite-mobile .wx-group-count-txt { font-size: 13px; color: var(--wx-mob-sub); white-space: nowrap; }
-.lite-mobile .wx-mob-group-right .wx-hdr-btn { height: 36px; padding: 0 14px; border-radius: 12px; font-size: 14px; white-space: nowrap; }
 .lite-mobile .group-messages .group-msg-provider,
 .lite-mobile .group-messages .wx-brand-tag,
 .lite-mobile .group-messages .group-stage-pill,
@@ -96,11 +58,6 @@
 .lite-mobile .group-bubble.user .msg-mention { background: rgba(255, 255, 255, 0.2); }
 
 .lite-mobile .wx-group-composer { position: relative; padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px)); }
-.lite-mobile .wx-composer-toolbar { padding: 0 0 8px; gap: 8px; flex-wrap: nowrap; }
-.lite-mobile .lite-target-hint { flex: 1 1 0; }
-/* 上面那条进度里已经有停止 */
-.lite-mobile .wx-composer-toolbar .wx-toolbar-stop-wrap { display: none; }
-.lite-mobile .wx-toolbar-left { min-width: 0; flex: 1 1 auto; flex-wrap: nowrap; }
 .lite-mobile .wx-toolbar-chip { min-height: 34px; padding: 0 12px; border-radius: 12px; font-size: 13px; white-space: nowrap; max-width: 40vw; overflow: hidden; text-overflow: ellipsis; }
 .lite-mobile .wx-target-popover {
   margin: 0 0 8px; padding: 12px; border-radius: 18px;
@@ -112,7 +69,6 @@
 .lite-mobile .wx-target-popover .target-category-items { flex-wrap: wrap; }
 .lite-mobile .wx-target-popover .group-target-chip { min-height: 38px; font-size: 14px; }
 .lite-mobile .group-chat-input { font-size: 16px; }
-.lite-mobile .direct-attach-btn, .lite-mobile .group-send-btn { min-height: 44px; }
 
 /* 弹窗：底下的字不透上来 */
 :root:not([data-theme="dark"]) .lite-mobile .modal-card { background: rgba(250, 251, 255, 0.98); }
@@ -147,17 +103,10 @@
 :root[data-platform="android"] .lite-mobile { padding-top: calc(var(--lm-top, 32px) + 4px); }
 :root[data-platform="android"] .lite-mobile .direct-fullscreen-overlay .wx-mob-chat-header { padding-top: calc(var(--lm-top, 32px) + 6px); }
 
-/* 总结和常用话：四个按钮排一行，字太长（英文）才换行 */
-.lite-mobile .wx-composer-toolbar { flex-wrap: wrap; }
-.lite-mobile .wx-composer-toolbar .wx-toolbar-left { flex: 1 1 64px; }
-.lite-mobile .wx-composer-toolbar .wx-toolbar-right { flex: 0 1 auto; gap: 6px; }
-.lite-mobile .wx-composer-toolbar .wx-toolbar-chip { padding: 0 9px; }
-.lite-mobile .lite-summary-who span { max-width: 16vw; }
+/* 常用话 */
 .lite-mobile .lite-phrase-use { min-height: 42px; font-size: 14px; }
 .lite-mobile .lite-phrases .mini-btn { min-height: 38px; padding: 0 12px; }
 .lite-mobile .lite-phrase-edit textarea { font-size: 16px; }
-/* 有「总结」时放不下那句说明，只剩一个字不如不写 */
-.lite-mobile .wx-composer-toolbar:has(.lite-summary-split) .lite-target-hint { display: none; }
 
 /* 首页搜索和排序 */
 .lite-mobile .lm-search {
@@ -166,17 +115,12 @@
 }
 .lite-mobile .lm-search input { flex: 1 1 auto; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; color: var(--wx-mob-text); font-size: 16px; }
 .lite-mobile .lm-search .wx-search-clear { width: 36px; height: 36px; font-size: 20px; }
-.lite-mobile .lm-group { padding-right: 4px; }
 .lite-mobile [data-lite-sort] { user-select: none; -webkit-user-select: none; }
 .lite-mobile .lite-dragging { border-radius: 20px; }
-.lite-mobile .lm-members:has(.lite-dragging) { overflow: visible; }
 .lite-mobile .lite-hit { padding: 12px 14px; border-radius: 16px; background: var(--lg-mob-card-bg); margin-bottom: 8px; }
 .lite-mobile .lite-hit-top b { font-size: 15px; }
 .lite-mobile .lite-hit-text { font-size: 14px; }
 .lite-mobile .lite-hits-title { padding: 18px 4px 8px; font-size: 14px; }
-.lite-mobile .lm-group[data-chat-pinned="1"] .lm-name::after, .lite-mobile .lm-member[data-chat-pinned="1"] .lm-name::after {
-  content: ""; display: inline-block; width: 7px; height: 7px; margin-left: 7px; border-radius: 50%; vertical-align: middle; background: var(--primary);
-}
 
 /* 从底下升起来的菜单 */
 .lite-mobile .lite-menu-back { background: rgba(20, 28, 50, 0.32); }

@@ -84,6 +84,7 @@ const APP_COMMANDS: &[&str] = &[
   "export_note_markdown",
   "set_ai_note_access",
   "set_quota_stand_in",
+  "set_chat_muted",
   "check_links",
   "start_group_relay",
   "control_group_relay",

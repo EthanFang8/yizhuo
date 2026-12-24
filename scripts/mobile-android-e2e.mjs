@@ -144,6 +144,9 @@ try {
   await connect(isApp);
   shot("d1-home-members");
   console.log("首页", await text());
+  await click('[data-lite-tab="members"]'); shot("d1b-members");
+  if (!(await js("document.querySelectorAll('.lite-members .lm-member').length"))) fail("成员页是空的");
+  await click('[data-lite-tab="chats"]');
   await click("#mobile-quick-menu-btn"); await click('[data-quick-action="create-group"]'); shot("d2-newgroup");
   await back();
   sh("cmd uimode night yes"); await sleep(3000); shot("d3-dark"); sh("cmd uimode night no");
@@ -176,6 +179,18 @@ try {
   await wait("看到电脑那边正在答", () => js("Boolean(document.querySelector('.lite-live-bar'))"));
   shot("s4-group");
   await pc.live([]);
+  // 长按一条回答出菜单，引用放进输入框；「···」里开免打扰
+  const at = await js("(()=>{const r=[...document.querySelectorAll('.group-msg.assistant .group-bubble')].at(-1).getBoundingClientRect();return [(r.left+40)*devicePixelRatio,(r.top+r.height/2)*devicePixelRatio].map(Math.round).join(' ')})()");
+  sh(`input swipe ${at} ${at} 900`); await sleep(1200); shot("s6-msg-menu");
+  if (await js("Boolean(document.querySelector('.lite-msg-menu'))")) {
+    await click('.lite-msg-menu [data-lite-msg="quote"]');
+    await wait("引用显示在输入框里", () => js("document.querySelector('.group-quote-bar-text')?.textContent.includes('带伞')"));
+    shot("s7-quote");
+  } else fail("长按回答没出菜单");
+  await click(".wx-group-header .lite-dots, .wx-mob-chat-header .lite-dots"); shot("s8-info");
+  await click('.lite-info [data-lite-do="mute"]');
+  await wait("免打扰存下来了", () => js("(async()=>(await window.__TAURI_INTERNALS__.invoke('get_manager_state')).settings.mutedChats?.includes('group:g-pc'))()"));
+  await back();
   // 切到后台再回来，补上中间的
   sh("input keyevent 3"); await sleep(8000);
   await pc.say("g-pc", { text: "手机锁屏时电脑上说的" });

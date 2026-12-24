@@ -105,6 +105,7 @@
     "allow-send-group-message",
     "allow-summarize-group-round",
     "allow-set-quota-stand-in",
+    "allow-set-chat-muted",
     "allow-check-links",
     "allow-start-group-relay",
     "allow-control-group-relay",
