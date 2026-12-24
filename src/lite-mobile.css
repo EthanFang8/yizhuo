@@ -219,7 +219,8 @@
 .lite-mobile .lite-live-bar { font-size: 13.5px; }
 .lite-mobile .lite-live-bar .mini-btn, .lite-mobile .lite-relay-card .mini-btn { min-height: 36px; padding: 0 12px; }
 .lite-mobile .lite-relay-head { min-height: 34px; }
-.lite-mobile .lite-relay-state { min-height: 32px; }
+.lite-mobile .lite-relay-state { min-height: 32px; display: inline-flex; align-items: center; }
+.lite-mobile .lite-relay-ops .wx-toolbar-chip { min-height: 36px; }
 .lite-mobile .lite-relay-steps { max-height: 34vh; }
 .lite-mobile .lite-relay-card textarea { font-size: 16px; }
 .lite-mobile .lite-relay-who { min-height: 38px; font-size: 14px; }

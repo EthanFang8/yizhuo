@@ -4686,7 +4686,8 @@ function renderLiteRelayBar(state: ManagerSnapshot, group: GroupChatRecord): str
     ops = btn("relay-resume", t("不停了"));
   } else if (live) {
     text = making >= 0 ? t("{0} 在做第 {1} 段", run.steps[making].byName, making + 1) : t("正在找下一个号…");
-    ops = btn("relay-pause", t("做完这段停"));
+    // 手机的工具栏放不下「停止」，放在这里
+    ops = btn("relay-pause", t("做完这段停")) + (isMobilePlatform(state.platform) ? renderGroupStopButtonHtml(group, true) : "");
   } else if (run.state === "paused") {
     text = liteRelayPauseText(state, run);
     ops =
