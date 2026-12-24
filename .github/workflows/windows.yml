@@ -153,6 +153,7 @@ jobs:
           node scripts/useful-e2e.mjs (Join-Path $dir.FullName "yizhuo.exe")
       # 几种聊法、群公告、搜索、图片文件、导出、笔记、排序、解散群
       - name: Group chat tools
+        if: success() || failure()
         shell: pwsh
         timeout-minutes: 12
         env:
@@ -160,13 +161,16 @@ jobs:
         run: node scripts/groups-e2e.mjs "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
       # 新界面：窄栏、成员页、右键菜单、引用、转发、免打扰、几条新消息、多图合成一张卡
       - name: New layout
+        if: success() || failure()
         shell: pwsh
         timeout-minutes: 12
         env:
           SHOT_DIR: shots
+          SHOT_LOG: 1
         run: node scripts/look-e2e.mjs "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
       # 分段接力、额度用完换人、断线后自动补答
       - name: Relay and reconnect
+        if: success() || failure()
         shell: pwsh
         timeout-minutes: 12
         env:
@@ -174,6 +178,7 @@ jobs:
         run: node scripts/relay-e2e.mjs "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
       # 连上本机起的中转，和一台「手机」互相同步；不碰谁的 Cloudflare
       - name: Sync with a phone
+        if: success() || failure()
         shell: pwsh
         timeout-minutes: 12
         env:
