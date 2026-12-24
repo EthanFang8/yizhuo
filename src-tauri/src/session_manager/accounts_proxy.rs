@@ -2664,6 +2664,9 @@ impl SessionManager {
       locked.store.cue_direct_chats.retain(|chat| {
         chat.account_uuid != uuid || chat.provider_id.as_ref().unwrap_or(&ProviderId::cue()) != &provider_id
       });
+      if let Some(there) = self.chat_sync.still_elsewhere(&previous, &key) {
+        Self::hand_member_over(&mut locked.store.group_chats, &key, &there);
+      }
       for group in &mut locked.store.group_chats {
         group
           .members

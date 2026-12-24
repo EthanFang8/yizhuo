@@ -1460,7 +1460,7 @@ impl SessionManager {
     app: &AppHandle,
     safe_name: &str,
   ) -> Result<PathBuf, String> {
-    let (app_data_dir, blob_sha_opt, sh_cfg) = {
+    let (app_data_dir, blob_sha_opt, size_opt, sh_cfg) = {
       let locked = self.inner.lock().await;
       let path = locked.app_data_dir.join("media_cache").join(safe_name);
       if path.exists() {
@@ -1489,14 +1489,29 @@ impl SessionManager {
           })
         })
         .or_else(|| locked.storage.find_sync_blob_sha256(safe_name));
+      let size = locked
+        .store
+        .group_chats
+        .iter()
+        .flat_map(|g| &g.messages)
+        .chain(locked.store.cue_direct_chats.iter().flat_map(|c| {
+          c.messages.iter().chain(c.archived_topics.iter().flat_map(|t| &t.messages))
+        }))
+        .flat_map(|m| &m.media)
+        .find(|m| m.local_path.as_deref().map(str::trim) == Some(safe_name))
+        .and_then(|m| m.size_bytes);
       (
         locked.app_data_dir.clone(),
         sha,
+        size,
         locked.store.settings.webdav.clone(),
       )
     };
 
     let path = app_data_dir.join("media_cache").join(safe_name);
+    if let Some(got) = self.fetch_synced_file(blob_sha_opt.as_deref(), size_opt, &path).await {
+      return got.map(|()| path);
+    }
     let Some(sha256) = blob_sha_opt else {
       return Err("缓存媒体文件不存在".to_string());
     };

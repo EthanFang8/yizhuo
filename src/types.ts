@@ -329,6 +329,8 @@ export interface AppSettings {
   globalShortcut: string;
   autoApprove: boolean;
   quotaStandIn?: boolean;
+  /** 免打扰的聊天，编号像 group:xx、acc:平台:xx */
+  mutedChats?: string[];
   isolateSameProxyKeepAlive: boolean;
   maxWarmDesktopViews?: number;
   idleReclaimMins?: number;
@@ -713,12 +715,12 @@ export interface GroupChatMessage {
     awaitDispatch?: boolean;
     hasDispatch?: boolean;
     summaryOf?: string;
-    /** 问出去或答的时候断线了，在等网络恢复 */
+    /** 断线了在等网络恢复，或者对方说太频繁在等过一会儿 */
     waitingLinkMs?: number;
     /** 这句是替谁答的 */
     standInFor?: string;
     /** 没答成的原因 */
-    failKind?: "offline" | "login" | "quota" | "blocked";
+    failKind?: "offline" | "login" | "quota" | "throttled" | "blocked";
     /** 分段接力里的第几段，从 0 数 */
     relayStep?: number;
   };
@@ -741,7 +743,7 @@ export interface RelayRun {
     error?: string;
   }[];
   state: "running" | "stopping" | "paused" | "done";
-  pause?: "by_user" | "quota_out" | "nobody_left" | "offline" | "blocked" | "keeps_failing" | "app_closed";
+  pause?: "by_user" | "quota_out" | "nobody_left" | "offline" | "throttled" | "blocked" | "keeps_failing" | "app_closed";
   createdAtMs: number;
 }
 
@@ -836,6 +838,24 @@ export interface AccountPageError {
   message: string;
 }
 
+/** 一桌：别的设备上的号，这台没登录或者没对上 */
+export type ChatSyncOther = { key: AccountKey; name: string; device: string };
+
+/** 一桌：电脑和手机同步聊天的情况 */
+export type ChatSyncView = {
+  linked: boolean;
+  url: string;
+  state: "connecting" | "ok" | "offline" | string;
+  error: string | null;
+  lastOkMs: number;
+  devices: { id: string; name: string; platform: string; current: boolean }[];
+  others: ChatSyncOther[];
+  busy: { device: string; groupId?: string; account?: AccountKey; name: string; waiting: boolean }[];
+  pending: number;
+  clockOffSecs: number;
+  maxFileBytes: number;
+};
+
 export interface ManagerSnapshot {
   stateVersion?: number;
   platform: string;
@@ -849,6 +869,7 @@ export interface ManagerSnapshot {
   pendingCleanup: AccountKey[];
   conflicts: ConflictItem[];
   linkIssues?: LinkIssue[];
+  chatSync?: ChatSyncView;
   notice: string | null;
   modalActive: boolean;
   settings: AppSettings;

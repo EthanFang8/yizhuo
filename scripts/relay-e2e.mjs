@@ -15,6 +15,8 @@ const refused = []; // 额度用完被退回来的
 const left = { a: 2, b: 99, c: 99 };
 let slow = 500;
 let cutNext = false;
+let tooOften = 0; // 接下来几次回「太频繁」
+let knocks = 0;
 let api;
 const partOf = (text) => Number(text.match(/这次只做第 (\d+) 段/)?.[1] ?? 0);
 const startApi = () =>
@@ -27,6 +29,12 @@ const startApi = () =>
         const body = JSON.parse(raw);
         const text = JSON.stringify(body.messages ?? []);
         const part = partOf(text);
+        knocks++;
+        if (tooOften > 0) {
+          tooOften--;
+          res.writeHead(429, { "content-type": "application/json" });
+          return res.end(JSON.stringify({ error: { message: "Too Many Requests, please slow down", code: "rate_limit_exceeded" } }));
+        }
         if (left[body.model] <= 0) {
           refused.push(body.model);
           res.writeHead(429, { "content-type": "application/json" });
@@ -94,6 +102,7 @@ try {
   check(parts() === "1a,2a,3b,4b,5b", `一号做 1、2，二号从第 3 段接，没有一段重做（${parts()}）`);
   const third = asked.find((x) => x.part === 3).text;
   check(third.includes("第 1 段（一号）") && third.includes("总要求在前面") && third.includes("主角短头发") && third.includes("地铁"), "接手的号拿到了要求、整份清单和做到哪了");
+  check(await ui.js(`document.querySelector(".lite-relay-track i").offsetWidth > 100`), "进度条画出来了");
   check((await ui.text(".lite-relay-head")).includes("5 段都做好了"), `做完了写清楚：${await ui.text(".lite-relay-head")}`);
   check((await ui.js(`[...document.querySelectorAll(".lite-relay-step .lite-relay-by")].map((e) => e.textContent).join()`)) === "一号,一号,二号,二号,二号", "列表里看得到每段谁做的");
   await ui.shot("relay-3-done");
@@ -166,7 +175,31 @@ try {
   console.log("提示：", (await group()).messages.at(-1).error);
   await ui.shot("relay-8-unsure");
 
-  // 6. 开关
+  // 6. 对方说太频繁：不报错、不换人，等一会儿自动再问
+  asked.length = 0;
+  knocks = 0;
+  tooOften = 1;
+  await type(ui, INPUT, "@一号 在吗");
+  await ui.click("#group-send-btn");
+  await until(async () => (await group()).messages.at(-1).task?.failKind === "throttled" && (await group()).messages.at(-1).task?.waitingLinkMs, "在等一会儿", 60);
+  await until(async () => (await ui.text(".wx-desktop")).includes("一号 说太频繁了，过一会儿自动再问"), "消息上写清楚在等什么", 15);
+  check(!((await state()).linkIssues ?? []).length, "没有当成被平台限制");
+  await ui.shot("relay-9-too-often");
+  await sleep(6000);
+  check(knocks === 1, `等的时候没有接着去问（${knocks}）`);
+  await until(async () => (await group()).messages.at(-1).status === "done", "过一会儿自动答上", 60);
+  check(asked.length === 1 && asked[0].model === "a", "还是原来那个答的，只答了一遍");
+
+  // 7. 接力碰上太频繁：等一等，还是同一个号接着做
+  tooOften = 1;
+  await start("一\n二");
+  await ui.click("#lite-relay-start");
+  await until(async () => (await run())?.state === "done", "等过以后做完", 90);
+  check(parts() === "1a,2a", `没有因为太频繁换号（${parts()}）`);
+  await ui.click('[data-lite-do="relay-close"]');
+  await until(async () => !(await run()), "收起来");
+
+  // 8. 开关
   check((await state()).settings.quotaStandIn === true, "额度顶替默认开着");
   await ui.invoke("set_quota_stand_in", { enabled: false });
   check((await state()).settings.quotaStandIn === false, "可以关掉");

@@ -5,72 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <link rel="icon" type="image/svg+xml" href="/logos/app-logo.svg" />
     <title>一桌</title>
-    <style>
-      html, body {
-        margin: 0;
-        padding: 0;
-        min-height: 100%;
-        background: #f5f7fb;
-        color: #0f172a;
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      }
-      @media (prefers-color-scheme: dark) {
-        html, body {
-          background: #11151d;
-          color: #e6ecf5;
-        }
-      }
-      .maam-boot-shell {
-        min-height: 100vh;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        gap: 12px;
-        padding: 24px;
-        box-sizing: border-box;
-        text-align: center;
-      }
-      .maam-boot-spinner {
-        width: 28px;
-        height: 28px;
-        border-radius: 999px;
-        border: 3px solid rgba(59, 130, 246, 0.25);
-        border-top-color: #3b82f6;
-        animation: maamSpin 0.8s linear infinite;
-      }
-      @keyframes maamSpin {
-        to { transform: rotate(360deg); }
-      }
-      .maam-boot-err {
-        max-width: 480px;
-        width: 100%;
-        background: rgba(239, 68, 68, 0.08);
-        border: 1px solid rgba(239, 68, 68, 0.35);
-        border-radius: 12px;
-        padding: 16px;
-        text-align: left;
-        font-size: 13px;
-        line-height: 1.5;
-      }
-      .maam-boot-btn {
-        margin-top: 12px;
-        padding: 8px 16px;
-        border: none;
-        border-radius: 8px;
-        background: #3b82f6;
-        color: #fff;
-        font-size: 13px;
-        font-weight: 600;
-        cursor: pointer;
-      }
-    </style>
+    <link rel="stylesheet" href="/boot.css" />
   </head>
   <body>
     <div id="app">
       <div id="maam-boot-shell" class="maam-boot-shell">
         <div class="maam-boot-spinner" aria-hidden="true"></div>
-        <div style="font-size:13px;opacity:0.75;">正在加载一桌… / Loading…</div>
+        <div class="maam-boot-text">正在加载一桌… / Loading…</div>
       </div>
     </div>
     <script>

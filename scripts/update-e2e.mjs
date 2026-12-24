@@ -15,7 +15,8 @@ const updatesDir = join(process.env.LOCALAPPDATA, "com.ethanfang.yizhuo", "updat
 const shotDir = process.env.SHOT_DIR;
 const PORT = 9333;
 
-let mode = "down"; // down：连得上但查不到；bad：校验值不对；good：正常
+const fromOld = Boolean(process.env.FROM_OLD); // 现在装的是上一个公开版，界面不一样，只走正常更新
+let mode = fromOld ? "good" : "down"; // down：连得上但查不到；bad：校验值不对；good：正常
 const hits = [];
 const server = createServer({ cert: readFileSync(certPath), key: readFileSync(keyPath) }, (req, res) => {
   hits.push(`${mode} ${req.url}`);
@@ -101,7 +102,33 @@ async function connect() {
 }
 
 let failed = null;
+async function finish() {
+  ps("Get-Process yizhuo -ErrorAction SilentlyContinue | Stop-Process -Force; exit 0");
+  ps(`Remove-Item -Path '${POLICY}' -Recurse -Force`);
+  server.closeAllConnections();
+  server.close();
+  process.exit(failed ? 1 : 0);
+}
 try {
+  if (fromOld) {
+    start();
+    let ui = await connect();
+    await until(async () => (await ui.js(`(()=>{const e=document.querySelector(".lite-update-pill");return (e?.textContent??"")+(e?.title??"")})()`)).includes(manifest.version), "上一版里的新版提示");
+    await ui.click(".lite-update-pill");
+    check((await until(() => ui.text(".update-notes"), "更新窗口")).length > 5, "上一版的更新窗口里写了改了什么");
+    await ui.shot("0-old-dialog");
+    const pidBefore = pids().join();
+    await ui.click("#update-install-btn");
+    ui.close();
+    await until(() => { const now = pids().join(); return now && now !== pidBefore; }, "装好后自己重开", 150);
+    ui = await connect();
+    await until(() => ui.js(`Boolean(document.querySelector(".lite-rail #settings-btn"))`), "自己重开后是新界面");
+    await sleep(3000);
+    check(ps(`(${INSTALLED}).DisplayVersion -join ','`) === manifest.version, `从上一版点更新，装上了 ${manifest.version}，自己重开，新界面正常`);
+    await ui.shot("0-old-updated");
+    ui.close();
+    await finish();
+  }
   // 1. 查不到更新时不打扰
   start();
   let ui = await connect();
@@ -136,7 +163,7 @@ try {
   await ui.click('[data-settings-tab="network"]');
   await ui.shot("1-settings");
   await ui.click("#about-check-update-btn");
-  await until(async () => (await ui.text(".lite-update-pill")).includes(manifest.version), "右上角的新版提示");
+  await until(() => ui.js(`document.querySelector(".lite-rail .lite-update-pill")?.title.includes(${JSON.stringify(manifest.version)})`), "左边窄栏的新版提示");
   await ui.shot("2-found");
   await ui.click("#about-open-update-btn");
   check((await ui.text(".update-notes")).length > 5, "窗口里写了改了什么");
@@ -181,8 +208,4 @@ try {
   console.log(await fetch(`http://127.0.0.1:${PORT}/json`).then((r) => r.text()).catch(String));
   console.log(ps("(Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\").CommandLine | Select-Object -First 3"));
 }
-ps("Get-Process yizhuo -ErrorAction SilentlyContinue | Stop-Process -Force");
-ps(`Remove-Item -Path '${POLICY}' -Recurse -Force`);
-server.closeAllConnections();
-server.close();
-process.exit(failed ? 1 : 0);
+await finish();

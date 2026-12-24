@@ -79,6 +79,18 @@ jobs:
           node scripts/upgrade-e2e.mjs before $app
           if ($LASTEXITCODE) { exit 1 }
           Write-Output "::notice title=upgrade from::$($rel.tag_name), data files: $((Get-ChildItem $data -File | ForEach-Object Name) -join ', ')"
+      # 用户就是这么更新的：在上一个公开版里点「有新版」，装上这次要发的安装包
+      - name: Update the last published version from inside the app
+        shell: pwsh
+        timeout-minutes: 8
+        env:
+          SHOT_DIR: shots
+          FROM_OLD: 1
+        run: |
+          if (-not (Test-Path old)) { exit 0 }
+          New-Item -ItemType Directory shots -Force | Out-Null
+          ./scripts/fake-github.ps1 (Get-ChildItem out/*-setup.exe | Select-Object -First 1).FullName out/latest.json
+          exit $LASTEXITCODE
       - name: Install and start it once
         shell: pwsh
         run: |
@@ -158,6 +170,13 @@ jobs:
         env:
           SHOT_DIR: shots
         run: node scripts/groups-e2e.mjs "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
+      # 新界面：窄栏、成员页、右键菜单、引用、转发、免打扰、几条新消息、多图合成一张卡
+      - name: New layout
+        shell: pwsh
+        timeout-minutes: 12
+        env:
+          SHOT_DIR: shots
+        run: node scripts/look-e2e.mjs "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
       # 分段接力、额度用完换人、断线后自动补答
       - name: Relay and reconnect
         shell: pwsh
@@ -165,6 +184,16 @@ jobs:
         env:
           SHOT_DIR: shots
         run: node scripts/relay-e2e.mjs "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
+      # 连上本机起的中转，和一台「手机」互相同步；不碰谁的 Cloudflare
+      - name: Sync with a phone
+        shell: pwsh
+        timeout-minutes: 12
+        env:
+          SHOT_DIR: shots
+        run: |
+          node relay/test.mjs
+          if ($LASTEXITCODE) { exit 1 }
+          node scripts/sync-e2e.mjs "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
       # 同一个安装包换成 99.0.0 的版本号当「新版」，在软件里点一次更新
       - name: Pack a pretend newer version
         shell: pwsh
@@ -183,26 +212,8 @@ jobs:
         env:
           SHOT_DIR: shots
         run: |
-          $ssl = "C:/Program Files/Git/usr/bin/openssl.exe"
-          Set-Content next/leaf.ext "subjectAltName=DNS:github.com,DNS:api.github.com`nbasicConstraints=critical,CA:FALSE`nextendedKeyUsage=serverAuth"
-          & $ssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=yizhuo update test" -addext "basicConstraints=critical,CA:TRUE" -keyout next/ca.key -out next/ca.pem 2>$null
-          & $ssl req -newkey rsa:2048 -nodes -subj "/CN=github.com" -keyout next/leaf.key -out next/leaf.csr 2>$null
-          & $ssl x509 -req -in next/leaf.csr -CA next/ca.pem -CAkey next/ca.key -CAcreateserial -days 2 -extfile next/leaf.ext -out next/leaf.pem 2>$null
-          $ca = Import-Certificate -FilePath next/ca.pem -CertStoreLocation Cert:/LocalMachine/Root
-          $hosts = "$env:SystemRoot/System32/drivers/etc/hosts"
-          $saved = Get-Content $hosts -Raw
-          try {
-            Add-Content $hosts "`n127.0.0.1 github.com api.github.com"
-            Clear-DnsClientCache
-            $dir = Get-ChildItem "$env:LOCALAPPDATA","$env:ProgramFiles" -Directory | Where-Object { Test-Path (Join-Path $_.FullName "yizhuo.exe") } | Select-Object -First 1
-            node scripts/update-e2e.mjs (Join-Path $dir.FullName "yizhuo.exe") next/yizhuo_99.0.0_x64-setup.exe next/latest.json next/leaf.pem next/leaf.key
-            $code = $LASTEXITCODE
-          } finally {
-            Set-Content $hosts $saved
-            Remove-Item $ca.PSPath
-            Clear-DnsClientCache
-          }
-          exit $code
+          ./scripts/fake-github.ps1 next/yizhuo_99.0.0_x64-setup.exe next/latest.json
+          exit $LASTEXITCODE
       - uses: actions/upload-artifact@v7
         if: always()
         with:

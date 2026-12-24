@@ -2,6 +2,7 @@
 mod browser_bridge;
 #[cfg(desktop)]
 mod claude_code;
+mod chat_link;
 mod desktop_tools;
 mod doc_extract;
 mod extensions;
@@ -13,6 +14,7 @@ mod group_transport;
 mod im_channel;
 #[cfg(desktop)]
 mod mcp_bridge;
+mod muse_pace;
 mod note_agent;
 mod observability;
 mod platform;
@@ -1902,6 +1904,20 @@ async fn set_ai_note_access(
 }
 
 #[tauri::command]
+async fn set_chat_muted(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  chat_id: String,
+  muted: bool,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以改这个设置".to_string());
+  }
+  mgr.set_chat_muted(&app, chat_id, muted).await
+}
+
+#[tauri::command]
 async fn set_quota_stand_in(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -2636,6 +2652,69 @@ async fn pull_lan_sync_share(
 }
 
 #[tauri::command]
+async fn chat_sync_start(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  url: String,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("只能在一桌的主窗口里操作".to_string());
+  }
+  mgr.chat_sync_start(Some(app), &url).await
+}
+
+#[tauri::command]
+async fn chat_sync_join(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  code: String,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("只能在一桌的主窗口里操作".to_string());
+  }
+  mgr.chat_sync_join(Some(app), &code).await
+}
+
+/// 连接码和它的二维码。拿到的人能看到全部聊天，只给主窗口
+#[tauri::command]
+async fn chat_sync_code(
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+) -> Result<(String, String), String> {
+  if webview.label() != "manager" {
+    return Err("只能在一桌的主窗口里操作".to_string());
+  }
+  mgr.chat_sync_code()
+}
+
+#[tauri::command]
+async fn chat_sync_leave(
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  everywhere: bool,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("只能在一桌的主窗口里操作".to_string());
+  }
+  mgr.chat_sync_leave(everywhere).await
+}
+
+#[tauri::command]
+async fn chat_sync_match(
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  theirs: storage::AccountKey,
+  mine: storage::AccountKey,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("只能在一桌的主窗口里操作".to_string());
+  }
+  mgr.chat_sync_match(theirs, mine).await
+}
+
+#[tauri::command]
 async fn scan_sync_qr_code(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -3148,6 +3227,12 @@ async fn save_media_url_to_downloads(
     .save_media_url_to_downloads(&app, url, suggested_name, mime_type, provider_id, account_uuid)
     .await
 }
+
+// 红黄绿三个按钮放在左边窄栏的正中，不碰到聊天列表
+#[cfg(target_os = "macos")]
+const MAC_LIGHTS_X: f64 = 17.0;
+#[cfg(target_os = "macos")]
+const MAC_LIGHTS_Y: f64 = 36.0;
 
 #[cfg(desktop)]
 const DEFAULT_DESKTOP_WINDOW_WIDTH: f64 = 1360.0;
@@ -4138,8 +4223,8 @@ pub fn run() {
         #[cfg(target_os = "macos")]
         platform::position_macos_traffic_lights(
           &main_window,
-          28.0 * initial_zoom,
-          39.0 * initial_zoom,
+          MAC_LIGHTS_X * initial_zoom,
+          MAC_LIGHTS_Y * initial_zoom,
         );
 
         #[cfg(windows)]
@@ -4349,7 +4434,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             if let Some(win) = app_for_resize.get_window("main") {
               let z = mgr_for_resize.ui_zoom_factor();
-              platform::position_macos_traffic_lights(&win, 28.0 * z, 39.0 * z);
+              platform::position_macos_traffic_lights(&win, MAC_LIGHTS_X * z, MAC_LIGHTS_Y * z);
             }
             let seq = resize_seq.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
             let seq_ref = Arc::clone(&resize_seq);
@@ -4379,7 +4464,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             if let Some(win) = app_for_resize.get_window("main") {
               let z = mgr_for_resize.ui_zoom_factor();
-              platform::position_macos_traffic_lights(&win, 28.0 * z, 39.0 * z);
+              platform::position_macos_traffic_lights(&win, MAC_LIGHTS_X * z, MAC_LIGHTS_Y * z);
             }
             if *focused {
               let app_inner = app_for_resize.clone();
@@ -4563,6 +4648,7 @@ pub fn run() {
       export_note_markdown,
       set_ai_note_access,
       set_quota_stand_in,
+      set_chat_muted,
       check_links,
       start_group_relay,
       control_group_relay,
@@ -4640,6 +4726,11 @@ pub fn run() {
       stop_lan_sync_share,
       pull_lan_sync_share,
       scan_sync_qr_code,
+      chat_sync_start,
+      chat_sync_join,
+      chat_sync_code,
+      chat_sync_leave,
+      chat_sync_match,
       test_webdav_sync,
       push_webdav_sync,
       pull_webdav_sync,

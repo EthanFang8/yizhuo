@@ -41,6 +41,7 @@ enum Verdict {
   QuotaOut,
   NeedsLogin,
   Offline,
+  Throttled,
   Blocked,
   Stopped,
   /// 这段没做出来，可以放心重做
@@ -464,9 +465,14 @@ impl SessionManager {
           skip.insert(key.clone());
           (RelayStepState::Todo, None)
         }
-        Verdict::Offline => {
-          pause = Some(RelayPause::Offline);
-          (RelayStepState::Making, None)
+        // 说太频繁的已经等过几次了：停在这一段，不换号
+        Verdict::Offline | Verdict::Throttled => {
+          pause = Some(if verdict == Verdict::Offline { RelayPause::Offline } else { RelayPause::Throttled });
+          // 问出去过的，回来先把成品要回来；根本没问出去的，直接重新做
+          let sent = self.step_message(group_id, &msg_id).await.is_some_and(|m| {
+            !m.content.trim().is_empty() || !m.media.is_empty() || m.task.is_some_and(|t| t.submission_unconfirmed)
+          });
+          (if sent { RelayStepState::Making } else { RelayStepState::Todo }, None)
         }
         Verdict::Blocked => {
           pause = Some(RelayPause::Blocked);
@@ -643,6 +649,7 @@ impl SessionManager {
           }
           return match classify(&error) {
             Some(FailKind::Offline) => Verdict::Offline,
+            Some(FailKind::Throttled) => Verdict::Throttled,
             Some(FailKind::Blocked) => Verdict::Blocked,
             _ if [link_health::ERR_TOO_LONG, link_health::ERR_UNSTABLE].contains(&error.as_str()) => Verdict::Offline,
             _ => Verdict::Failed(error),

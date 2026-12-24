@@ -244,7 +244,7 @@ try {
   await ui.click('[data-lite-grok-login="direct"]');
   await sleep(6000);
   if (!nonce) {
-    const page = await until(async () => { const u = await direct(); return u.startsWith(AUTH) && u; }, "冒充的登录网址", 40);
+    const page = await until(async () => { const u = await direct(); return u.startsWith(AUTH) && !u.endsWith("...") && u; }, "冒充的登录网址", 40);
     console.log("浏览器没自己打开，由脚本打开：", (await fetch(page)).status);
   }
   await modalText(ui, "可以用了", 60);

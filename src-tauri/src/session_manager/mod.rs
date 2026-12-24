@@ -53,7 +53,11 @@ const LEFT_PANE_WIDTH: f64 = 340.0;
 #[cfg_attr(not(desktop), allow(dead_code))]
 const DESKTOP_WEBVIEW_TOP_OFFSET: f64 = 130.0;
 #[cfg(desktop)]
-const DESKTOP_RIGHT_DRAWER_WIDTH: f64 = 258.0;
+// 和 lite-look.css 里右边栏的宽度一样
+const DESKTOP_RIGHT_DRAWER_WIDTH: f64 = 278.0;
+/// 聊天区比这个窄，右边栏就不展开。和 main.ts 里的 LITE_DRAWER_ROOM 一样
+#[cfg(desktop)]
+const DRAWER_ROOM: f64 = 620.0;
 #[cfg(desktop)]
 const GROUP_MAX_CONCURRENT_WORKERS: usize = 6;
 #[cfg(desktop)]
@@ -87,8 +91,12 @@ mod webview_scripts;
 use webview_scripts::*;
 
 mod accounts_proxy;
+mod approval_watch;
 mod auth_providers;
 mod bridges_im;
+mod chat_mute;
+mod chat_sync;
+mod chat_wire;
 mod cloud_sync;
 mod direct_chat;
 #[cfg(has_local_extensions)]
@@ -133,6 +141,7 @@ pub struct DesktopWebviewRectSpec {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ManagerSnapshot {
+  pub chat_sync: chat_sync::ChatSyncView,
   #[serde(default)]
   pub state_version: u64,
   pub platform: &'static str,
@@ -471,18 +480,22 @@ impl InnerState {
   }
 
   pub(crate) fn persist(&mut self) -> Result<(), String> {
+    self.sync_wake.notify_one();
     self.storage.save(&mut self.store, MessageWrites::All)
   }
 
   pub(crate) fn persist_metadata(&mut self) -> Result<(), String> {
+    self.sync_wake.notify_one();
     self.storage.save(&mut self.store, MessageWrites::Unchanged)
   }
 
   fn persist_message(&mut self, id: &str) -> Result<(), String> {
+    self.sync_wake.notify_one();
     self.storage.save(&mut self.store, MessageWrites::Only(id))
   }
 
   fn persist_or_notify(&mut self, changes: MessageWrites<'_>) {
+    self.sync_wake.notify_one();
     if let Err(error) = self.storage.save(&mut self.store, changes) {
       self.notice = Some(error);
     }
@@ -566,6 +579,9 @@ pub(crate) struct InnerState {
   self_hosted_sync_status: crate::self_hosted_sync::SelfHostedSyncStatus,
   pub(crate) remote_hosts: HashMap<String, crate::storage::RemoteHostPresence>,
   last_direct_stream_push_ms: HashMap<String, u64>,
+  /// 一桌：聊天存过一次就叫醒同步
+  sync_wake: Arc<tokio::sync::Notify>,
+  chat_sync: chat_sync::ChatSyncView,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1186,6 +1202,7 @@ pub struct SessionManager {
   link_kick: tokio::sync::Notify,
   look_back_seen: std::sync::Mutex<HashMap<String, String>>,
   relay_runners: std::sync::Mutex<HashSet<String>>,
+  chat_sync: chat_sync::ChatSync,
   pub(crate) inner: Mutex<InnerState>,
 }
 
@@ -1311,6 +1328,9 @@ impl SessionManager {
     #[cfg(desktop)]
     let im_channels = crate::im_channel::ImChannelRuntime::new();
     let self_hosted_rt = crate::self_hosted_sync::SelfHostedRealtimeRuntime::new();
+    let chat_sync = chat_sync::ChatSync::new(&app_data_dir);
+    let sync_wake = Arc::clone(&chat_sync.wake);
+    let sync_view = chat_sync.first_view();
 
     Self {
       current_seq: Arc::new(AtomicU64::new(1)),
@@ -1376,6 +1396,7 @@ impl SessionManager {
       link_kick: tokio::sync::Notify::new(),
       look_back_seen: std::sync::Mutex::new(HashMap::new()),
       relay_runners: std::sync::Mutex::new(HashSet::new()),
+      chat_sync,
       inner: Mutex::new(InnerState {
         storage: loaded.storage,
         app_data_dir,
@@ -1439,6 +1460,8 @@ impl SessionManager {
         self_hosted_sync_status: Default::default(),
         remote_hosts: HashMap::new(),
         last_direct_stream_push_ms: HashMap::new(),
+        sync_wake,
+        chat_sync: sync_view,
       }),
     }
   }
@@ -1506,7 +1529,7 @@ impl SessionManager {
       max_rounds: MAX_PROTOCOL_AUTO_APPROVALS,
       pick_decision: &pick_muse_auto_approve_decision,
     };
-    let res = Box::pin(crate::protocol_muse::send_and_stream_reply_with_auto_approve(
+    let res = crate::muse_pace::urgent(Box::pin(crate::protocol_muse::send_and_stream_reply_with_auto_approve(
       proxy_url,
       cookie_header,
       prompt,
@@ -1514,7 +1537,7 @@ impl SessionManager {
       progress_tx,
       Some(&muse_auto),
       checkpoint,
-    ))
+    )))
     .await;
     drop(_in_flight_guard);
     let mut locked = self.inner.lock().await;
@@ -1549,7 +1572,7 @@ impl SessionManager {
       max_rounds: MAX_PROTOCOL_AUTO_APPROVALS,
       pick_decision: &pick_muse_auto_approve_decision,
     };
-    let res = Box::pin(crate::protocol_muse::send_side_chat_stream_reply(
+    let res = crate::muse_pace::urgent(Box::pin(crate::protocol_muse::send_side_chat_stream_reply(
       &key.uuid,
       title,
       proxy_url,
@@ -1559,7 +1582,7 @@ impl SessionManager {
       progress_tx,
       Some(&muse_auto),
       checkpoint,
-    ))
+    )))
     .await;
     drop(_in_flight_guard);
     let mut locked = self.inner.lock().await;
@@ -1643,7 +1666,7 @@ impl SessionManager {
       max_rounds: MAX_PROTOCOL_AUTO_APPROVALS,
       pick_decision: &pick_muse_auto_approve_decision,
     };
-    let res = Box::pin(crate::protocol_muse::resolve_approval_and_resume_in_session_with_auto_approve(
+    let res = crate::muse_pace::urgent(Box::pin(crate::protocol_muse::resolve_approval_and_resume_in_session_with_auto_approve(
       proxy_url,
       cookie_header,
       session_id,
@@ -1654,7 +1677,7 @@ impl SessionManager {
       None,
       progress_tx,
       allow_inline_auto.then_some(&muse_auto),
-    ))
+    )))
     .await;
     drop(_in_flight_guard);
     let mut locked = self.inner.lock().await;
@@ -1673,11 +1696,8 @@ impl SessionManager {
         Arc::new(std::sync::Mutex::new(HashMap::new()));
       let msg_auto_counts: Arc<std::sync::Mutex<HashMap<String, usize>>> =
         Arc::new(std::sync::Mutex::new(HashMap::new()));
-      let mut idle_empty_polls: u32 = 0;
-      let mut last_target_sig: Vec<AccountKey> = Vec::new();
-      let mut last_cold_muse_sweep: Option<std::time::Instant> = None;
-      let mut cold_backoff: HashMap<AccountKey, (u32, std::time::Instant)> = HashMap::new();
-      let mut cold_cursor: usize = 0;
+      let mut idle_rounds: u32 = 0;
+      let mut checks = approval_watch::ApprovalChecks::default();
       loop {
         if !mgr.auto_approve.load(Ordering::SeqCst) {
           if let Ok(mut g) = triggered_waiting.lock() {
@@ -1686,11 +1706,8 @@ impl SessionManager {
           if let Ok(mut c) = msg_auto_counts.lock() {
             c.clear();
           }
-          idle_empty_polls = 0;
-          last_target_sig.clear();
-          last_cold_muse_sweep = None;
-          cold_backoff.clear();
-          cold_cursor = 0;
+          idle_rounds = 0;
+          checks = approval_watch::ApprovalChecks::default();
           tokio::time::sleep(std::time::Duration::from_secs(2)).await;
           continue;
         }
@@ -1705,19 +1722,13 @@ impl SessionManager {
             c.clear();
           }
         }
+        #[cfg(desktop)]
+        let working_pages = mgr.working_muse_pages(&app).await;
+        #[cfg(not(desktop))]
+        let working_pages: Vec<AccountKey> = Vec::new();
         let now = now_ms();
-        let (
-          targets,
-          cold_targets_set,
-          pending_group_approvals,
-          pending_direct_approvals,
-          resolving_muse_accounts,
-          target_sig,
-          has_hot_muse_activity,
-        ) = {
+        let (targets, pending_group_approvals, pending_direct_approvals, has_hot_muse_activity) = {
           let locked = mgr.inner.lock().await;
-          let mut seen = HashSet::new();
-          let mut out: Vec<(AccountKey, Option<Url>)> = Vec::new();
           let mut group_ap: Vec<(String, String, String, String)> = Vec::new();
           let mut direct_ap: Vec<(ProviderId, String, String, String, String)> = Vec::new();
           let mut resolving_muse: HashSet<AccountKey> = mgr
@@ -1726,57 +1737,16 @@ impl SessionManager {
             .map(|g| g.keys().cloned().collect())
             .unwrap_or_default();
 
-          let mut push_muse_target = |key: &AccountKey, require_webview: bool| {
-            let base = base_account_key(key);
-            if !base.provider_id.is_muse() || !seen.insert(base.clone()) {
-              return;
-            }
-            #[cfg(desktop)]
-            if require_webview && !locked.warm_pool.contains_key(&base) {
-              return;
-            }
-            if let Some(acc) = locked.store.accounts.iter().find(|a| {
-              a.provider_id == base.provider_id
-                && a.uuid == base.uuid
-                && a.auth_state == AuthState::Authenticated
-            }) {
-              if require_webview && acc.lightweight_chat {
-                return;
-              }
-              if let Ok(proxy) = Self::resolve_account_effective_proxy(&locked.store, acc) {
-                out.push((base, proxy));
-              }
-            }
-          };
-
-          if let Some(ref slot) = locked.active_slot {
-            #[cfg(mobile)]
-            let webview_open = slot.view_instance_id > 0;
-            #[cfg(desktop)]
-            let webview_open = true;
-            if webview_open {
-              push_muse_target(&slot.account_key, false);
-            }
+          let answering = !resolving_muse.is_empty();
+          // 只看有动静的号：刚答完的，网页里正在干活的。闲着的号一个都不去连
+          let mut signs = mgr.fresh_muse_turns_locked(&locked, now);
+          for key in working_pages {
+            signs.entry(key).or_default().working = true;
           }
           #[cfg(desktop)]
-          for (extra_key, _, _, _, _, _) in &locked.desktop_extra_webviews {
-            push_muse_target(extra_key, false);
-          }
-          #[cfg(desktop)]
-          for (k, entry) in &locked.warm_pool {
-            if entry.alive_flag.load(Ordering::SeqCst)
-              && !entry.suspended.load(Ordering::SeqCst)
-            {
-              push_muse_target(k, false);
-            }
-          }
-          #[cfg(desktop)]
-          for k in locked.in_flight_group_members.keys() {
-            push_muse_target(k, true);
-          }
-          for (k, ts) in &locked.recent_muse_activity_ms {
-            if now.saturating_sub(*ts) <= 300_000 {
-              push_muse_target(k, false);
+          for key in locked.in_flight_group_members.keys().map(base_account_key) {
+            if key.provider_id.is_muse() && locked.warm_pool.contains_key(&key) {
+              signs.entry(key).or_default().working = true;
             }
           }
           let can_trigger_msg = |mid: &str, aid: &str| -> bool {
@@ -1850,90 +1820,26 @@ impl SessionManager {
               }
             }
           }
-          drop(push_muse_target);
-          let mut target_sig: Vec<AccountKey> = out.iter().map(|(k, _)| k.clone()).collect();
-          target_sig.sort_by(|a, b| {
-            a.provider_id
-              .as_str()
-              .cmp(b.provider_id.as_str())
-              .then_with(|| a.uuid.cmp(&b.uuid))
-          });
-          let mut cold_targets_set: HashSet<AccountKey> = HashSet::new();
-          let cold_interval = if cfg!(desktop) && !mgr.main_window_focused.load(Ordering::SeqCst) {
-            std::time::Duration::from_secs(180)
-          } else {
-            std::time::Duration::from_secs(60)
-          };
-          let cold_due = last_cold_muse_sweep
-            .map(|ts| ts.elapsed() >= cold_interval)
-            .unwrap_or(true);
-          if cold_due {
-            last_cold_muse_sweep = Some(std::time::Instant::now());
-            let now_inst = std::time::Instant::now();
-            let mut eligible_cold: Vec<(AccountKey, Option<Url>)> = Vec::new();
-            for acc in &locked.store.accounts {
-              if acc.provider_id.is_muse() && acc.auth_state == AuthState::Authenticated {
-                let k = AccountKey {
-                  provider_id: acc.provider_id.clone(),
-                  uuid: acc.uuid.clone(),
-                };
-                if seen.contains(&k) {
-                  continue;
-                }
-                if cold_backoff
-                  .get(&k)
-                  .is_some_and(|(_, retry_at)| *retry_at > now_inst)
-                {
-                  continue;
-                }
-                if let Ok(proxy) = Self::resolve_account_effective_proxy(&locked.store, acc) {
-                  eligible_cold.push((k, proxy));
-                }
-              }
-            }
-            const MAX_COLD_SWEEP_BATCH: usize = 6;
-            let total_cold = eligible_cold.len();
-            if total_cold > 0 {
-              let start = cold_cursor % total_cold;
-              let take_n = total_cold.min(MAX_COLD_SWEEP_BATCH);
-              for i in 0..take_n {
-                let (k, proxy) = eligible_cold[(start + i) % total_cold].clone();
-                if seen.insert(k.clone()) {
-                  cold_targets_set.insert(k.clone());
-                  out.push((k, proxy));
-                }
-              }
-              cold_cursor = (start + take_n) % total_cold;
-            }
-          }
-          #[cfg(desktop)]
-          let has_in_flight_group_muse = locked
-            .in_flight_group_members
-            .keys()
-            .any(|k| k.provider_id.is_muse());
-          #[cfg(not(desktop))]
-          let has_in_flight_group_muse = false;
-          let has_hot_muse_activity = !group_ap.is_empty()
-            || !direct_ap.is_empty()
-            || locked
-              .recent_muse_activity_ms
-              .values()
-              .any(|ts| now.saturating_sub(*ts) <= 120_000)
-            || has_in_flight_group_muse;
-          (
-            out,
-            cold_targets_set,
-            group_ap,
-            direct_ap,
-            resolving_muse,
-            target_sig,
-            has_hot_muse_activity,
-          )
+          let hot = answering || !signs.is_empty() || !group_ap.is_empty() || !direct_ap.is_empty();
+          // 正在答的、正在处理审批的，自己那条连接会管
+          signs.retain(|key, _| !resolving_muse.contains(key));
+          // 同一个网络一轮只看一个，别让后台自己扎堆
+          let mut exits: HashSet<Option<Url>> = HashSet::new();
+          let targets: Vec<(AccountKey, Option<Url>)> = checks
+            .due(now, &signs)
+            .into_iter()
+            .filter_map(|key| {
+              let acc = locked.store.accounts.iter().find(|a| {
+                a.provider_id == key.provider_id && a.uuid == key.uuid && a.auth_state == AuthState::Authenticated
+              })?;
+              let proxy = Self::resolve_account_effective_proxy(&locked.store, acc).ok()?;
+              // 刚被说过太频繁、或者有人正在连：让一让，下一轮再看
+              let go = crate::muse_pace::quiet(proxy.as_ref()) && exits.insert(proxy.clone());
+              go.then_some((key, proxy))
+            })
+            .collect();
+          (targets, group_ap, direct_ap, hot)
         };
-        if target_sig != last_target_sig {
-          idle_empty_polls = 0;
-          last_target_sig = target_sig;
-        }
 
         for (gid, mid, aid, decision) in pending_group_approvals {
           let mgr_g = Arc::clone(&mgr);
@@ -1968,25 +1874,14 @@ impl SessionManager {
           });
         }
 
-        let targets: Vec<(AccountKey, Option<Url>)> = targets
-          .into_iter()
-          .filter(|(k, _)| !resolving_muse_accounts.contains(k))
-          .collect();
-        if targets.is_empty() {
-          tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-          continue;
-        }
-        let mut any_resolved = false;
         let mut any_has_more = false;
-        let mut active_approval_keys: Vec<AccountKey> = Vec::new();
         let sem = Arc::new(tokio::sync::Semaphore::new(4));
         let mut handles = Vec::with_capacity(targets.len());
         for (key, proxy_url) in targets {
           let Ok(permit) = sem.clone().acquire_owned().await else {
             break;
           };
-          let is_cold = cold_targets_set.contains(&key);
-          let timeout_secs = if is_cold { 15 } else { 38 };
+          checks.looked(&key, now);
           let mgr_item = Arc::clone(&mgr);
           let app_item = app.clone();
           handles.push(tauri::async_runtime::spawn(async move {
@@ -1996,93 +1891,55 @@ impl SessionManager {
               .await
               .unwrap_or_default();
             if cookie_header.trim().is_empty() {
-              return (key, is_cold, 0usize, false, true);
+              return (key, 0usize, false);
             }
             match tokio::time::timeout(
-              std::time::Duration::from_secs(timeout_secs),
-              crate::protocol_muse::poll_and_decide_pending_approvals(
+              std::time::Duration::from_secs(38),
+              crate::muse_pace::background(crate::protocol_muse::poll_and_decide_pending_approvals(
                 proxy_url.as_ref(),
                 &cookie_header,
                 pick_muse_auto_approve_decision,
-              ),
+              )),
             )
             .await
             {
-              Ok(Ok((count, has_more))) => (key, is_cold, count, has_more, false),
-              Ok(Err(_)) => {
-                mgr_item.invalidate_windows_protocol_cookie_cache(&base_account_key(&key));
-                (key, is_cold, 0usize, false, true)
+              Ok(Ok((count, has_more))) => (key, count, has_more),
+              Ok(Err(reason)) => {
+                if reason != crate::muse_pace::ERR_BUSY {
+                  mgr_item.invalidate_windows_protocol_cookie_cache(&base_account_key(&key));
+                }
+                (key, 0usize, false)
               }
-              Err(_) => (key, is_cold, 0usize, false, true),
+              Err(_) => (key, 0usize, false),
             }
           }));
         }
         for handle in handles {
-          if let Ok((key, is_cold, count, has_more, failed)) = handle.await {
-            let base_k = base_account_key(&key);
-            if failed {
-              if is_cold {
-                let next_fails = cold_backoff
-                  .get(&base_k)
-                  .map(|(f, _)| f.saturating_add(1))
-                  .unwrap_or(1);
-                let backoff_secs = match next_fails {
-                  1 => 60,
-                  2 => 180,
-                  3 => 600,
-                  _ => 1800,
-                };
-                cold_backoff.insert(
-                  base_k,
-                  (
-                    next_fails,
-                    std::time::Instant::now() + std::time::Duration::from_secs(backoff_secs),
-                  ),
-                );
-              }
-            } else {
-              cold_backoff.remove(&base_k);
-              if count > 0 || has_more {
-                if count > 0 {
-                  any_resolved = true;
-                }
-                if has_more {
-                  any_has_more = true;
-                }
-                active_approval_keys.push(base_k);
-              }
-            }
+          let Ok((key, count, has_more)) = handle.await else { continue };
+          if count > 0 || has_more {
+            // 同意了一个，后面多半还有
+            any_has_more |= has_more;
+            let turned = approval_watch::ApprovalChecks::turned_ms_for_next(now_ms(), has_more);
+            mgr.inner.lock().await.recent_muse_activity_ms.insert(base_account_key(&key), turned);
           }
         }
-        if !active_approval_keys.is_empty() {
-          let ts = now_ms();
-          let mut locked = mgr.inner.lock().await;
-          for k in active_approval_keys {
-            locked.recent_muse_activity_ms.insert(k, ts);
-          }
-          locked
-            .recent_muse_activity_ms
-            .retain(|_, t| ts.saturating_sub(*t) <= 300_000);
-        }
-        if any_has_more {
-          idle_empty_polls = 0;
-          tokio::time::sleep(std::time::Duration::from_millis(800)).await;
-        } else if any_resolved || has_hot_muse_activity {
-          idle_empty_polls = 0;
-          tokio::time::sleep(std::time::Duration::from_millis(3000)).await;
+        // 下面等的只是本机自己看一眼，不联网
+        let nap = if any_has_more {
+          800
+        } else if has_hot_muse_activity {
+          idle_rounds = 0;
+          3_000
+        } else if cfg!(desktop) && !mgr.main_window_focused.load(Ordering::SeqCst) {
+          30_000
         } else {
-          idle_empty_polls = idle_empty_polls.saturating_add(1);
-          if cfg!(desktop) && !mgr.main_window_focused.load(Ordering::SeqCst) {
-            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
-          } else {
-            let delay_ms = match idle_empty_polls {
-              1 => 5_000,
-              2 => 10_000,
-              _ => 15_000,
-            };
-            tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
+          idle_rounds = idle_rounds.saturating_add(1);
+          match idle_rounds {
+            1 => 5_000,
+            2 => 10_000,
+            _ => 15_000,
           }
-        }
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(nap)).await;
       }
     });
   }
@@ -2334,17 +2191,16 @@ impl SessionManager {
         }
         _ => false,
       };
+      let muted = Self::is_muted_locked(&locked, kind, provider_id.as_deref(), account_uuid.as_deref(), group_id.as_deref());
       (
-        settings.reply_notification_enabled,
-        settings.reply_sound_enabled,
+        settings.reply_notification_enabled && !muted,
+        settings.reply_sound_enabled && !muted,
         settings.notify_only_when_background,
         same_chat,
       )
     };
 
-    if !show_popup && !play_sound {
-      return;
-    }
+    // 不弹也不响时照样告诉界面，列表上才有红点
     if only_when_background
       && cfg!(desktop)
       && self.main_window_focused.load(Ordering::SeqCst)
@@ -2713,6 +2569,7 @@ impl SessionManager {
       proxy_pools: locked.store.proxy_pools.clone(),
       account_errors,
       link_issues: Self::link_issues_locked(locked),
+      chat_sync: locked.chat_sync.clone(),
       cue_browser_waiting_uuid: locked.cue_browser_waiting_uuid.clone(),
       hark_browser_waiting_uuid: locked.hark_browser_waiting_uuid.clone(),
       dot_browser_waiting_uuid: locked.dot_browser_waiting_uuid.clone(),
@@ -3269,6 +3126,7 @@ impl SessionManager {
     self.start_webview_auto_approve_watcher(app.clone());
     crate::extensions::start_pro_background_services(app.clone(), Arc::clone(self)).await;
     self.retry_pending_cleanups(app).await;
+    self.start_chat_sync(Some(app.clone()));
     {
       let webdav_cfg = {
         let locked = self.inner.lock().await;
@@ -4228,7 +4086,7 @@ impl SessionManager {
       .min(phys_size.height.saturating_sub(top_phys));
     let drawer_w = DESKTOP_RIGHT_DRAWER_WIDTH * zoom_x;
     let right_inset_logical = locked.desktop_right_inset * zoom_x;
-    let drawer_open = locked.desktop_drawer_open && (win_w - left_pane_w - right_inset_logical) >= 605.0;
+    let drawer_open = locked.desktop_drawer_open && (win_w - left_pane_w - right_inset_logical) >= DRAWER_ROOM;
     let drawer_phys = if drawer_open {
       ((drawer_w * scale).round().max(0.0) as u32)
         .min(phys_size.width.saturating_sub(left_phys).saturating_sub(right_inset_phys))

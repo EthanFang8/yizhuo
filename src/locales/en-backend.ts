@@ -1,6 +1,9 @@
 // 软件后端发来的提示的英文。{0}、{1} 是名字、编号或原因，按顺序对应。
 export const backendEnglish: Readonly<Record<string, string>> = {
   // 断线和分段接力
+  "Muse 说连得太频繁了（HTTP 429），过一两分钟再试": "Muse says it's getting too many connections (HTTP 429). Try again in a minute or two",
+  "Muse 说太频繁，要等 {0} 分钟。到时候再点重试": "Muse asks to wait {0} minutes. Press Retry after that",
+  "对方一直说太频繁，等了几次都没成。过几分钟再点重试": "It kept saying there were too many requests, even after waiting a few times. Press Retry in a few minutes",
   "断线太久，没有自动补答。还要的话点重试": "Offline for too long, so it wasn't answered automatically. Press Retry if you still want it",
   "网络一直不稳，补了几次都没成。网络好了再点重试": "The network kept dropping and several tries failed. Press Retry when it's stable",
   "答到一半断线了，上面是断线前的部分。点重试会重新问一遍，再耗一次额度": "The connection dropped midway. The part above is what arrived. Retry asks again and uses quota again",
@@ -17,6 +20,8 @@ export const backendEnglish: Readonly<Record<string, string>> = {
   "还在做，先停下来再收": "Still running. Stop it before closing",
   "没写出内容": "Nothing was written",
   "等了很久没等到第 {0} 段的成品": "Waited a long time, but part {0} never arrived",
+  // 免打扰
+  "找不到这个聊天": "That chat no longer exists",
   // 更新
   "更新包不是来自一桌的发布页，没有下载": "The update isn't from Yizhuo's release page, so it wasn't downloaded",
   "创建网络客户端失败: {0}": "Couldn't start a network connection: {0}",
@@ -296,4 +301,28 @@ export const backendEnglish: Readonly<Record<string, string>> = {
   "这个账号登录过期了，请重新登录": "This account signed out. Please sign in again",
   "Google 不让在这里直接登录，请改用邮箱或手机号登录": "Google doesn't allow signing in here. Please use an email or phone number",
   "Google 不让在这里直接登录，已帮你在浏览器里打开。也可以改用邮箱或手机号登录": "Google doesn't allow signing in here, so it was opened in your browser. You can also use an email or phone number",
+  "连不上中转，联网后会自动接着同步": "Can't reach the relay. Syncing resumes when you're back online",
+  "这个中转已经有人在用了。每个人要用自己的中转": "This relay is already in use by someone else. Everyone needs their own",
+  "中转里没有你的聊天，可能已经清空了。请在电脑上重新点「连手机」": "Your chats aren't on this relay. It may have been cleared. Open \"Link phone\" on your computer again",
+  "中转今天的免费额度用完了，明天会自动接着同步": "The relay's free quota is used up for today. Syncing resumes tomorrow",
+  "这不是一桌的连接码，请在电脑上点「连手机」，扫那个二维码": "This isn't a Yizhuo link code. On your computer, open \"Link phone\" and scan that QR code",
+  "同步来的内容不完整": "The synced content is incomplete",
+  "同步来的内容解不开，可能连的不是同一台电脑": "Couldn't decrypt the synced content. It may come from a different computer",
+  "同步来的内容读不懂，请把两边都更新到最新版": "Couldn't read the synced content. Update Yizhuo on both devices",
+  "中转地址不对，应该是 https:// 开头的一个网址": "That relay address isn't valid. It should start with https://",
+  "请先填中转地址": "Enter the relay address first",
+  "这个地址不是一桌的中转，请检查有没有填错": "This address isn't a Yizhuo relay. Check for typos",
+  "中转没收下（{0}）": "The relay didn't accept it ({0})",
+  "传来的文件不完整": "The file arrived incomplete",
+  "这个文件超过 30MB，没有同步，请在原来那台设备上看": "This file is over 30 MB and wasn't synced. Open it on the device it came from",
+  "这个文件还没传过来。打开原来那台设备上的一桌，等一会儿再试": "This file hasn't arrived yet. Open Yizhuo on the device it came from, wait a moment and try again",
+  "中转上已经没有这个文件了，请在原来那台设备上看": "This file is no longer on the relay. Open it on the device it came from",
+  "已经连着了，要换一个请先断开": "Already linked. Disconnect first to switch",
+  "还没开始同步": "Syncing hasn't started",
+  "两个号不是同一个平台的": "These accounts are from different services",
+  "这台设备上没有这个号": "This account isn't on this device",
+  "这个号已经和那台设备上的另一个号对上了": "This account is already matched with another one on that device",
+  "同步记录建不起来：{0}": "Couldn't create the sync record: {0}",
+  "同步记录存不下来：{0}": "Couldn't save the sync record: {0}",
+  "只能在一桌的主窗口里操作": "Only available in the main Yizhuo window",
 };

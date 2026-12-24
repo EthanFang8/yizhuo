@@ -87,7 +87,8 @@ try {
   await ui.click('[data-lite-panel="who"]');
   await ui.shot("useful-2-who");
   await ui.click(`[data-lite-summary-by="api:${key("小助手").uuid}"]`);
-  check((await ui.text(".lite-summary-who")).includes("小助手"), "能换人来总结");
+  await until(() => ui.js(`document.querySelector(".lite-summary-who")?.title.includes("小助手")`), "换成小助手来总结");
+  check(true, "能换人来总结");
   requests.length = 0;
   mode = "fail";
   await ui.click("[data-lite-summarize]");
@@ -218,7 +219,7 @@ try {
     await ui.js(`localStorage.setItem("maam_language", ${q(lang)}); location.reload()`).catch(() => {});
     await sleep(3000);
     await enterGroup();
-    await until(async () => (await ui.text('[data-lite-panel="phrases"]')) === word, `${lang} 的常用话`);
+    await until(async () => (await ui.js(`document.querySelector('[data-lite-panel="phrases"]')?.getAttribute("aria-label")`)) === word, `${lang} 的常用话`);
     await ui.click('[data-lite-panel="phrases"]');
     await ui.shot(`useful-7-${lang}`);
     check(true, `${lang} 有字`);

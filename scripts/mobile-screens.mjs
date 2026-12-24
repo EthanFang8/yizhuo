@@ -77,6 +77,15 @@ const go = async (name, ...sel) => {
   await grab(name);
 };
 
+// 真的按住不放
+const hold = async (sel) => {
+  const [x, y] = await js(`(()=>{const e=document.querySelector(${JSON.stringify(sel)});e.scrollIntoView({block:"center"});const r=e.getBoundingClientRect();return [r.left+60,r.top+Math.min(30,r.height/2)]})()`);
+  await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+  await sleep(900);
+  await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await sleep(300);
+};
+
 const only = process.env.ONLY?.split(",");
 const step = async (name, fn) => { if (!only || only.includes(name)) await fn(); };
 await step("empty", async () => { await open("#empty"); await grab("01-empty"); });
@@ -92,7 +101,7 @@ await step("newgroup", async () => { await open("#home"); await go("11-newgroup"
 await step("add", async () => { for (const p of ["muse", "dot", "xiaodou"]) { await open("#empty"); await go(`12-add-${p}`, `[data-quick-add-provider="${p}"]`); } });
 await step("account", async () => {
   for (const u of ["m1", "d1", "d2", "x1"]) { await open("#home"); await go(`13-open-${u}`, `[data-switch-uuid="${u}"]`); }
-  await open("#home"); await go("14-account-settings", '.lm-member .lm-more', '[data-rename-uuid="m1"]');
+  await open("#home"); await go("14-members", '[data-lite-tab="members"]'); await go("14-account-settings", '[data-switch-uuid="d1"]', ".lite-dots", '[data-rename-uuid="d1"]');
 });
 await step("settings", async () => {
   for (const t of ["general", "appearance", "notifications", "network"]) { await open("#home"); await go(`15-settings-${t}`, "#settings-btn", `[data-settings-tab="${t}"]`); }
@@ -150,8 +159,15 @@ await step("media", async () => {
 });
 // 「···」、怎么聊、群公告、图片文件、搜索、笔记、解散群
 await step("rich", async () => {
+  await phone(); await send("Emulation.setTouchEmulationEnabled", { enabled: true });
   const group = '[data-select-group-id="g1"]', panel = (a) => [".lite-dots", `[data-lite-do="${a}"]`];
-  await open("#rich"); await go("30-phone-1-row-menu", ".lm-group .lm-more");
+  await open("#rich"); await hold(".lm-group"); await grab("30-phone-1-row-menu");
+  same("长按一行出菜单", await js(`Boolean(document.querySelector(".lite-menu"))`), true);
+  await open("#rich"); await go("30-phone-1-members", '[data-lite-tab="members"]');
+  await open("#rich"); await go("30-phone-1-chat", group); await hold(".group-msg.assistant .group-bubble"); await grab("30-phone-1-msg-menu");
+  same("长按回答出菜单", await js(`[...document.querySelectorAll(".lite-msg-menu .lite-menu-item")].map(e=>e.textContent.trim()).join()`), "复制,选文字,存笔记,转发…,引用");
+  await go("30-phone-1-forward", '[data-lite-msg="forward"]', '[data-lite-do="forward-to"]');
+  same("转发只放进输入框", await js(`Boolean(document.querySelector("#group-chat-input, #cue-direct-input")?.value) && !window.__calls.some((c) => c.startsWith("send_"))`), true);
   await open("#rich"); await go("30-phone-2-panel", group, ".lite-dots");
   for (const a of ["notice", "roles", "files", "disband"]) { await open("#rich"); await go(`30-phone-3-${a}`, group, ...panel(a)); }
   await open("#rich"); await go("30-phone-4-mode", group, '[data-lite-panel="mode"]');
@@ -167,7 +183,8 @@ await step("pc", async () => {
   for (const theme of ["light", "dark"]) {
     const pc = (hash) => open(`?windows=1${hash}`, theme, ".wx-stage");
     await pc(""); await grab(`20-pc-${theme}-busy`);
-    await pc("#team"); await grab(`20-pc-${theme}-done`); await go(`21-pc-${theme}-new-topic`, "#group-new-topic-btn");
+    await pc("#team"); await grab(`20-pc-${theme}-done`); await go(`21-pc-${theme}-new-topic`, ".lite-dots", '.lite-info [data-lite-do="new-topic"]');
+    await pc("#team"); await go(`21-pc-${theme}-members`, '[data-lite-tab="members"]');
     for (const t of ["general", "appearance", "notifications", "network"]) {
       await pc(""); await go(`22-pc-${theme}-${t}`, "#settings-btn", `[data-settings-tab="${t}"]`);
       if (t !== "network") await go(`23-pc-${theme}-${t}-more`, ".lite-more > summary");
