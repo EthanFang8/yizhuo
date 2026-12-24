@@ -304,6 +304,7 @@
 .lite-mobile .lite-msg-menu .lite-menu-item svg { width: 20px; height: 20px; }
 .lite-mobile .lite-info-member small { font-size: 11.5px; line-height: 15px; }
 .lite-mobile .lite-info-row.two p { font-size: 14px; }
+.lite-mobile .lite-info-row.two { padding-left: 14px; }
 .lite-mobile .lite-info .lite-member-search { height: 42px; }
 .lite-mobile .lite-member-search .wx-search-input { font-size: 16px; }
 .lite-mobile .lite-forward-row { min-height: 58px; font-size: 16px; }
