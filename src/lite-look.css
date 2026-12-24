@@ -319,3 +319,7 @@
 :root[data-theme="dark"] .mini-link-btn, :root[data-theme="dark"] .lite-stage-pill { color: #8fbcff; }
 /* 字多了框自己变高，别被挤扁 */
 .group-composer .group-input-row .group-chat-input.group-chat-input { flex: 0 0 auto; }
+/* 只有一两个人的群，头像也铺满 */
+.wx-group-grid.count-1 { grid-template-columns: 1fr; grid-template-rows: 1fr; }
+.wx-group-grid.count-1 .wx-gg-cell { font-size: 15px; }
+.wx-group-grid.count-2 { grid-template-rows: 1fr; }

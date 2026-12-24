@@ -187,7 +187,7 @@ try {
     await wait("引用显示在输入框里", () => js("document.querySelector('.group-quote-bar-text')?.textContent.includes('带伞')"));
     shot("s7-quote");
   } else fail("长按回答没出菜单");
-  await click(".wx-group-header .lite-dots, .wx-mob-chat-header .lite-dots"); shot("s8-info");
+  await click(".wx-mob-group-header .lite-dots"); shot("s8-info");
   await click('.lite-info [data-lite-do="mute"]');
   await wait("免打扰存下来了", () => js("(async()=>(await window.__TAURI_INTERNALS__.invoke('get_manager_state')).settings.mutedChats?.includes('group:g-pc'))()"));
   await back();
