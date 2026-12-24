@@ -1,28 +1,26 @@
 **这一版改了什么**
 
-- 分段接力：把分好段的脚本贴进群里，一段一段做视频、图片或文字。谁的额度用完，下一个就从断的那段接着做，做好的不重做。做到第几段、每段谁做的都看得到。点输入框上方的聊法按钮，选「分段接力」。
-- 接手的号会拿到整份脚本、参考图和做到哪了。选的号都用完就停下来告诉你，恢复后点「接着做」。
-- 平时聊天也一样：群里谁的额度用完，换同类、还有额度的号接着答，消息上写明替谁答的。只从这个群里挑，不想要就在「设置 → 常规」里关掉。
-- 断线：哪个号连不上，聊天列表和群里都标出来。网络恢复后自动重连，把没答的补上。
-- 补答不会偷偷多耗额度：分不清问没问出去的，先停下来让你决定。
-- 被平台限制的号只标出来，不会自动换号，也不会反复重试。
+- 电脑和手机的聊天能同步了：电脑上点右上角的「连手机」，手机点右上角加号里的「连电脑」，扫一下二维码。群聊和私聊两边都有，以前聊的也会带过去。
+- 新消息自动过来。手机锁屏、电脑关着时错过的，打开就补齐。
+- 一句话只由发出的那台去问，另一台显示结果，不会重复耗额度。那边正在回答时，这边也看得到。
+- 只同步聊天、群和群公告。账号和登录信息不传，两边的号各自登录。同一个号会自动对上，对不上的会写明在哪台设备上，也可以自己点一下对上。
+- 同步要用一个自己的中转，放在你自己的 Cloudflare 上，免费额度够一个人用。「连手机」的窗口里有教程，照着点几下就能搭好。内容先加密再放上去，中转看不到，别人也用不了你的。不搭也能照常用一桌。
 
-接力时一桌要开着，每段耗一次做它那个号的额度。Muse 和小豆能自动把断线前的回答取回来，别的成员断在半路要你点一下重试。
+单个超过 30MB 的文件不同步，只在原来那台上看。连手机的二维码等于钥匙，不要发给别人。
 
 **English**
 
-- Relay: paste a script split into parts and make videos, images or text one part at a time. When someone runs out of quota, the next account picks up from that part, and finished parts aren't redone. You can see which part it's on and who made each one. Click the mode button above the message box and choose "Relay".
-- Whoever takes over gets the whole script, the reference images and the progress. If every chosen account runs out, it stops and tells you. Press "Continue" after the quota resets.
-- Everyday chats too: when a member runs out of quota, another account of the same kind in the group answers instead, and the message shows who it stood in for. You can turn this off in Settings, General.
-- Lost connection: accounts that can't connect are marked in the chat list and the group. When the network is back they reconnect and fill in the missing answers.
-- No surprise quota use: if it isn't clear whether a question was already sent, it stops and lets you decide.
-- Accounts restricted by a platform are only marked. They are never swapped out or retried automatically.
+- Chats now sync between your computer and phone. Choose "Link phone" at the top right on your computer. On your phone, tap +, choose "Link computer" and scan the QR code. Group chats, private chats and your earlier messages appear on both.
+- New messages arrive by themselves. Anything missed while the phone was locked or the computer was off is filled in when you open Yizhuo.
+- Only the device you send from asks the question. The other one shows the answer, so no quota is used twice. You can also see when the other device is still waiting for an answer.
+- Only chats, groups and pinned notes are synced. Accounts and sign-ins are never sent, so you sign in on each device. The same account is matched automatically. If it can't be matched, Yizhuo shows which device it's on and you can match it yourself.
+- Syncing needs a relay of your own on your Cloudflare account. The free plan is enough for one person. The "Link phone" window has a guide, and setup takes a few clicks. Everything is encrypted before it leaves your device, the relay can't read it, and nobody else can use yours. Yizhuo works as before without it.
 
-Keep Yizhuo open during a relay. Each part uses the quota of the account that makes it. Muse and Xiaodou can fetch an answer that was cut off. For other members, press Retry.
+Files over 30 MB don't sync. The link QR code is a key to your chats, so don't share it.
 
 **怎么装**
 
-1. 下载下面的 `yizhuo_0.1.11_x64-setup.exe`，双击安装。已经装了 0.1.4 或更新的，点右上角的「有新版」就能更新，账号和聊天都会保留。
+1. 下载下面的 `yizhuo_0.1.12_x64-setup.exe`，双击安装。已经装了 0.1.4 或更新的，点右上角的「有新版」就能更新，账号和聊天都会保留。
 2. 安装包没有代码签名，Windows 可能会弹出提醒。文件的校验值在 `SHA256.txt` 里。
 3. 打开后点左上角的 `+` 加账号，再建一个群。
 
