@@ -760,6 +760,13 @@ pub struct BatchImportAccountsResult {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct VideoOut {
+  pub account: AccountKey,
+  pub until_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AppSettings {
   #[serde(default = "default_true")]
   pub minimize_to_tray: bool,
@@ -807,6 +814,9 @@ pub struct AppSettings {
   /// 一桌：免打扰的聊天，编号像 group:xx、acc:平台:xx
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub muted_chats: Vec<String>,
+  /// 一桌：做视频到了上限的号，记到什么时候再试。只影响做视频
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub video_out: Vec<VideoOut>,
   #[serde(default)]
   pub relay_proxy: RelayProxyConfig,
   #[serde(default)]
@@ -860,6 +870,7 @@ impl Default for AppSettings {
       ai_note_access_enabled: false,
       quota_stand_in: true,
       muted_chats: Vec::new(),
+      video_out: Vec::new(),
       relay_proxy: RelayProxyConfig::default(),
       webdav: WebDavConfig::default(),
       browser_bridge: BrowserBridgeConfig::default(),
@@ -1684,6 +1695,8 @@ pub enum RelayPause {
   ByUser,
   /// 能用的号额度都用完了
   QuotaOut,
+  /// 能用的号做视频都到上限了
+  VideoOut,
   /// 剩下的号都要重新登录或者连不上
   NobodyLeft,
   Offline,
@@ -2551,6 +2564,9 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
     }
     if let Some(ids) = settings_obj.get("mutedChats").and_then(|v| v.as_array()) {
       settings.muted_chats = ids.iter().filter_map(|v| v.as_str()).map(str::to_string).collect();
+    }
+    if let Some(list) = settings_obj.get("videoOut").and_then(|v| v.as_array()) {
+      settings.video_out = list.iter().filter_map(|v| serde_json::from_value(v.clone()).ok()).collect();
     }
     if let Some(eng) = settings_obj
       .get("translationEngine")

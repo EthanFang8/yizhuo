@@ -17,6 +17,7 @@ let slow = 500;
 let cutNext = false;
 let tooOften = 0; // 接下来几次回「太频繁」
 let knocks = 0;
+const noVideo = new Set(); // 做视频到上限的，聊天照样能聊
 let api;
 const partOf = (text) => Number(text.match(/这次只做第 (\d+) 段/)?.[1] ?? 0);
 const startApi = () =>
@@ -47,6 +48,10 @@ const startApi = () =>
           return req.socket.destroy(); // 已经收到问题，还没回就断了
         }
         await sleep(slow);
+        if (part && noVideo.has(body.model)) {
+          res.writeHead(200, { "content-type": "application/json" });
+          return res.end(JSON.stringify({ choices: [{ message: { content: "你已达到每周视频生成数量上限。立即升级即可创建更多视频。" } }] }));
+        }
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify({ choices: [{ message: { content: part ? `第${part}段成品，${NAMES[body.model]}做的` : `${NAMES[body.model]}答：好的` } }] }));
       });
@@ -78,13 +83,13 @@ try {
   const group = async () => (await state()).groupChats.find((g) => g.id === groupId);
   const run = async () => (await group()).relayRun;
   const parts = () => asked.filter((x) => x.part).map((x) => `${x.part}${x.model}`).join();
-  const start = async (script, brief = "") => {
+  const start = async (script, brief = "", kind = "text") => {
     asked.length = 0;
     refused.length = 0;
     await ui.click('[data-lite-panel="mode"]');
     await ui.click('[data-lite-do="relay-open"]');
     await until(() => has(ui, "#lite-relay-script"), "接力面板");
-    await ui.click('[data-lite-do="relay-output"][data-kind="text"]');
+    await ui.click(`[data-lite-do="relay-output"][data-kind="${kind}"]`);
     await type(ui, "#lite-relay-script", script);
     if (brief) await type(ui, "#lite-relay-brief", brief);
   };
@@ -199,7 +204,40 @@ try {
   await ui.click('[data-lite-do="relay-close"]');
   await until(async () => !(await run()), "收起来");
 
-  // 8. 开关
+  // 8. 做视频到上限：一个个换，都到了就停住说清楚；重开软件也记得，不再去撞；聊天不受影响
+  Object.keys(NAMES).forEach((m) => noVideo.add(m));
+  await start("一\n二", "", "video");
+  await ui.click("#lite-relay-start");
+  await until(async () => (await run())?.state === "paused", "都到上限就停", 90);
+  check((await run()).pause === "video_out" && parts() === "1a,1b,1c", `每个号只试一次，停在第 1 段（${(await run()).pause} ${parts()}）`);
+  check((await ui.text(".lite-relay-head")).includes("做不了视频"), await ui.text(".lite-relay-head"));
+  await ui.shot("relay-10-video-limit");
+  await ui.click('[data-lite-do="relay-close"]');
+  await ui.click('[data-lite-do="confirm"]'); // 还有没做的，会先问一句
+  await until(async () => !(await run()), "收起来");
+  ui.close();
+  await stopApp();
+  ui = await open(appExe);
+  await until(() => has(ui, `[data-chat-entry-id="group:${groupId}"]`), "重开后的列表");
+  await ui.click(`[data-chat-entry-id="group:${groupId}"]`);
+  await until(() => has(ui, INPUT), "群聊界面");
+  check((await state()).settings.videoOut?.length === 3, "重开后还记得谁到了上限");
+  await start("一\n二", "", "video");
+  check((await ui.text(".lite-relay-card")).includes("视频到上限"), "选人时看得到谁到了上限");
+  await ui.shot("relay-11-video-limit-form");
+  await ui.click("#lite-relay-start");
+  await until(async () => (await run())?.state === "paused", "直接停住", 60);
+  check((await run()).pause === "video_out" && asked.length === 0, `没有再去撞（${asked.length}）`);
+  await ui.click('[data-lite-do="relay-close"]');
+  await ui.click('[data-lite-do="confirm"]'); // 还有没做的，会先问一句
+  await until(async () => !(await run()), "收起来");
+  await type(ui, INPUT, "@一号 在吗");
+  await ui.click("#group-send-btn");
+  await until(async () => (await group()).messages.at(-1).status === "done" && asked.length === 1, "照样能聊天", 60);
+  check(asked[0].model === "a", "到了视频上限的号照样自己答");
+  noVideo.clear();
+
+  // 9. 开关
   check((await state()).settings.quotaStandIn === true, "额度顶替默认开着");
   await ui.invoke("set_quota_stand_in", { enabled: false });
   check((await state()).settings.quotaStandIn === false, "可以关掉");
