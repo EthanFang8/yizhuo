@@ -33,6 +33,8 @@ try {
     for (const name of ["群一", "群二", "群三"]) ids.push((await ui.invoke("create_group_chat", { name, members })).groupChats.find((g) => g.name === name).id);
     await ui.invoke("send_group_message", { groupId: ids[1], content: "@甲 旧版里的话", targetMembers: null, autoChannels: null, replyToId: null, templateId: null, attachments: [] });
     await until(async () => (await state()).groupChats.find((g) => g.id === ids[1]).messages.at(-1)?.status === "done", "旧版答完");
+    // 换成不是默认的聊法，更新后要还是它
+    await ui.invoke("update_group_workflow", { groupId: ids[1], workflowMode: "a2a_relay", maxRelayHops: 2, commander: null, allowRelayReturn: true, maxRevisitsPerMember: 3 });
     await ui.invoke("save_prompt_template", { id: null, shortcut: "say-old", title: "旧话", content: "旧版存的话" });
     await ui.js(`localStorage.setItem("maam.desktop.chatOrder", ${q(JSON.stringify([2, 0, 1].map((i) => `group:${ids[i]}`)))})`);
     await ui.js(`localStorage.setItem("maam.desktop.pinnedIds", ${q(JSON.stringify([`group:${ids[1]}`]))})`);
@@ -48,7 +50,7 @@ try {
     const old = s.groupChats.find((g) => g.name === "群二");
     check(s.externalAgents.length === 2 && s.groupChats.length === 3, "更新后成员和群都在");
     check(old.messages.length === 2 && old.messages[1].content === "旧版里的回答", "更新后聊天记录在");
-    check(old.workflowMode === "a2a_relay", "以前建的群还是一个先答，不会突然每个号都耗额度");
+    check(old.workflowMode === "a2a_relay", "以前选的聊法没变，不会突然每个号都耗额度");
     await until(async () => (await rows()) === (await ui.js(`localStorage.getItem("upgrade-check")`)), "更新后的顺序");
     check(true, "更新后排序和置顶都没变");
     check(s.promptTemplates.some((p) => p.content === "旧版存的话"), "更新后常用话在");
