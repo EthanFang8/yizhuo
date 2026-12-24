@@ -12,6 +12,11 @@ const parse = (file) => ts.createSourceFile(file, read(file), ts.ScriptTarget.La
 const problems = [];
 const report = (file, line, what, text) => problems.push(`${file}:${line}  ${what}：${text.replace(/\s+/g, " ").slice(0, 80)}`);
 
+// irm | iex 会把 UTF-8 BOM 当作 PowerShell 命令的一部分。
+if (read("scripts/install.ps1").startsWith("\uFEFF")) {
+  report("scripts/install.ps1", 1, "发现 UTF-8 BOM", "请另存为 UTF-8 无 BOM");
+}
+
 // 从语言文件里取出「原文: 译文」
 function table(file) {
   const out = new Map();

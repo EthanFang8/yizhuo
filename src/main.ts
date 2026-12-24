@@ -8903,11 +8903,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
         </div>
       `;
     }
-    return `
-      <div class="wx-empty-col">
-        <div class="wx-empty-text">${tHtml("加了账号，就会列在这里")}</div>
-      </div>
-    `;
+    return "";
   }
 
   return `<div class="wx-chat-list">${entries.map((e) => e.html).join("")}${hitsHtml}</div>`;
@@ -9382,7 +9378,7 @@ function renderDesktopMiddleColumn(state: ManagerSnapshot, provider: ProviderInf
       ${renderDesktopQuickMenu(state)}
       ${renderConflictsHtml(state)}
       <div class="wx-list-scroll account-list">
-        ${renderStartupChecks(state)}
+        ${desktopTab === "chats" && !desktopSearchQuery.trim() ? renderStartupChecks(state) : ""}
         ${bodyHtml}
       </div>
       <div id="wx-list-resizer" class="wx-col-resizer wx-list-resizer" title="${tHtml("拖拽缩放账号列表宽度（双击恢复默认，拖至最左收起）")}"></div>
@@ -16907,7 +16903,7 @@ function renderLiteMobileHome(state: ManagerSnapshot): string {
         : ""
     }
     <div class="mobile-im-scroll lm-scroll">
-      ${renderStartupChecks(state)}
+      ${q ? "" : renderStartupChecks(state)}
       ${q && groups.length === 0 ? "" : `<section class="lm-section">
         <h2 class="lm-section-title">${tHtml("群聊")}</h2>
         <div class="lm-groups">${groupsHtml}</div>
