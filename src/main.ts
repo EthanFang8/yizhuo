@@ -4421,6 +4421,7 @@ function liteSyncStatus(view: ChatSyncView): { text: string; tone: "ok" | "warn"
 }
 
 async function openLiteSync(): Promise<void> {
+  mobileQuickMenuOpen = false;
   await setModal({ kind: "lite-sync", urlDraft: "", codeDraft: "" });
   await loadLiteSyncCode();
 }
