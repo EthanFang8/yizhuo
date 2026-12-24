@@ -10995,7 +10995,7 @@ mod tests {
       futures_util::future::join_all(cookies.iter().map(|cookie| connect_muse_noise(&client, Some(&proxy), cookie))).await;
     assert!(outcomes.iter().all(muse_is_busy));
     assert!(knocks.load(Ordering::SeqCst) <= 3, "最多试了几个就都停下：{}", knocks.load(Ordering::SeqCst));
-    assert!(started.elapsed() < Duration::from_secs(8));
+    assert!(started.elapsed() < Duration::from_secs(5), "知道要等就马上回话，不再排队：{:?}", started.elapsed());
     let cooling = crate::muse_pace::cooling(Some(&proxy)).as_secs();
     assert!((30..=48).contains(&cooling), "照 Retry-After 等：{cooling}");
     assert!(cookies.iter().all(|c| cache.lock().unwrap().contains_key(&muse_creds_cache_key(c, Some(&proxy)))));

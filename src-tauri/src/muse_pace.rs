@@ -125,7 +125,8 @@ pub async fn stagger(proxy_url: Option<&url::Url>) {
   }
 }
 
-/// 轮到自己再连。返回的凭证拿到连上（或没连上）为止
+/// 轮到自己再连。返回的凭证拿到连上（或没连上）为止。
+/// 排队时别人可能刚被说过太频繁，回来以后要再看一眼 `cooling`
 pub async fn enter(proxy_url: Option<&url::Url>) -> Option<OwnedSemaphorePermit> {
   let exit = exit(proxy_url);
   let lanes = if exit.pace().slow(Instant::now()) { LANES } else { 1 };
@@ -135,7 +136,9 @@ pub async fn enter(proxy_url: Option<&url::Url>) -> Option<OwnedSemaphorePermit>
     let queue = Arc::clone(&exit.gate).acquire_many_owned(lanes);
     tokio::time::timeout(QUEUE_AT_MOST, queue).await.ok().and_then(Result::ok)
   };
-  stagger(proxy_url).await;
+  if exit.pace().cooling(Instant::now()).is_zero() {
+    stagger(proxy_url).await;
+  }
   pass
 }
 
