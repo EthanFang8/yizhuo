@@ -2668,6 +2668,12 @@ pub async fn resolve_session_info(
             }
           }
         }
+      } else if creds.expires_at_ms.is_some_and(|exp| exp <= now_ms()) {
+        // 从电脑带过来的登录没有续期用的钥匙，到期就要在这台上自己登录
+        if has_dot_auth_cookie(cookie_header) {
+          return fetch_session_info(proxy_url, cookie_header).await;
+        }
+        return ProtocolOutcome::NeedsAuth("ChatGPT 登录过期了，请重新登录".to_string());
       }
     }
     return ProtocolOutcome::Ok(creds.to_session_info());

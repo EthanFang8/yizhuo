@@ -14,6 +14,8 @@ mod group_transport;
 mod im_channel;
 #[cfg(desktop)]
 mod mcp_bridge;
+mod lan_link;
+mod lan_room;
 mod muse_pace;
 mod note_agent;
 mod observability;
@@ -2714,6 +2716,37 @@ async fn chat_sync_match(
   mgr.chat_sync_match(theirs, mine).await
 }
 
+/// 同一个 WiFi：出一张只能用一次的二维码。拿到的人还要电脑上点「连接」才行
+#[tauri::command]
+async fn chat_pair_open(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  with_logins: bool,
+) -> Result<session_manager::PairOffer, String> {
+  if webview.label() != "manager" {
+    return Err("只能在一桌的主窗口里操作".to_string());
+  }
+  mgr.chat_pair_open(Some(app), with_logins).await
+}
+
+#[tauri::command]
+async fn chat_pair_answer(mgr: State<'_, Arc<SessionManager>>, webview: tauri::Webview, yes: bool) -> Result<(), String> {
+  if webview.label() != "manager" {
+    return Err("只能在一桌的主窗口里操作".to_string());
+  }
+  mgr.chat_pair_answer(yes)
+}
+
+#[tauri::command]
+async fn chat_pair_close(app: AppHandle, mgr: State<'_, Arc<SessionManager>>, webview: tauri::Webview) -> Result<(), String> {
+  if webview.label() != "manager" {
+    return Err("只能在一桌的主窗口里操作".to_string());
+  }
+  mgr.chat_pair_close(Some(&app)).await;
+  Ok(())
+}
+
 #[tauri::command]
 async fn scan_sync_qr_code(
   app: AppHandle,
@@ -4731,6 +4764,9 @@ pub fn run() {
       chat_sync_code,
       chat_sync_leave,
       chat_sync_match,
+      chat_pair_open,
+      chat_pair_answer,
+      chat_pair_close,
       test_webdav_sync,
       push_webdav_sync,
       pull_webdav_sync,

@@ -110,6 +110,13 @@ if "        NSCameraUsageDescription:" not in text:
         "        LSRequiresIPhoneOS: true\n        NSCameraUsageDescription: 用于扫电脑上的二维码连上聊天同步，或在 AI 助手页面中视频通话\n",
         1,
     )
+# 同一个 WiFi 里连电脑：少了这句，iPhone 不会弹窗问，直接连不上
+if "        NSLocalNetworkUsageDescription:" not in text:
+    text = text.replace(
+        "        LSRequiresIPhoneOS: true\n",
+        "        LSRequiresIPhoneOS: true\n        NSLocalNetworkUsageDescription: 用于在同一个 WiFi 里连上你自己的电脑，同步聊天\n",
+        1,
+    )
 if "        NSPhotoLibraryAddUsageDescription:" not in text:
     text = text.replace(
         "        NSMicrophoneUsageDescription: 用于在 AI 助手页面中进行实时语音对话\n",

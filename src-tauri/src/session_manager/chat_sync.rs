@@ -8,7 +8,10 @@
 
 use super::chat_wire::*;
 use super::*;
-use crate::chat_link::{ChatLink, LinkError, PullResult, PulledItem, PushItem, PushResult, RelayClient, MAX_FILE_BYTES};
+use super::chat_pair::PairView;
+use crate::chat_link::{ChatLink, Door, LinkError, PullResult, PulledItem, PushItem, PushResult, RelayClient, MAX_FILE_BYTES};
+use crate::lan_link::LanHost;
+use crate::lan_room::Room;
 use rusqlite::{params, Connection};
 use std::collections::BTreeMap;
 use std::sync::MutexGuard;
@@ -42,6 +45,12 @@ pub struct ChatSyncView {
   /// 这台的时间和标准时间差多少秒，差太多聊天顺序会乱
   pub clock_off_secs: i64,
   pub max_file_bytes: u64,
+  /// 走的是同一个 WiFi，不是中转
+  pub lan: bool,
+  /// 这台电脑自己替手机存着消息
+  pub host: bool,
+  /// 正在扫码连接
+  pub pair: Option<PairView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -89,6 +98,9 @@ struct Entry {
 struct Config {
   code: String,
   dev: String,
+  /// 同一个 WiFi 时，这台就是中转，手机连的是这个端口
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  host: Option<u16>,
 }
 
 /// 同步用的小账本，单独一个文件，不和账号数据放在一起
@@ -96,6 +108,7 @@ struct Book {
   conn: Connection,
   config: Config,
   link: ChatLink,
+  door: Door,
   cursor: u64,
   /// 以前的聊天都发过一遍了
   backfilled: bool,
@@ -123,7 +136,15 @@ impl Book {
       conn.query_row("SELECT v FROM kv WHERE k=?1", [k], |row| row.get(0)).ok()
     };
     let config: Config = serde_json::from_str(&kv("config")?).ok()?;
-    let link = ChatLink::parse(&config.code).ok()?;
+    let mut link = ChatLink::parse(&config.code).ok()?;
+    // 电脑换过地址，上次是在这里找到它的
+    if let Some(url) = kv("found").filter(|_| link.is_lan()) {
+      link = link.at(url);
+    }
+    let door = match config.host {
+      Some(_) => Door::Here(Arc::new(Room::open(dir).ok()?)),
+      None => Door::to(&link).ok()?,
+    };
     let read = |k: &str| kv(k).unwrap_or_default();
     let cursor = read("cursor").parse().unwrap_or(0);
     let backfilled = read("backfilled") == "1";
@@ -146,10 +167,10 @@ impl Book {
         ops.insert(name, body.and_then(|b| serde_json::from_str(&b).ok()));
       }
     }
-    Some(Self { conn, config, link, cursor, backfilled, entries, devices, said: said.into_iter().collect(), cleared, ops })
+    Some(Self { conn, config, link, door, cursor, backfilled, entries, devices, said: said.into_iter().collect(), cleared, ops })
   }
 
-  fn create(dir: &Path, link: ChatLink, dev: String) -> Result<Self, String> {
+  fn create(dir: &Path, link: ChatLink, dev: String, door: Door, host: Option<u16>) -> Result<Self, String> {
     Self::erase(dir);
     let bad = |e: rusqlite::Error| format!("同步记录建不起来：{e}");
     let conn = Connection::open(Self::path(dir)).map_err(bad)?;
@@ -161,11 +182,12 @@ impl Book {
          CREATE TABLE op(name TEXT PRIMARY KEY, body TEXT);",
       )
       .map_err(bad)?;
-    let config = Config { code: link.code(), dev };
+    let config = Config { code: link.code(), dev, host };
     let book = Self {
       conn,
       config,
       link,
+      door,
       cursor: 0,
       backfilled: false,
       entries: HashMap::new(),
@@ -279,6 +301,8 @@ pub(crate) struct ChatSync {
   tried: std::sync::Mutex<HashSet<String>>,
   busy_sent: std::sync::Mutex<(String, u64)>,
   live_version: AtomicU64,
+  pub(super) host: Arc<LanHost>,
+  pub(super) pairing: super::chat_pair::Pairing,
 }
 
 struct Outgoing {
@@ -307,6 +331,8 @@ impl ChatSync {
       tried: std::sync::Mutex::new(HashSet::new()),
       busy_sent: std::sync::Mutex::new((String::new(), 0)),
       live_version: AtomicU64::new(0),
+      host: Arc::new(LanHost::default()),
+      pairing: Default::default(),
     }
   }
 
@@ -317,7 +343,37 @@ impl ChatSync {
   fn client(&self) -> Option<(ChatLink, RelayClient)> {
     let guard = self.book();
     let book = guard.as_ref()?;
-    Some((book.link.clone(), RelayClient::new(book.link.clone(), &book.config.dev).ok()?))
+    Some((book.link.clone(), RelayClient::new(book.link.clone(), &book.config.dev, book.door.clone())))
+  }
+
+  pub fn link(&self) -> Option<ChatLink> {
+    self.book().as_ref().map(|b| b.link.clone())
+  }
+
+  pub fn is_host(&self) -> bool {
+    self.book().as_ref().is_some_and(|b| b.config.host.is_some())
+  }
+
+  /// 这台是中转的话，把门打开等手机来
+  fn open_house(&self) -> Result<(), String> {
+    let Some((psk, room, port)) = self.book().as_ref().and_then(|b| match (&b.door, b.config.host) {
+      (Door::Here(room), Some(port)) => Some((b.link.lan_psk(), Arc::clone(room), port)),
+      _ => None,
+    }) else {
+      return Ok(());
+    };
+    self.host.open_room(psk, room, Some(port)).map(|_| ())
+  }
+
+  /// 电脑换了地址，又被找到了：记下来，下次直接去
+  fn remember_place(&self) {
+    let guard = self.book();
+    if let Some((book, lan)) = guard.as_ref().and_then(|b| match &b.door {
+      Door::Lan(lan) => Some((b, lan)),
+      _ => None,
+    }) {
+      let _ = book.put_kv("found", &crate::lan_link::url_of(lan.addr()));
+    }
   }
 
   pub fn linked(&self) -> bool {
@@ -329,6 +385,8 @@ impl ChatSync {
       Some(book) => ChatSyncView {
         linked: true,
         url: book.link.url.clone(),
+        lan: book.link.is_lan(),
+        host: book.config.host.is_some(),
         state: "connecting".to_string(),
         max_file_bytes: MAX_FILE_BYTES,
         ..Default::default()
@@ -978,6 +1036,8 @@ impl SessionManager {
     let view = &mut locked.chat_sync;
     view.linked = true;
     view.url = book.link.url.clone();
+    view.lan = book.link.is_lan();
+    view.host = book.config.host.is_some();
     view.max_file_bytes = MAX_FILE_BYTES;
     view.devices = vec![SyncDevice {
       id: book.config.dev.clone(),
@@ -1263,7 +1323,9 @@ impl SessionManager {
 
   async fn sync_session(self: &Arc<Self>, app: Option<&AppHandle>, round: u64) -> Result<(), LinkError> {
     let Some((link, client)) = self.chat_sync.client() else { return Ok(()) };
+    self.chat_sync.open_house().map_err(LinkError::Other)?;
     let hello = client.hello(false).await?;
+    self.chat_sync.remember_place();
     {
       let off = (now_ms() as i64 - hello.now as i64) / 1000;
       self.inner.lock().await.chat_sync.clock_off_secs = if off.abs() > 60 { off } else { 0 };
@@ -1318,6 +1380,7 @@ impl SessionManager {
       let mut pause = 2;
       while mgr.chat_sync.round.load(Ordering::SeqCst) == round {
         let began = std::time::Instant::now();
+        let Some(link) = mgr.chat_sync.link() else { return };
         let Err(error) = mgr.sync_session(app, round).await else { return };
         if mgr.chat_sync.round.load(Ordering::SeqCst) != round {
           return;
@@ -1325,13 +1388,13 @@ impl SessionManager {
         if matches!(error, LinkError::Taken | LinkError::Empty) {
           // 别的设备把中转清空了，或者换了人用：这台停下来，本机的聊天不动
           mgr.forget_chat_link().await;
-          mgr.sync_say(app, "", Some(error.text())).await;
+          mgr.sync_say(app, "", Some(link.explain(&error))).await;
           return;
         }
         if let LinkError::Offline(why) = &error {
           eprintln!("同步：{why}");
         }
-        mgr.sync_say(app, "offline", Some(error.text())).await;
+        mgr.sync_say(app, "offline", Some(link.explain(&error))).await;
         if began.elapsed().as_secs() > 60 {
           pause = 2;
         }
@@ -1359,7 +1422,7 @@ impl SessionManager {
 
   /// 传一个文件：先发本机的，再收别人的。都没有了返回 false
   pub(crate) async fn sync_next_file(self: &Arc<Self>, app: Option<&AppHandle>) -> bool {
-    let Some((_, client)) = self.chat_sync.client() else { return false };
+    let Some((link, client)) = self.chat_sync.client() else { return false };
     enum Job {
       Send(String, PathBuf),
       TooBig(String, u64),
@@ -1426,7 +1489,7 @@ impl SessionManager {
             self.chat_sync.tried.lock().unwrap_or_else(|e| e.into_inner()).remove(&format!("down:{blob}"));
             return false;
           }
-          Err(error) => eprintln!("同步：文件没取到，{}", error.text()),
+          Err(error) => eprintln!("同步：文件没取到，{}", link.explain(&error)),
         }
         return true;
       }
@@ -1438,7 +1501,7 @@ impl SessionManager {
           Err(error) => {
             // 断了就等下次连上再传
             self.chat_sync.tried.lock().unwrap_or_else(|e| e.into_inner()).remove(&format!("up:{file}"));
-            eprintln!("同步：文件没传上去，{}", error.text());
+            eprintln!("同步：文件没传上去，{}", link.explain(&error));
             return false;
           }
         }
@@ -1477,7 +1540,7 @@ impl SessionManager {
 
   /// 点开一个本机没有的文件。None：没开同步
   pub(super) async fn fetch_synced_file(&self, blob: Option<&str>, size: Option<u64>, path: &Path) -> Option<Result<(), String>> {
-    let (_, client) = self.chat_sync.client()?;
+    let (link, client) = self.chat_sync.client()?;
     let Some(blob) = blob else {
       return Some(Err(if size.is_some_and(|n| n > MAX_FILE_BYTES) {
         "这个文件超过 30MB，没有同步，请在原来那台设备上看".to_string()
@@ -1493,8 +1556,8 @@ impl SessionManager {
         }
         saved
       }
-      Ok(None) => Err("中转上已经没有这个文件了，请在原来那台设备上看".to_string()),
-      Err(error) => Err(error.text()),
+      Ok(None) => Err("这个文件已经清掉了，请在原来那台设备上看".to_string()),
+      Err(error) => Err(link.explain(&error)),
     })
   }
 
@@ -1503,20 +1566,60 @@ impl SessionManager {
     self.chat_sync.kick.notify_one();
     let _turn = self.chat_sync.turn.lock().await;
     let mut locked = self.inner.lock().await;
+    self.chat_sync.host.close_room();
     *self.chat_sync.book() = None;
     Book::erase(&self.chat_sync.dir);
+    Room::erase(&self.chat_sync.dir);
     *self.chat_sync.busy_sent.lock().unwrap_or_else(|e| e.into_inner()) = (String::new(), 0);
     self.chat_sync.live_version.store(0, Ordering::SeqCst);
-    locked.chat_sync = ChatSyncView::default();
+    // 正在扫码连新的，它的进度留着
+    let pair = locked.chat_sync.pair.take();
+    locked.chat_sync = ChatSyncView { pair, ..Default::default() };
   }
 
   async fn begin_chat_link(self: &Arc<Self>, link: ChatLink, claim: bool) -> Result<(), String> {
+    let door = Door::to(&link)?;
+    self.begin_chat_link_at(link, door, None, claim).await
+  }
+
+  /// 同一个 WiFi：这台电脑自己当中转
+  pub(super) async fn begin_chat_host(self: &Arc<Self>, ip: std::net::Ipv4Addr) -> Result<(), String> {
+    if self.chat_sync.linked() {
+      return Ok(());
+    }
+    Room::erase(&self.chat_sync.dir);
+    let room = Arc::new(Room::open(&self.chat_sync.dir)?);
+    let link = ChatLink::create_lan((ip, self.chat_sync.host.port().unwrap_or(1)).into());
+    let port = self.chat_sync.host.open_room(link.lan_psk(), Arc::clone(&room), None)?;
+    let link = link.at(crate::lan_link::url_of((ip, port).into()));
+    let begun = self.begin_chat_link_at(link, Door::Here(room), Some(port), true).await;
+    if begun.is_err() {
+      self.chat_sync.host.close_room();
+    }
+    begun
+  }
+
+  /// 手机扫了码，电脑给了连接信息
+  pub(super) async fn begin_chat_guest(self: &Arc<Self>, app: Option<AppHandle>, link: ChatLink) -> Result<(), String> {
+    if let Some(old) = self.chat_sync.link() {
+      if old.same_key(&link) {
+        self.chat_sync.kick();
+        return Ok(());
+      }
+      self.chat_sync_leave(false).await?;
+    }
+    self.begin_chat_link(link, false).await?;
+    self.start_chat_sync(app);
+    Ok(())
+  }
+
+  async fn begin_chat_link_at(self: &Arc<Self>, link: ChatLink, door: Door, host: Option<u16>, claim: bool) -> Result<(), String> {
     if self.chat_sync.linked() {
       return Err("已经连着了，要换一个请先断开".to_string());
     }
     let dev = format!("dev-{}", Uuid::new_v4().simple());
-    let client = RelayClient::new(link.clone(), &dev)?;
-    client.hello(claim).await.map_err(|e| e.text())?;
+    let client = RelayClient::new(link.clone(), &dev, door.clone());
+    client.hello(claim).await.map_err(|e| link.explain(&e))?;
     let mut locked = self.inner.lock().await;
     // 上一次连接留下的文件编号，新的口令认不出来
     let clean = |messages: &mut Vec<GroupChatMessage>| {
@@ -1528,8 +1631,9 @@ impl SessionManager {
       chat.archived_topics.iter_mut().for_each(|t| clean(&mut t.messages));
     }
     locked.persist()?;
-    *self.chat_sync.book() = Some(Book::create(&self.chat_sync.dir, link, dev)?);
-    locked.chat_sync = self.chat_sync.first_view();
+    *self.chat_sync.book() = Some(Book::create(&self.chat_sync.dir, link, dev, door, host)?);
+    let pair = locked.chat_sync.pair.take();
+    locked.chat_sync = ChatSyncView { pair, ..self.chat_sync.first_view() };
     Ok(())
   }
 
@@ -1542,6 +1646,9 @@ impl SessionManager {
 
   /// 另一台：扫码或者贴连接码加入
   pub async fn chat_sync_join(self: &Arc<Self>, app: Option<AppHandle>, code: &str) -> Result<ManagerSnapshot, String> {
+    if crate::lan_link::Ticket::is_one(code) {
+      return self.chat_pair_join(app, code).await;
+    }
     self.begin_chat_link(ChatLink::parse(code)?, false).await?;
     self.start_chat_sync(app);
     Ok(self.get_snapshot().await)
@@ -1556,8 +1663,14 @@ impl SessionManager {
   /// everywhere：中转也清空，所有设备都停
   pub async fn chat_sync_leave(self: &Arc<Self>, everywhere: bool) -> Result<ManagerSnapshot, String> {
     if let Some((link, client)) = self.chat_sync.client() {
-      if everywhere {
-        client.reset().await.map_err(|e| e.text())?;
+      if self.chat_sync.is_host() {
+        // 这台就是中转，它断开就是都断开。留一口气让连着的手机听到
+        self.chat_sync.round.fetch_add(1, Ordering::SeqCst);
+        let _ = client.reset().await;
+        tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+      } else if everywhere {
+        client.reset().await.map_err(|e| link.explain(&e))?;
+        self.chat_sync.round.fetch_add(1, Ordering::SeqCst);
       } else {
         // 告诉别的设备一声；连不上也照样断开
         let dev = self.chat_sync.book().as_ref().map(|b| b.config.dev.clone()).unwrap_or_default();
