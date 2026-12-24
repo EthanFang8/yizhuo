@@ -4,32 +4,34 @@ on:
     branches: [claude/chat-sync-83ih66]
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: tmp-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  unit:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
+  win:
+    runs-on: windows-2025
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
       - uses: actions/setup-node@v6
-        with: { node-version: 22, cache: npm }
-      - run: sudo apt-get update -q && sudo apt-get install -yq libwebkit2gtk-4.1-dev librsvg2-dev libpipewire-0.3-dev libclang-dev libgbm-dev libegl-dev libxdo-dev >/dev/null
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with: { workspaces: "./src-tauri -> target", cache-on-failure: true }
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@v7
+        with:
+          name: yizhuo-windows
+          path: out
+          run-id: 51566241826
+          github-token: ${{ github.token }}
+      - shell: pwsh
+        run: |
+          New-Item -ItemType Directory shots -Force | Out-Null
+          Start-Process (Get-ChildItem out/*-setup.exe)[0].FullName -ArgumentList "/S" -Wait
       - run: node relay/test.mjs
-      - run: mkdir -p dist && echo ok > dist/index.html
-      - run: cd src-tauri && cargo test --lib
-  web:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-        with: { persist-credentials: false }
-      - uses: actions/setup-node@v6
-        with: { node-version: 22, cache: npm }
-      - run: npm ci
-      - run: node scripts/check-i18n.mjs
-      - run: npm run build
+      - shell: pwsh
+        env: { SHOT_DIR: shots }
+        run: node scripts/sync-e2e.mjs "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
+      - if: always()
+        shell: bash
+        env: { MSYS_NO_PATHCONV: 1 }
+        run: for f in shots/*.png; do echo "IMGSTART:$f"; base64 -w 4000 "$f" | sed "s/^/IMG:/"; done

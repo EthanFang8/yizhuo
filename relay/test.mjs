@@ -100,7 +100,11 @@ try {
   assert.deepEqual((await call("GET", "/")).body, { yizhuoRelay: 1, taken: false });
   console.log("中转测试都过了");
 } finally {
-  child?.kill();
-  rmSync(dir, { recursive: true, force: true });
+  if (child) {
+    child.kill();
+    await new Promise((ok) => child.once("exit", ok));
+  }
+  // Windows 上文件要等一下才放手
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
 process.exit(0);
