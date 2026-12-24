@@ -5293,6 +5293,10 @@ impl SessionManager {
         c.provider_id.as_ref().unwrap_or(&ProviderId::cue()) == &provider_id
           && c.account_uuid == uuid
       }) {
+        let gone = if topic_id == "__current__" { chat.active_topic_id.clone() } else { Some(topic_id.to_string()) };
+        if let Some(gone) = gone {
+          self.chat_sync.topic_gone(&gone);
+        }
         if topic_id == "__current__" {
           chat.messages.clear();
           chat.thread_url = None;

@@ -77,6 +77,11 @@ impl SessionManager {
       if members.contains(&key) {
         continue;
       }
+      // 只在另一台设备上登录的成员，留在群里不动
+      if allowed_existing.is_some_and(|ex| ex.contains(&key)) && locked.chat_sync.others.iter().any(|o| o.key == key) {
+        members.push(key);
+        continue;
+      }
       if key.provider_id.is_external() {
         if !locked
           .store
@@ -838,6 +843,7 @@ impl SessionManager {
         return Err(err);
       }
       let removed_msgs = removed.messages;
+      self.chat_sync.group_gone(&group_id);
       self.mark_store_dirty();
       Self::spawn_self_hosted_event_push(
         app,
@@ -869,15 +875,25 @@ impl SessionManager {
       (Self::snapshot_from_locked(&locked), next_name, was_active, removed_msgs)
     };
 
+    self.after_group_removed(&group_id, &removed_msgs);
+    if is_group_view {
+      Self::set_group_window_title(app, next_title.as_deref());
+    }
+    Ok(snap)
+  }
+
+  /// 群没了（这台解散的，或者别的设备解散后同步过来的）：正在等的都停下
+  pub(super) fn after_group_removed(&self, group_id: &str, removed_msgs: &[GroupChatMessage]) {
+    self.bump_group_stop_version(group_id);
     if let Ok(mut map) = self.group_webview_interactions.lock() {
-      for m in &removed_msgs {
+      for m in removed_msgs {
         if let Some(tx) = map.remove(&m.id) {
           let _ = tx.send(("deny".to_string(), None));
         }
       }
     }
     #[cfg(desktop)]
-    for m in &removed_msgs {
+    for m in removed_msgs {
       if let Some(ref ap) = m.pending_approval {
         if ap.provider == "desktop" {
           crate::desktop_tools::resolve_pending_desktop_approval(&ap.approval_id, "deny");
@@ -885,13 +901,9 @@ impl SessionManager {
       }
       let _ = crate::desktop_tools::take_group_followup_attachments(&m.id);
     }
-    self.cancel_group_cue_watchers_for_group(&group_id);
-    self.cancel_group_muse_watchers_for_group(&group_id);
-    self.cancel_group_dot_watchers_for_group(&group_id);
-    if is_group_view {
-      Self::set_group_window_title(app, next_title.as_deref());
-    }
-    Ok(snap)
+    self.cancel_group_cue_watchers_for_group(group_id);
+    self.cancel_group_muse_watchers_for_group(group_id);
+    self.cancel_group_dot_watchers_for_group(group_id);
   }
 
   pub async fn get_computer_use_settings(&self) -> crate::storage::ComputerUseSettings {
@@ -1223,6 +1235,21 @@ impl SessionManager {
     Ok(Self::snapshot_from_locked(&locked))
   }
 
+  /// 这台删了的号，别的设备上还在：群里改挂到那边的号上，不把它踢出群
+  pub(super) fn hand_member_over(groups: &mut [GroupChatRecord], from: &AccountKey, to: &AccountKey) {
+    let swap = |key: &mut AccountKey| {
+      if key == from {
+        *key = to.clone();
+      }
+    };
+    for group in groups {
+      group.members.iter_mut().for_each(swap);
+      group.member_roles.iter_mut().for_each(|r| swap(&mut r.member));
+      group.thread_bindings.iter_mut().for_each(|t| swap(&mut t.member));
+      group.commander.iter_mut().for_each(swap);
+    }
+  }
+
   pub async fn delete_external_agent(&self, id: String) -> Result<ManagerSnapshot, String> {
     let norm_id = normalize_uuid(&id).ok_or_else(|| "外部成员 ID 格式非法".to_string())?;
     let mut locked = self.inner.lock().await;
@@ -1240,6 +1267,9 @@ impl SessionManager {
       !(c.provider_id.as_ref() == Some(&removed_key.provider_id)
         && c.account_uuid == removed_key.uuid)
     });
+    if let Some(there) = self.chat_sync.still_elsewhere(&previous, &removed_key) {
+      Self::hand_member_over(&mut locked.store.group_chats, &removed_key, &there);
+    }
     for group in &mut locked.store.group_chats {
       group.members.retain(|m| m != &removed_key);
       group.member_roles.retain(|mr| mr.member != removed_key);
@@ -1404,6 +1434,7 @@ impl SessionManager {
       locked.store.group_chats[idx].relay_run = prev_run;
       return Err(err);
     }
+    self.chat_sync.group_cleared(&group_id);
     if let Ok(mut map) = self.group_webview_interactions.lock() {
       for m in &prev {
         map.remove(&m.id);
@@ -1461,6 +1492,7 @@ impl SessionManager {
       g.relay_run = prev_run;
       return Err(err);
     }
+    self.chat_sync.group_cleared(&group_id);
     if let Ok(mut map) = self.group_webview_interactions.lock() {
       for m in &prev_msgs {
         if let Some(tx) = map.remove(&m.id) {

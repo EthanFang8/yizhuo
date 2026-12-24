@@ -2,6 +2,7 @@
 mod browser_bridge;
 #[cfg(desktop)]
 mod claude_code;
+mod chat_link;
 mod desktop_tools;
 mod doc_extract;
 mod extensions;
@@ -2636,6 +2637,69 @@ async fn pull_lan_sync_share(
 }
 
 #[tauri::command]
+async fn chat_sync_start(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  url: String,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("只能在一桌的主窗口里操作".to_string());
+  }
+  mgr.chat_sync_start(Some(app), &url).await
+}
+
+#[tauri::command]
+async fn chat_sync_join(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  code: String,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("只能在一桌的主窗口里操作".to_string());
+  }
+  mgr.chat_sync_join(Some(app), &code).await
+}
+
+/// 连接码和它的二维码。拿到的人能看到全部聊天，只给主窗口
+#[tauri::command]
+async fn chat_sync_code(
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+) -> Result<(String, String), String> {
+  if webview.label() != "manager" {
+    return Err("只能在一桌的主窗口里操作".to_string());
+  }
+  mgr.chat_sync_code()
+}
+
+#[tauri::command]
+async fn chat_sync_leave(
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  everywhere: bool,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("只能在一桌的主窗口里操作".to_string());
+  }
+  mgr.chat_sync_leave(everywhere).await
+}
+
+#[tauri::command]
+async fn chat_sync_match(
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  theirs: storage::AccountKey,
+  mine: storage::AccountKey,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("只能在一桌的主窗口里操作".to_string());
+  }
+  mgr.chat_sync_match(theirs, mine).await
+}
+
+#[tauri::command]
 async fn scan_sync_qr_code(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -4640,6 +4704,11 @@ pub fn run() {
       stop_lan_sync_share,
       pull_lan_sync_share,
       scan_sync_qr_code,
+      chat_sync_start,
+      chat_sync_join,
+      chat_sync_code,
+      chat_sync_leave,
+      chat_sync_match,
       test_webdav_sync,
       push_webdav_sync,
       pull_webdav_sync,

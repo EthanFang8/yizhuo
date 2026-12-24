@@ -89,6 +89,8 @@ use webview_scripts::*;
 mod accounts_proxy;
 mod auth_providers;
 mod bridges_im;
+mod chat_sync;
+mod chat_wire;
 mod cloud_sync;
 mod direct_chat;
 #[cfg(has_local_extensions)]
@@ -133,6 +135,7 @@ pub struct DesktopWebviewRectSpec {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ManagerSnapshot {
+  pub chat_sync: chat_sync::ChatSyncView,
   #[serde(default)]
   pub state_version: u64,
   pub platform: &'static str,
@@ -471,18 +474,22 @@ impl InnerState {
   }
 
   pub(crate) fn persist(&mut self) -> Result<(), String> {
+    self.sync_wake.notify_one();
     self.storage.save(&mut self.store, MessageWrites::All)
   }
 
   pub(crate) fn persist_metadata(&mut self) -> Result<(), String> {
+    self.sync_wake.notify_one();
     self.storage.save(&mut self.store, MessageWrites::Unchanged)
   }
 
   fn persist_message(&mut self, id: &str) -> Result<(), String> {
+    self.sync_wake.notify_one();
     self.storage.save(&mut self.store, MessageWrites::Only(id))
   }
 
   fn persist_or_notify(&mut self, changes: MessageWrites<'_>) {
+    self.sync_wake.notify_one();
     if let Err(error) = self.storage.save(&mut self.store, changes) {
       self.notice = Some(error);
     }
@@ -566,6 +573,9 @@ pub(crate) struct InnerState {
   self_hosted_sync_status: crate::self_hosted_sync::SelfHostedSyncStatus,
   pub(crate) remote_hosts: HashMap<String, crate::storage::RemoteHostPresence>,
   last_direct_stream_push_ms: HashMap<String, u64>,
+  /// 一桌：聊天存过一次就叫醒同步
+  sync_wake: Arc<tokio::sync::Notify>,
+  chat_sync: chat_sync::ChatSyncView,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1186,6 +1196,7 @@ pub struct SessionManager {
   link_kick: tokio::sync::Notify,
   look_back_seen: std::sync::Mutex<HashMap<String, String>>,
   relay_runners: std::sync::Mutex<HashSet<String>>,
+  chat_sync: chat_sync::ChatSync,
   pub(crate) inner: Mutex<InnerState>,
 }
 
@@ -1311,6 +1322,9 @@ impl SessionManager {
     #[cfg(desktop)]
     let im_channels = crate::im_channel::ImChannelRuntime::new();
     let self_hosted_rt = crate::self_hosted_sync::SelfHostedRealtimeRuntime::new();
+    let chat_sync = chat_sync::ChatSync::new(&app_data_dir);
+    let sync_wake = Arc::clone(&chat_sync.wake);
+    let sync_view = chat_sync.first_view();
 
     Self {
       current_seq: Arc::new(AtomicU64::new(1)),
@@ -1376,6 +1390,7 @@ impl SessionManager {
       link_kick: tokio::sync::Notify::new(),
       look_back_seen: std::sync::Mutex::new(HashMap::new()),
       relay_runners: std::sync::Mutex::new(HashSet::new()),
+      chat_sync,
       inner: Mutex::new(InnerState {
         storage: loaded.storage,
         app_data_dir,
@@ -1439,6 +1454,8 @@ impl SessionManager {
         self_hosted_sync_status: Default::default(),
         remote_hosts: HashMap::new(),
         last_direct_stream_push_ms: HashMap::new(),
+        sync_wake,
+        chat_sync: sync_view,
       }),
     }
   }
@@ -2713,6 +2730,7 @@ impl SessionManager {
       proxy_pools: locked.store.proxy_pools.clone(),
       account_errors,
       link_issues: Self::link_issues_locked(locked),
+      chat_sync: locked.chat_sync.clone(),
       cue_browser_waiting_uuid: locked.cue_browser_waiting_uuid.clone(),
       hark_browser_waiting_uuid: locked.hark_browser_waiting_uuid.clone(),
       dot_browser_waiting_uuid: locked.dot_browser_waiting_uuid.clone(),
@@ -3269,6 +3287,7 @@ impl SessionManager {
     self.start_webview_auto_approve_watcher(app.clone());
     crate::extensions::start_pro_background_services(app.clone(), Arc::clone(self)).await;
     self.retry_pending_cleanups(app).await;
+    self.start_chat_sync(Some(app.clone()));
     {
       let webdav_cfg = {
         let locked = self.inner.lock().await;

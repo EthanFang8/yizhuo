@@ -2737,6 +2737,9 @@ impl SessionManager {
     cooldown_ms: u64,
   ) {
     let now = now_ms();
+    // 手机在后台时连接会断，回来马上重连补齐
+    #[cfg(mobile)]
+    self.chat_sync.kick();
     let prev_ev = self.last_events_resume_pull_ms.load(Ordering::SeqCst);
     let should_pull_events = now.saturating_sub(prev_ev) >= 3_000
       && self
