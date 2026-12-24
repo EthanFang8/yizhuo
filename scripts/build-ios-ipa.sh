@@ -103,6 +103,13 @@ if "        NSMicrophoneUsageDescription:" not in text:
         "        LSRequiresIPhoneOS: true\n        NSMicrophoneUsageDescription: 用于在 AI 助手页面中进行实时语音对话\n",
         1,
     )
+# 少了这句，一点扫码 iPhone 就会把软件关掉
+if "        NSCameraUsageDescription:" not in text:
+    text = text.replace(
+        "        LSRequiresIPhoneOS: true\n",
+        "        LSRequiresIPhoneOS: true\n        NSCameraUsageDescription: 用于扫电脑上的二维码连上聊天同步，或在 AI 助手页面中视频通话\n",
+        1,
+    )
 if "        NSPhotoLibraryAddUsageDescription:" not in text:
     text = text.replace(
         "        NSMicrophoneUsageDescription: 用于在 AI 助手页面中进行实时语音对话\n",
