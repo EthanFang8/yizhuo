@@ -7,18 +7,19 @@
 - **登录信息不放上去**：账号、Cookie、代理设置都不同步，每台设备上的号还是各自登录。
 - **不搭也能用一桌**，只是两边不同步。
 
-## 搭一个，大约点五下
+## 搭一个，照着点就行
 
-要有一个 GitHub 账号和一个 [Cloudflare](https://dash.cloudflare.com/sign-up) 账号，都是免费的。
+先把电脑和手机上的一桌都更新到 0.1.12 或更新。再要有一个 GitHub 账号和一个 [Cloudflare](https://dash.cloudflare.com/sign-up) 账号，都是免费的。
 
 1. 点这个按钮：
 
    [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/EthanFang8/yizhuo/tree/main/relay)
 
-2. 登录 Cloudflare。它要连你的 GitHub，因为会在那里存一份中转的代码，照提示连上。
-3. 名字都不用改，点最下面的创建并部署（Create and deploy），等它跑完。
-4. 跑完后会给你一个 `https://yizhuo-relay.你的名字.workers.dev` 这样的网址，复制它。用浏览器打开，看到 `{"yizhuoRelay":1,"taken":false}` 就是搭好了。
-5. 打开电脑上的一桌，点左下角的「连手机」，把网址贴进去，点「开始」，再用手机扫出来的二维码：手机上点右上角加号，选「连电脑」。
+2. 登录 Cloudflare，会看到一页要填的东西。第一项 Git account 选你的 GitHub；还没连过就点「New GitHub connection」，照 GitHub 的提示点同意，它会在你的 GitHub 里存一份中转的代码。
+3. 名字应该已经填好 `yizhuo-relay`，别的都不用改。点页面最下面写着 Deploy 的按钮，等几分钟，看到成功就行。
+4. 找网址：在 Cloudflare 左边点「Workers & Pages」→「yizhuo-relay」→「Settings」→「Domains & Routes」，`workers.dev` 那一行就是，像 `yizhuo-relay.你的名字.workers.dev`。复制下来，用浏览器打开，看到 `{"yizhuoRelay":1,"taken":false}` 就是搭好了。刚搭好时可能要等一两分钟才打得开。
+5. 打开电脑上的一桌，点左下角的「连手机」，把网址贴进去，点「开始」，会出来一个二维码。
+6. 手机上的一桌点右上角加号，选「连电脑」，扫这个码。两边都显示「两边都有了，新消息自动同步」就连好了。
 
 搭好后尽快连上，先连的人占下它。
 
@@ -53,8 +54,8 @@ node server.mjs 8787 relay.db
 To sync chats between your computer and phone, Yizhuo needs a small relay that holds messages while the other device is off. It runs on your own Cloudflare account, and the free plan is enough for one person. The first device to connect owns it and nobody else can use it. Everything is encrypted on your device first, so the relay can't read it. Sign-ins are never uploaded.
 
 1. You need free GitHub and Cloudflare accounts. Press the Deploy to Cloudflare button above.
-2. Sign in and connect GitHub when asked. Keep the default names and press Create and deploy.
-3. Copy the `https://yizhuo-relay.….workers.dev` address. Opening it should show `{"yizhuoRelay":1,"taken":false}`.
+2. Sign in. Under Git account choose your GitHub, or "New GitHub connection" the first time. Keep the default names and press the Deploy button at the bottom.
+3. Find the address under Workers & Pages, yizhuo-relay, Settings, Domains & Routes. It looks like `yizhuo-relay.your-name.workers.dev`. Opening it should show `{"yizhuoRelay":1,"taken":false}`.
 4. In Yizhuo on your computer, choose "Link phone" at the top right, paste the address and press Start. On your phone, tap +, choose "Link computer" and scan the QR code.
 
 If you lose a phone, choose "Disconnect all and clear the relay" on your computer and start again. To run it without Cloudflare, use `node server.mjs 8787 relay.db` with Node.js 22.13 or later.
