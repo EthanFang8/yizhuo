@@ -836,6 +836,24 @@ export interface AccountPageError {
   message: string;
 }
 
+/** 一桌：别的设备上的号，这台没登录或者没对上 */
+export type ChatSyncOther = { key: AccountKey; name: string; device: string };
+
+/** 一桌：电脑和手机同步聊天的情况 */
+export type ChatSyncView = {
+  linked: boolean;
+  url: string;
+  state: "connecting" | "ok" | "offline" | string;
+  error: string | null;
+  lastOkMs: number;
+  devices: { id: string; name: string; platform: string; current: boolean }[];
+  others: ChatSyncOther[];
+  busy: { device: string; groupId?: string; account?: AccountKey; name: string; waiting: boolean }[];
+  pending: number;
+  clockOffSecs: number;
+  maxFileBytes: number;
+};
+
 export interface ManagerSnapshot {
   stateVersion?: number;
   platform: string;
@@ -849,6 +867,7 @@ export interface ManagerSnapshot {
   pendingCleanup: AccountKey[];
   conflicts: ConflictItem[];
   linkIssues?: LinkIssue[];
+  chatSync?: ChatSyncView;
   notice: string | null;
   modalActive: boolean;
   settings: AppSettings;

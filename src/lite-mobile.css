@@ -224,3 +224,11 @@
 .lite-mobile .lite-relay-steps { max-height: 34vh; }
 .lite-mobile .lite-relay-card textarea { font-size: 16px; }
 .lite-mobile .lite-relay-who { min-height: 38px; font-size: 14px; }
+
+/* 电脑和手机同步聊天 */
+.lite-mobile .lite-sync-qr { flex-direction: column; align-items: stretch; }
+.lite-mobile .lite-sync-qr-img { align-self: center; width: 210px; height: 210px; }
+.lite-mobile .lite-sync-row { min-height: 48px; font-size: 15px; }
+.lite-mobile .lite-sync-row > select.modal-input { height: 38px; font-size: 16px; }
+.lite-mobile .lite-sync-ops .mini-link-btn { min-height: 40px; }
+.lite-mobile .lite-sync-card textarea { font-size: 16px; }

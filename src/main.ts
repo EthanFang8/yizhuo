@@ -75,6 +75,8 @@ import {
 } from "./extensions";
 import type {
   AccountKey,
+  ChatSyncOther,
+  ChatSyncView,
   AccountRecord,
   AiReplyNotificationPayload,
   AppearanceConfig,
@@ -549,6 +551,16 @@ type ModalMode =
   | { kind: "lite-confirm"; title: string; desc: string; ok: string; run: () => Promise<void> }
   | { kind: "lite-notice"; groupId: string; draft: string; saving?: boolean; error?: string }
   | { kind: "lite-relay"; groupId: string; saving?: boolean; error?: string }
+  | {
+      kind: "lite-sync";
+      urlDraft: string;
+      codeDraft: string;
+      /** 连接码和它的二维码 */
+      code?: string;
+      qr?: string;
+      saving?: boolean;
+      error?: string;
+    }
   | {
       kind: "lite-files";
       groupId: string;
@@ -3973,13 +3985,15 @@ function liteInfoRow(
 
 function renderLiteMemberTile(state: ManagerSnapshot, key: AccountKey): string {
   const meta = resolveMemberMeta(state, key);
-  const attrs = meta.isExternal
+  const attrs = liteSyncOther(state, key)
+    ? `data-lite-do="sync-open"`
+    : meta.isExternal
     ? `data-lite-do="ext-settings" data-lite-id="${escapeHtml(`ext:${key.uuid}`)}"`
     : `data-provider-id="${escapeHtml(key.providerId)}" data-lite-do="open-member" data-lite-id="${escapeHtml(`acc:${key.providerId}:${key.uuid}`)}"`;
   return `<button class="lite-info-member" ${attrs} type="button" title="${escapeHtml(meta.alias)}">
     ${renderMemberAvatarNode(state, meta.acc, meta.alias, "", meta.ext)}
     <span>${escapeHtml(meta.alias)}</span>
-    ${meta.loggedOut ? `<small>${tHtml("要登录")}</small>` : liteLinkKind(state, key) ? `<small>${liteLinkKind(state, key) === "offline" ? tHtml("连不上") : tHtml("被限制")}</small>` : ""}
+    ${liteSyncOther(state, key) ? `<small class="muted">${tHtml("在别的设备上")}</small>` : meta.loggedOut ? `<small>${tHtml("要登录")}</small>` : liteLinkKind(state, key) ? `<small>${liteLinkKind(state, key) === "offline" ? tHtml("连不上") : tHtml("被限制")}</small>` : ""}
   </button>`;
 }
 
@@ -4156,6 +4170,7 @@ async function liteDo(action: string, id: string, el: HTMLElement): Promise<void
   }
   if (action === "check-links") return liteCheckLinks();
   if (action.startsWith("relay-") && liteRelayFormDo(action, el)) return;
+  if (action.startsWith("sync-")) return liteSyncDo(action, el);
   if (action === "notes") return setModal({ kind: "notes-mobile", query: "" });
   if (action === "files-more" && modal.kind === "lite-files") {
     modal.shown += LITE_FILES_PAGE;
@@ -4377,8 +4392,211 @@ function renderLiteFilesModal(state: ManagerSnapshot, cur: Extract<ModalMode, { 
     </div>`;
 }
 
+// ---------- 一桌：电脑和手机同步聊天 ----------
+
+const RELAY_GUIDE_URL = `${PROJECT_GITHUB_URL}/blob/main/relay/README.md`;
+const ICON_PHONE_LINK = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="13" y="7" width="8" height="14" rx="2"/><path d="M17 3H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h4"/><path d="M6 20h3"/></svg>`;
+
+function liteSyncLabel(state: ManagerSnapshot | null): string {
+  return isMobilePlatform(state?.platform) ? t("连电脑") : t("连手机");
+}
+
+/** 别的设备上的号，这台没有 */
+function liteSyncOther(state: ManagerSnapshot, key: AccountKey): ChatSyncOther | undefined {
+  return state.chatSync?.others.find((o) => sameAccountKey(o.key, key));
+}
+
+function liteSyncPlatform(platform: string): string {
+  const names: Record<string, string> = { windows: "Windows", macos: "Mac", linux: "Linux", android: t("安卓手机"), ios: "iPhone" };
+  return names[platform] ?? platform;
+}
+
+function liteSyncStatus(view: ChatSyncView): { text: string; tone: "ok" | "warn" | "" } {
+  if (view.error) return { text: tBackend(view.error), tone: "warn" };
+  if (view.state !== "ok") return { text: t("正在连接…"), tone: "" };
+  if (Math.abs(view.clockOffSecs) > 90) return { text: t("这台设备的时间不准，聊天顺序可能会乱，请在系统设置里改成自动对时"), tone: "warn" };
+  if (view.pending > 0) return { text: t("正在同步，还有 {0} 条", view.pending), tone: "" };
+  if (view.devices.length < 2) return { text: t("等另一台设备扫码"), tone: "" };
+  return { text: t("两边都有了，新消息自动同步"), tone: "ok" };
+}
+
+async function openLiteSync(): Promise<void> {
+  await setModal({ kind: "lite-sync", urlDraft: "", codeDraft: "" });
+  await loadLiteSyncCode();
+}
+
+async function loadLiteSyncCode(): Promise<void> {
+  const cur = modal;
+  if (cur.kind !== "lite-sync" || cur.code || !snapshot?.chatSync?.linked) return;
+  try {
+    const [code, qr] = await invoke<[string, string]>("chat_sync_code");
+    cur.code = code;
+    cur.qr = qr;
+  } catch (err) {
+    cur.error = String(err);
+  }
+  if (modal === cur) rerenderPreservingScroll();
+}
+
+async function runLiteSync(cmd: string, args: Record<string, unknown>): Promise<boolean> {
+  const cur = modal;
+  if (cur.kind !== "lite-sync" || cur.saving) return false;
+  cur.saving = true;
+  cur.error = undefined;
+  rerenderPreservingScroll();
+  const ok = await callCommand(cmd, args);
+  cur.saving = false;
+  if (modal === cur) {
+    if (ok) cur.codeDraft = "";
+    rerenderPreservingScroll();
+    void loadLiteSyncCode();
+  }
+  return ok;
+}
+
+async function scanLiteSync(): Promise<void> {
+  const cur = modal;
+  if (cur.kind !== "lite-sync" || cur.saving) return;
+  try {
+    const scanned = await invoke<ScanQrResult>("scan_sync_qr_code");
+    if (modal !== cur || scanned.cancelled) return;
+    await runLiteSync("chat_sync_join", { code: (scanned.content || "").trim() });
+  } catch (err) {
+    cur.error = String(err);
+    if (modal === cur) rerenderPreservingScroll();
+  }
+}
+
+/** 同步窗口里的按钮 */
+async function liteSyncDo(action: string, el: HTMLElement): Promise<void> {
+  if (action === "sync-open") return openLiteSync();
+  if (modal.kind !== "lite-sync" || !snapshot) return;
+  if (action === "sync-start") return void (await runLiteSync("chat_sync_start", { url: modal.urlDraft.trim() }));
+  if (action === "sync-join") return void (await runLiteSync("chat_sync_join", { code: modal.codeDraft.trim() }));
+  if (action === "sync-scan") return scanLiteSync();
+  if (action === "sync-guide") return void invoke("open_external_url", { url: RELAY_GUIDE_URL }).catch(() => {});
+  if (action === "sync-copy" && modal.code) return void copyTextWithFlash(modal.code, el);
+  if (action === "sync-leave") {
+    return askLite(
+      t("断开这台设备？"),
+      t("这台上的聊天都留着，以后的新消息不再同步。别的设备不受影响。"),
+      t("断开"),
+      async () => void (await callCommand("chat_sync_leave", { everywhere: false }))
+    );
+  }
+  if (action === "sync-leave-all") {
+    return askLite(
+      t("全部断开，并清空中转？"),
+      t("中转上存的聊天和文件会删掉，所有设备都停止同步。每台设备上已有的聊天都还在。手机丢了、二维码给别人看到了，就用这个。"),
+      t("清空并断开"),
+      async () => void (await callCommand("chat_sync_leave", { everywhere: true }))
+    );
+  }
+}
+
+async function matchLiteSync(select: HTMLSelectElement): Promise<void> {
+  const state = snapshot;
+  const other = state?.chatSync?.others.find((o) => `${o.key.providerId}::${o.key.uuid}` === select.dataset.liteSyncMatch);
+  const mine = state?.accounts.find((a) => a.providerId === other?.key.providerId && a.uuid === select.value);
+  if (!other || !mine) return;
+  select.value = "";
+  await askLite(
+    t("「{0}」和「{1}」是同一个号？", other.name, localizeAccountAlias(mine.alias)),
+    t("对上以后，两边的聊天算在同一个号上，不能拆开。拿不准就先别对。"),
+    t("是同一个号"),
+    async () => void (await callCommand("chat_sync_match", { theirs: other.key, mine: { providerId: mine.providerId, uuid: mine.uuid } }))
+  );
+}
+
+function renderLiteSyncModal(state: ManagerSnapshot, m: Extract<ModalMode, { kind: "lite-sync" }>): string {
+  const view = state.chatSync;
+  const mobile = isMobilePlatform(state.platform);
+  const off = m.saving ? "disabled" : "";
+  const error = m.error ? `<div class="update-error-box" role="alert">${escapeHtml(tBackend(m.error))}</div>` : "";
+  const footer = `<div class="modal-footer"><button id="modal-cancel-btn" class="btn" type="button" ${off}>${tHtml("关闭")}</button></div>`;
+  const shell = (body: string) => `
+    <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
+      <div class="modal-card lite-sync-card">
+        <div class="modal-title">${escapeHtml(liteSyncLabel(state))}</div>
+        ${body}${error}${footer}
+      </div>
+    </div>`;
+  const paste = `
+    <textarea id="lite-sync-code" class="modal-textarea" rows="3" placeholder="yizhuo://link?…" aria-label="${tHtml("连接码")}" ${off}>${escapeHtml(m.codeDraft)}</textarea>
+    <button class="btn" data-lite-do="sync-join" type="button" ${off}>${m.saving ? tHtml("正在连接…") : tHtml("用连接码连上")}</button>`;
+
+  if (!view?.linked) {
+    const lost = view?.error && !m.error ? `<div class="update-error-box" role="alert">${escapeHtml(tBackend(view.error))}</div>` : "";
+    const intro = `<div class="modal-desc">${tHtml("群聊和私聊两边都有，新消息自动同步。登录信息不会传，每台设备上的号还是各自登录。")}</div>`;
+    if (mobile) {
+      return shell(`${intro}${lost}
+        <button class="btn primary lite-sync-main" data-lite-do="sync-scan" type="button" ${off}>${m.saving ? tHtml("正在连接…") : tHtml("扫电脑上的二维码")}</button>
+        <div class="modal-hint">${tHtml("二维码在电脑版一桌右上角的「连手机」里。")}</div>
+        ${liteMoreHtml("sync-paste", t("扫不了？贴连接码"), paste)}`);
+    }
+    return shell(`${intro}${lost}
+      <label class="modal-desc" for="lite-sync-url">${tHtml("中转地址")}</label>
+      <div class="lite-sync-line">
+        <input id="lite-sync-url" class="modal-input" type="url" placeholder="https://yizhuo-relay.….workers.dev" value="${escapeHtml(m.urlDraft)}" autocomplete="off" spellcheck="false" ${off} />
+        <button class="btn primary" data-lite-do="sync-start" type="button" ${off}>${m.saving ? tHtml("正在连接…") : tHtml("开始")}</button>
+      </div>
+      <div class="modal-hint">${tHtml("中转是你自己的一个小网址，电脑关着时替你存消息。内容先加密再放上去，它看不到。")} <button class="mini-link-btn" data-lite-do="sync-guide" type="button">${tHtml("还没有？照着点几下就能搭一个，免费")}</button></div>
+      ${liteMoreHtml("sync-paste", t("别的设备已经连上了？贴连接码"), paste)}`);
+  }
+
+  const status = liteSyncStatus(view);
+  const qr = m.qr
+    ? `<div class="lite-sync-qr"><div class="lite-sync-qr-img" role="img" aria-label="${tHtml("连接二维码")}">${m.qr}</div>
+        <div class="lite-sync-qr-text"><strong>${tHtml("手机打开一桌，点右上角加号里的「连电脑」，扫这个码")}</strong>
+        <span>${tHtml("这个码等于钥匙，扫到的人能看到全部聊天，别发给别人。")}</span>
+        <button class="mini-link-btn" data-lite-do="sync-copy" type="button">${tHtml("复制连接码")}</button></div></div>`
+    : "";
+  const devices = view.devices
+    .map((d) => `<div class="lite-sync-row"><span>${escapeHtml(d.name || liteSyncPlatform(d.platform))}</span><em>${d.current ? tHtml("这台") : escapeHtml(liteSyncPlatform(d.platform))}</em></div>`)
+    .join("");
+  const others = view.others
+    .map((o) => {
+      const id = `${o.key.providerId}::${o.key.uuid}`;
+      const mine = state.accounts.filter((a) => a.providerId === o.key.providerId);
+      const pick = mine.length
+        ? `<select class="modal-input" data-lite-sync-match="${escapeHtml(id)}" aria-label="${tHtml("{0} 是这台上的哪个号", escapeHtml(o.name))}" ${off}>
+            <option value="">${tHtml("是这台上的…")}</option>
+            ${mine.map((a) => `<option value="${escapeHtml(a.uuid)}">${escapeHtml(localizeAccountAlias(a.alias))}</option>`).join("")}
+          </select>`
+        : `<em>${tHtml("这台没登录")}</em>`;
+      return `<div class="lite-sync-row"><span>${escapeHtml(o.name)}<small>${escapeHtml(o.device)}</small></span>${pick}</div>`;
+    })
+    .join("");
+  const showQr = !mobile && view.devices.length < 2;
+  return shell(`
+    <div class="lite-sync-status ${status.tone}" role="status"><i></i><span>${escapeHtml(status.text)}</span></div>
+    ${showQr ? qr : ""}
+    ${devices ? `<div class="lite-info-card">${devices}</div>` : ""}
+    ${others ? `<div class="modal-desc">${tHtml("下面这些号只在别的设备上。它们说过的话这里都看得到，要在这台上问它们，先在这台登录。")}</div><div class="lite-info-card">${others}</div>` : ""}
+    ${!showQr ? liteMoreHtml("sync-qr", t("再连一台设备"), qr) : ""}
+    <div class="modal-hint">${tHtml("超过 {0}MB 的文件不同步，只在原来那台上看。", Math.round(view.maxFileBytes / 1024 / 1024))}</div>
+    <div class="lite-sync-ops">
+      <button class="mini-link-btn" data-lite-do="sync-leave" type="button" ${off}>${tHtml("断开这台设备")}</button>
+      <button class="mini-link-btn danger" data-lite-do="sync-leave-all" type="button" ${off}>${tHtml("全部断开，并清空中转")}</button>
+    </div>`);
+}
+
+/** 别的设备上谁在回答。答完整段传过来，免得一个字一个字地耗中转额度 */
+function renderLiteSyncBusyBar(state: ManagerSnapshot, group: GroupChatRecord): string {
+  const busyThere = (state.chatSync?.busy ?? []).filter((b) => b.groupId === group.id);
+  if (busyThere.length === 0) return "";
+  const where = busyThere[0].device || t("别的设备");
+  const names = [...new Set(busyThere.map((b) => b.name))];
+  const who = names.length > 3 ? t("{0} 等 {1} 个", names.slice(0, 3).join(t("、")), names.length) : names.join(t("、"));
+  const text = busyThere.some((b) => b.waiting)
+    ? tHtml("{0} 在「{1}」上等你点同意", escapeHtml(who), escapeHtml(where))
+    : tHtml("{0} 正在「{1}」上回答，答完这里就有", escapeHtml(who), escapeHtml(where));
+  return `<div class="lite-live-bar" role="status"><span>${text}</span></div>`;
+}
+
 function renderLiteModal(state: ManagerSnapshot): string | null {
   const cur = modal;
+  if (cur.kind === "lite-sync") return renderLiteSyncModal(state, cur);
   if (cur.kind === "lite-info") {
     const target = liteTarget(cur.id);
     return `
@@ -5291,6 +5509,7 @@ function initLiteActions(): void {
   });
   document.addEventListener("change", (ev) => {
     const el = ev.target;
+    if (el instanceof HTMLSelectElement && el.dataset.liteSyncMatch) return void matchLiteSync(el);
     if (!(el instanceof HTMLSelectElement) || el.id !== "lite-leader-select") return;
     const [providerId, uuid] = el.value.split("::");
     void setLiteWorkflow({ leader: { providerId: providerId as ProviderId, uuid } });
@@ -5298,6 +5517,10 @@ function initLiteActions(): void {
   document.addEventListener("input", (ev) => {
     const el = ev.target;
     if (el instanceof HTMLTextAreaElement && el.id === "lite-notice-input" && modal.kind === "lite-notice") modal.draft = el.value;
+    if (modal.kind === "lite-sync" && (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement)) {
+      if (el.id === "lite-sync-code") modal.codeDraft = el.value;
+      if (el.id === "lite-sync-url") modal.urlDraft = el.value;
+    }
     if (el instanceof HTMLTextAreaElement && modal.kind === "lite-relay") {
       const draft = liteRelayDrafts[modal.groupId];
       if (draft && el.id === "lite-relay-brief") draft.brief = el.value;
@@ -8499,6 +8722,7 @@ function renderDesktopTopCapsuleBar(state: ManagerSnapshot): string {
       <div class="glass-topbar-right">
         ${renderUpdatePill()}
         ${renderLiteNotesBtn(state, "glass-icon-pill")}
+        <button class="glass-icon-pill lite-sync-pill ${state.chatSync?.linked ? liteSyncStatus(state.chatSync).tone : ""}" data-lite-do="sync-open" title="${tHtml("连手机")}" aria-label="${tHtml("连手机")}" type="button">${ICON_PHONE_LINK}</button>
         <button id="settings-btn" class="glass-icon-pill" title="${tHtml("设置")}" aria-label="${tHtml("设置")}" type="button">${ICON_SETTINGS}</button>
         ${winControls}
       </div>
@@ -10264,7 +10488,7 @@ function resolveMemberMeta(
       key,
       isExternal: true,
       ext,
-      alias: ext?.name ?? key.uuid.slice(0, 6),
+      alias: ext?.name ?? liteSyncOther(state, key)?.name ?? key.uuid.slice(0, 6),
       providerShort: key.providerId === "api" ? "API" : "CLI",
       loggedOut: !ext,
       pageError: null,
@@ -10276,7 +10500,7 @@ function resolveMemberMeta(
   const loggedOut = !acc || (!isCustomProviderId(key.providerId) && acc.authState === "logged_out");
   const { roleUid } = key.providerId === "cue" ? parseCueRoleUuid(key.uuid) : { roleUid: null };
   const cueRole = roleUid ? (acc?.cueAgents ?? []).find((p) => p.agentUid === roleUid) : undefined;
-  const baseAlias = acc?.alias ?? key.uuid.slice(0, 6);
+  const baseAlias = acc?.alias ?? liteSyncOther(state, key)?.name ?? key.uuid.slice(0, 6);
   const displayAlias = cueRole?.name ? `${cueRole.name}·${baseAlias}` : baseAlias;
   return {
     key,
@@ -11447,6 +11671,7 @@ function isModalCloseBlocked(m: ModalMode): boolean {
     m.kind === "lite-grok" ||
     m.kind === "lite-notice" ||
     m.kind === "lite-relay" ||
+    m.kind === "lite-sync" ||
     m.kind === "custom-provider" ||
     m.kind === "prompt-templates" ||
     m.kind === "note-editor"
@@ -11533,7 +11758,8 @@ async function setModal(
     void invoke("stop_lan_sync_share").catch(() => {});
   }
   if (!opts?.preserveReturnStack) {
-    const isParentModal = modal.kind === "cue-auth" || modal.kind === "notes-mobile" || modal.kind === "lite-files";
+    const isParentModal =
+      modal.kind === "cue-auth" || modal.kind === "notes-mobile" || modal.kind === "lite-files" || modal.kind === "lite-sync";
     const isChildModal =
       next.kind === "media-preview" ||
       next.kind === "note-picker" ||
@@ -11745,6 +11971,7 @@ async function callCommand(
         (modal.kind === "external-agents" || modal.kind === "brain")) ||
       modal.kind === "lite-claude" ||
       modal.kind === "lite-grok" ||
+      modal.kind === "lite-sync" ||
       (cmd === "update_app_settings" && modal.kind === "settings")
     ) {
       modal.error = String(err);
@@ -14433,6 +14660,27 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       .filter(Boolean)
       .join("");
 
+    // 只在别的设备上登录的成员：留着或者拿掉都行，这台不能新加
+    const elsewhere = (gModal.group?.members ?? []).filter((m) => liteSyncOther(state, m));
+    const elsewhereHtml = elsewhere.length === 0 ? "" : `
+          <div class="group-picker-section">
+            <div class="group-picker-provider"><span>${tHtml("在别的设备上")}</span></div>
+            <div class="group-member-list">
+              ${elsewhere
+                .map((m) => {
+                  const name = liteSyncOther(state, m)?.name ?? "";
+                  const checked = gModal.selectedMembers.some((x) => sameAccountKey(x, m));
+                  return `
+                    <button class="group-member-option ${checked ? "selected" : ""}" data-toggle-group-member="1" data-member-provider="${escapeHtml(m.providerId)}" data-member-uuid="${escapeHtml(m.uuid)}" type="button" ${saving ? "disabled" : ""}>
+                      <span class="group-check-box">${liteOrderMark(gModal.selectedMembers, m.providerId, m.uuid)}</span>
+                      ${renderMemberAvatarNode(state, undefined, name, "mini")}
+                      <span class="group-option-meta"><span class="group-option-name">${escapeHtml(name)}</span></span>
+                    </button>`;
+                })
+                .join("")}
+            </div>
+          </div>`;
+
     const extKindGroups: Array<{ id: string; title: string; pid: "api" | "cli" }> = [
       { id: "api", title: "OpenAI API", pid: "api" },
       { id: "cli", title: "Claude", pid: "cli" },
@@ -16748,6 +16996,7 @@ function renderMobileQuickMenu(state: ManagerSnapshot): string {
             `<button class="mobile-quick-item" data-quick-add-provider="${escapeHtml(p.id)}" type="button">${renderProviderLogo(p, "mobile-quick-logo")}<span>${tHtml("加一个 {0} 账号", escapeHtml(liteProviderName(p)))}</span></button>`
         )
         .join("")}
+      <button class="mobile-quick-item" data-lite-do="sync-open" type="button">${ICON_PHONE_LINK}<span>${tHtml("连电脑")}</span></button>
     </div>
   `;
 }
@@ -20057,6 +20306,7 @@ function renderGroupLiveStatusSlotHtml(state: ManagerSnapshot, group: GroupChatR
   const relayLive = group.relayRun?.state === "running" || group.relayRun?.state === "stopping";
   return (
     renderLiteOfflineBar(state, group) +
+    renderLiteSyncBusyBar(state, group) +
     renderGroupTaskSummaryBarHtml(state, group) +
     (relayLive ? "" : renderGroupRoundStatusBarHtml(state, group)) +
     renderLiteRelayBar(state, group)
