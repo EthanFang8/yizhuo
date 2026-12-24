@@ -6,6 +6,8 @@
   <true/>
   <key>UIFileSharingEnabled</key>
   <true/>
+  <key>NSCameraUsageDescription</key>
+  <string>用于扫电脑上的二维码连上聊天同步，或在 AI 助手页面中视频通话</string>
   <key>NSPhotoLibraryAddUsageDescription</key>
   <string>保存图片和媒体文件到您的系统相册</string>
   <key>NSPhotoLibraryUsageDescription</key>
