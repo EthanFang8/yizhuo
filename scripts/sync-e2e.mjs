@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { check, closePolicy, has, open, q, stopApp, type, until } from "./app-e2e.mjs";
+import { LanPeer, scan } from "./lan-peer.mjs";
 import { SyncPeer } from "./sync-peer.mjs";
 
 const [appExe] = process.argv.slice(2);
@@ -57,13 +58,77 @@ try {
   await say("@小助手 明天出门带什么");
   await until(async () => (await local()).messages.at(-1).status === "done", "连之前先聊一轮");
 
-  // 1. 开始同步，出二维码
+  // 1. 同一个 WiFi：一打开就有二维码，手机扫了、电脑上点了才给
   await ui.click('.lite-rail [data-lite-do="sync-open"]');
-  await until(() => has(ui, "#lite-sync-url"), "连手机窗口");
+  await until(() => has(ui, ".lite-sync-qr-img svg"), "同一个 WiFi 的二维码");
+  await ui.shot("lan-1-qr");
+  const offer = async () => {
+    const got = await ui.invoke("chat_pair_open", { withLogins: true });
+    await until(async () => (await state()).chatSync.pair?.state === "waiting", "等手机扫码");
+    return got.code;
+  };
+  let wifi = await offer();
+  check(/a=(10|172|192)\./.test(wifi), "二维码里是家里网络的地址");
+  let iphone = await scan(wifi, "Ethan 的 iPhone");
+  await until(() => has(ui, ".lite-pair-ask"), "电脑上问要不要连");
+  check((await ui.text(".lite-pair-ask")).includes("Ethan 的 iPhone"), "看得到是哪台设备");
+  check((await ui.text(".lite-pair-digits")).trim() === iphone.digits, "两边四位数一样");
+  await ui.shot("lan-2-ask");
+  check(await scan(wifi, "第二个人").then(() => false, () => true), "同一张二维码不能扫第二次");
+  await ui.click('[data-lite-do="sync-no"]');
+  let gift = await iphone.gift;
+  check(!gift.ok && !gift.link && !gift.logins.length, "点「不是我的」，什么都没给出去");
+  await until(() => has(ui, '[data-lite-do="sync-offer"]'), "可以换一张二维码");
+  await ui.shot("lan-3-refused");
+
+  // 一个假的 Muse 号，登录也是假的：只看它是不是原样带到手机上
+  await ui.invoke("add_account", { providerId: "muse", alias: "测试用的缪", rawCookies: "yizhuo_e2e=FAKE-LOGIN" });
+  wifi = await offer();
+  iphone = await scan(wifi, "Ethan 的 iPhone");
+  await until(() => has(ui, '[data-lite-do="sync-yes"]'), "再问一次");
+  await ui.click('[data-lite-do="sync-yes"]');
+  gift = await iphone.gift;
+  check(gift.ok && gift.link.startsWith("yizhuo://link?"), "点了「连接」才给");
+  console.log("带过去的号", q(gift.logins.map((l) => ({ p: l.p, name: l.name, cookies: l.cookies.map((c) => `${c.domain} ${c.name}`) }))), "没带的", q(gift.left));
+  check(gift.logins.some((l) => l.name === "测试用的缪" && l.cookies.some((c) => c.value === "FAKE-LOGIN")), "Muse 的登录带过去了");
+  check(gift.left.some((l) => l.name === "小助手" && l.computerOnly), "只能在电脑上用的号写明白了");
+  check(!JSON.stringify(gift).includes("sk-do-not-leak"), "接口密钥没有带出去");
+  iphone.thank(gift.logins.map((l) => ({ key: { providerId: l.p, uuid: l.u }, name: l.name, had: false })));
+  await until(async () => (await ui.text(".lite-sync-card")).includes("连好了"), "电脑显示连好了");
+  await ui.shot("lan-4-done");
+  const lan = LanPeer.from(gift.link, { name: "Ethan 的 iPhone", platform: "ios" });
+  await lan.hello();
+  await lan.device([]);
+  await until(async () => (await lan.messages(groupId)).length >= 2, "同一个 WiFi 里，手机上有以前的聊天");
+  await lan.say(groupId, { text: "同一个 WiFi 里手机上说的" });
+  await until(async () => (await local()).messages.some((m) => m.content.includes("同一个 WiFi 里手机上说的")), "手机说的，电脑上有");
+  await until(async () => (await state()).chatSync.devices.length === 2, "电脑上看得到这台手机");
+  await ui.click("#modal-cancel-btn");
+  await ui.click('.lite-rail [data-lite-do="sync-open"]');
+  await until(() => has(ui, '[data-lite-more="sync-relay"]'), "平时的样子");
+  await ui.shot("lan-5-linked");
+
+  // 软件关掉重开，手机不用重新扫
+  ui.close();
+  await stopApp();
+  ui = await open(appExe);
+  await until(async () => (await lan.hello().then(() => true, () => false)), "电脑重开后，手机自己连得上", 60);
+  const appDir = join(process.env.APPDATA ?? "", "com.ethanfang.yizhuo");
+  const saved = ["chat_room.db", "chat_room.db-wal"].map((f) => { try { return readFileSync(join(appDir, f)).toString("latin1"); } catch { return ""; } }).join("");
+  console.log("电脑上替手机存的", saved.length, "字节");
+  check(!saved.includes("FAKE-LOGIN") && !saved.includes(Buffer.from("明天出门").toString("latin1")), "替手机存的都是密文，更没有登录");
+
+  // 换成自己的中转：原来的手机知道断开了
+  await ui.click('.lite-rail [data-lite-do="sync-open"]');
+  await until(() => has(ui, '[data-lite-more="sync-relay"]'), "换成中转的入口");
+  await ui.click('[data-lite-more="sync-relay"] > summary');
+  await until(() => has(ui, "#lite-sync-url"), "填中转地址");
   await ui.shot("sync-1-start");
   await type(ui, "#lite-sync-url", `http://127.0.0.1:${RELAY}`);
   await ui.click('[data-lite-do="sync-start"]');
   await until(() => has(ui, ".lite-sync-qr-img svg"), "二维码");
+  await until(async () => !(await state()).chatSync.lan, "换成了中转");
+  check(await lan.hello().then(() => false, () => true), "原来那条直连停了");
   await ui.shot("sync-2-qr");
   const [code] = await ui.invoke("chat_sync_code");
 

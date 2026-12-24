@@ -29,6 +29,7 @@ const SHAKE_SECS: u64 = 10;
 const MAX_CALL: usize = 8 * 1024 * 1024;
 /// 二维码多久过期
 pub const OFFER_SECS: u64 = 180;
+const FAREWELL_SECS: u64 = 20;
 /// 尽量固定在这个端口上，换了网络也好找
 const PORT: u16 = 47_813;
 
@@ -454,10 +455,18 @@ impl LanHost {
     Ok(port)
   }
 
-  pub fn close_room(&self) {
-    let mut state = self.state();
-    state.room = None;
-    self.close_if_idle(&mut state);
+  /// 不替手机存了。门再留一会儿，让正好没在听的手机也听到「已经断开」
+  pub fn close_room(self: &Arc<Self>) {
+    let Some(old) = self.room() else { return };
+    let host = Arc::clone(self);
+    tauri::async_runtime::spawn(async move {
+      tokio::time::sleep(Duration::from_secs(FAREWELL_SECS)).await;
+      let mut state = host.state();
+      if state.room.as_ref().is_some_and(|(_, room)| Arc::ptr_eq(room, &old)) {
+        state.room = None;
+        host.close_if_idle(&mut state);
+      }
+    });
   }
 
   pub fn room(&self) -> Option<Arc<Room>> {

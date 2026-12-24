@@ -1639,7 +1639,14 @@ impl SessionManager {
 
   /// 第一台：用自己的中转开始同步
   pub async fn chat_sync_start(self: &Arc<Self>, app: Option<AppHandle>, url: &str) -> Result<ManagerSnapshot, String> {
-    self.begin_chat_link(ChatLink::create(url)?, true).await?;
+    let link = ChatLink::create(url)?;
+    if self.chat_sync.is_host() {
+      // 从同一个 WiFi 换成中转：先占好中转，再断开原来的，免得两头落空
+      let probe = RelayClient::new(link.clone(), "dev-0000000000000000", Door::to(&link)?);
+      probe.hello(true).await.map_err(|e| link.explain(&e))?;
+      self.chat_sync_leave(true).await?;
+    }
+    self.begin_chat_link(link, true).await?;
     self.start_chat_sync(app);
     Ok(self.get_snapshot().await)
   }
@@ -1664,10 +1671,9 @@ impl SessionManager {
   pub async fn chat_sync_leave(self: &Arc<Self>, everywhere: bool) -> Result<ManagerSnapshot, String> {
     if let Some((link, client)) = self.chat_sync.client() {
       if self.chat_sync.is_host() {
-        // 这台就是中转，它断开就是都断开。留一口气让连着的手机听到
+        // 这台就是中转，它断开就是都断开
         self.chat_sync.round.fetch_add(1, Ordering::SeqCst);
         let _ = client.reset().await;
-        tokio::time::sleep(std::time::Duration::from_millis(600)).await;
       } else if everywhere {
         client.reset().await.map_err(|e| link.explain(&e))?;
         self.chat_sync.round.fetch_add(1, Ordering::SeqCst);

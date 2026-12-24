@@ -1,6 +1,7 @@
 // 在安卓模拟器里真装真开：先开给人装的包，再用带调试口的包把主要页面点一遍。不登录任何账号。
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { hostLan } from "./lan-peer.mjs";
 import { SyncPeer } from "./sync-peer.mjs";
 
 const PKG = "com.ethanfang.yizhuo";
@@ -152,6 +153,51 @@ try {
   sh("cmd uimode night yes"); await sleep(3000); shot("d3-dark"); sh("cmd uimode night no");
   // 连电脑：中转起在打包机上，「电脑」是按同样办法收发的脚本
   await click("#mobile-quick-menu-btn"); await click('.mobile-quick-menu [data-lite-do="sync-open"]'); shot("s1-scan");
+  const fill = (sel, value) => js(`(()=>{const e=document.querySelector(${JSON.stringify(sel)});e.value=${JSON.stringify(value)};e.dispatchEvent(new Event('input',{bubbles:true}));return true})()`);
+  const wait = async (what, test) => { for (let i = 0; i < 40; i++) { if (await Promise.resolve().then(test).catch(() => false)) return true; await sleep(750); } fail(`等不到：${what}`); return false; };
+  // 1. 同一个 WiFi：脚本装成电脑，手机贴它的码。登录是假的，只看有没有放进手机、掉了怎么说
+  const muse = "00000000-0000-4000-8000-0000000000a1";
+  let agree;
+  const agreed = new Promise((ok) => { agree = ok; });
+  const cookie = (domain, name) => ({ name, value: "FAKE-LOGIN", domain, path: "/", secure: true, httpOnly: true, sameSite: "none", maxAgeSecs: 86400 });
+  const gift = {
+    logins: [{ p: "muse", u: muse, name: "带过来的缪", at: Date.now(), born: Date.now(), cookies: [cookie(".meta.ai", "yizhuo_e2e"), cookie(".evil.example", "bad")] }],
+    left: [{ name: "Claude", computerOnly: true }],
+  };
+  const home = hostLan(8938, { gift, onScan: (who) => { console.log("扫码的设备", JSON.stringify(who)); return agreed; } });
+  await home.pc.hello(true);
+  await home.pc.device([{ p: "muse", u: muse, name: "带过来的缪" }]);
+  await home.pc.group("g-lan", "家里的群", [{ providerId: "muse", uuid: muse }]);
+  await home.pc.say("g-lan", { text: "同一个 WiFi 里电脑上说的" });
+  const pair = () => js("(async()=>(await window.__TAURI_INTERNALS__.invoke('get_manager_state')).chatSync.pair)()");
+  await click(".lite-sync-card .lite-more summary");
+  await fill("#lite-sync-code", home.code("10.0.2.2"));
+  await click('[data-lite-do="sync-join"]');
+  await wait("手机显示四位数", async () => (await js("document.querySelector('.lite-pair-digits')?.textContent"))?.trim() === home.seen.digits);
+  shot("l1-digits");
+  if (JSON.stringify(await js("(async()=>(await window.__TAURI_INTERNALS__.invoke('get_manager_state')).accounts.map(a=>a.uuid))()")).includes(muse)) fail("电脑没点之前，登录就过来了");
+  agree();
+  await wait("手机显示连好了", async () => (await pair())?.state === "done" && (await js("document.querySelector('.lite-sync-card')?.innerText")).includes("带过来的缪"));
+  shot("l2-done");
+  await sleep(20000);
+  shot("l3-checked");
+  console.log("带过来以后", await js("document.querySelector('.lite-sync-card')?.innerText"));
+  if (!(await js("document.querySelector('.lite-sync-card')?.innerText")).includes("去登录")) fail("假登录应该被认出来，提示去登录");
+  if (home.seen.thanks?.accounts?.length !== 1) fail("电脑不知道带过去了几个号");
+  if (Buffer.concat(home.seen.wire).includes("FAKE-LOGIN")) fail("路上看得到登录");
+  await click("#modal-cancel-btn");
+  await wait("家里的群到了手机", async () => (await text()).includes("家里的群"));
+  await click("#mobile-quick-menu-btn"); await click('.mobile-quick-menu [data-lite-do="sync-open"]');
+  await wait("平时的样子", async () => (await js("document.querySelector('.lite-sync-status')?.textContent"))?.includes("两边都有了"));
+  shot("l4-linked");
+  await click('[data-lite-do="sync-leave"]'); await click('[data-lite-do="confirm"]');
+  await wait("断开了", async () => !(await js("(async()=>(await window.__TAURI_INTERNALS__.invoke('get_manager_state')).chatSync.linked)()")));
+  home.close();
+  await js(`window.__TAURI_INTERNALS__.invoke('remove_account',{providerId:'muse',uuid:'${muse}'}).then(()=>1)`);
+  crashes("同一个 WiFi");
+  for (let i = 0; i < 3 && (await js("Boolean(document.querySelector('.modal-card'))")); i++) await back();
+  // 2. 走自己的中转
+  await click("#mobile-quick-menu-btn"); await click('.mobile-quick-menu [data-lite-do="sync-open"]');
   const relay = spawn(process.execPath, ["relay/server.mjs", "8937", "/tmp/relay.db"], { stdio: ["ignore", "pipe", "inherit"] });
   process.on("exit", () => relay.kill());
   await new Promise((ok) => relay.stdout.once("data", ok));
@@ -162,8 +208,6 @@ try {
   await pc.group("g-pc", "出门清单", [helper], { notice: "回答要短" });
   const ask = await pc.say("g-pc", { text: "明天出门带什么", at: Date.now() - 60000 });
   await pc.say("g-pc", { role: "assistant", by: helper, name: "工作号", text: "带伞，下午有雨。", at: Date.now() - 50000, task: { q: ask.id } });
-  const fill = (sel, value) => js(`(()=>{const e=document.querySelector(${JSON.stringify(sel)});e.value=${JSON.stringify(value)};e.dispatchEvent(new Event('input',{bubbles:true}));return true})()`);
-  const wait = async (what, test) => { for (let i = 0; i < 40; i++) { if (await Promise.resolve().then(test).catch(() => false)) return true; await sleep(750); } fail(`等不到：${what}`); return false; };
   await click(".lite-sync-card .lite-more summary");
   await fill("#lite-sync-code", pc.code("http://10.0.2.2:8937"));
   await click('[data-lite-do="sync-join"]');

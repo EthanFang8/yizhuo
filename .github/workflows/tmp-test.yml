@@ -19,3 +19,27 @@ jobs:
         with: { workspaces: "./src-tauri -> target" }
       - run: npm ci && npx vite build
       - run: cd src-tauri && cargo test --lib
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: 22, cache: npm }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: x86_64-pc-windows-msvc }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: "./src-tauri -> target" }
+      - run: npm ci
+      - run: node scripts/check-i18n.mjs
+      - run: npm run tauri -- build --target x86_64-pc-windows-msvc --bundles nsis --ci
+      - name: Try sync
+        shell: pwsh
+        timeout-minutes: 15
+        env: { SHOT_DIR: shots, SHOT_LOG: "1" }
+        run: |
+          New-Item -ItemType Directory shots -Force | Out-Null
+          $s = Get-ChildItem src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          Start-Process $s.FullName -ArgumentList "/S" -Wait
+          node scripts/sync-e2e.mjs "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
