@@ -144,6 +144,7 @@ try {
   await ui.click("#group-send-btn");
   await until(() => has(ui, ".lite-live-bar.offline"), "群里标出连不上", 90);
   await until(async () => (await group()).messages.at(-1).task?.waitingLinkMs, "在等网络", 90);
+  await until(async () => (await ui.text(`[data-chat-entry-id="group:${groupId}"]`)).includes("连不上"), "聊天列表也标出来", 10);
   check((await ui.text(`[data-chat-entry-id="group:${groupId}"]`)).includes("连不上"), `聊天列表也标出来：${await ui.text(`[data-chat-entry-id="group:${groupId}"]`)}`);
   check((await group()).messages.at(-1).status === "queued", "没有报错，在等网络");
   await ui.shot("relay-6-offline");

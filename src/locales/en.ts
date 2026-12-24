@@ -1,4 +1,5 @@
 export const english = {
+  "额度用完了，这段没做": "Out of quota. This part wasn't made",
   "连不上": "Can't connect",
   "网络恢复后自动重连": "Reconnects by itself when the network is back",
   "被限制": "Restricted",

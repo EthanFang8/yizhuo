@@ -717,6 +717,8 @@ export interface GroupChatMessage {
     waitingLinkMs?: number;
     /** 这句是替谁答的 */
     standInFor?: string;
+    /** 没答成的原因 */
+    failKind?: "offline" | "login" | "quota" | "blocked";
     /** 分段接力里的第几段，从 0 数 */
     relayStep?: number;
   };

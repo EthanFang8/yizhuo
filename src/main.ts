@@ -4449,7 +4449,24 @@ function liteGroupRowStatus(state: ManagerSnapshot, group: GroupChatRecord): Lit
 
 function liteRowStatusHtml(st: LiteRowStatus): string {
   if (!st.text) return "";
-  return `<span class="lite-row-status ${st.tone}"${st.title ? ` title="${escapeHtml(st.title)}"` : ""}>${escapeHtml(st.text)}</span>`;
+  const sub = st.sub ? `<span class="lite-row-extra">${escapeHtml(st.sub)}</span>` : "";
+  return `<span class="lite-row-status ${st.tone}"${st.title ? ` title="${escapeHtml(st.title)}"` : ""}>${escapeHtml(st.text)}${sub}</span>`;
+}
+
+function liteGroupRowStatusHtml(state: ManagerSnapshot, group: GroupChatRecord): string {
+  return liteRowStatusHtml(liteGroupRowStatus(state, group)) || `<span class="lite-row-status muted">${tHtml("{0} 人", group.members.length)}</span>`;
+}
+
+// 光标在输入框里时只重画消息，左边列表上的状态单独换
+function patchLiteRowStatuses(state: ManagerSnapshot): void {
+  const patch = (id: string, html: string) => {
+    const top = document.querySelector<HTMLElement>(`.wx-chat-row[data-chat-entry-id="${CSS.escape(id)}"] .wx-chat-top`);
+    if (!top) return;
+    top.querySelector(".lite-row-status")?.remove();
+    top.insertAdjacentHTML("beforeend", html);
+  };
+  for (const g of state.groupChats) patch(`group:${g.id}`, liteGroupRowStatusHtml(state, g));
+  for (const a of state.accounts) patch(`acc:${a.providerId}:${a.uuid}`, liteRowStatusHtml(liteAccountStatus(state, a)));
 }
 
 // 断线的消息在等什么
@@ -8731,7 +8748,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
           <div class="wx-chat-body">
             <div class="wx-chat-top">
               <span class="wx-chat-name">${escapeHtml(g.name)}</span>
-              ${liteRowStatusHtml(liteGroupRowStatus(state, g)) || `<span class="lite-row-status muted">${tHtml("{0} 人", g.members.length)}</span>`}
+              ${liteGroupRowStatusHtml(state, g)}
             </div>
           </div>
         </div>
@@ -8806,13 +8823,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
           <div class="wx-chat-body">
             <div class="wx-chat-top">
               <span class="wx-chat-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
-              ${(() => {
-                const st = liteAccountStatus(state, acc);
-                if (!st.text) return "";
-                const title = st.title ? ` title="${escapeHtml(st.title)}"` : "";
-                const sub = st.sub ? `<span class="lite-row-extra">${escapeHtml(st.sub)}</span>` : "";
-                return `<span class="lite-row-status ${st.tone}"${title}>${escapeHtml(st.text)}${sub}</span>`;
-              })()}
+              ${liteRowStatusHtml(liteAccountStatus(state, acc))}
             </div>
           </div>
         </div>
@@ -20196,7 +20207,7 @@ function renderGroupMessagesHtml(
                       : msg.status === "needs_auth"
                         ? `<span class="group-status-pill warn">${tHtml("需重新登录")}</span>`
                         : msg.status === "error"
-                          ? `<span class="group-status-pill err">${unconfirmed ? tHtml("提交待确认") : tHtml("没答成")}</span>`
+                          ? `<span class="group-status-pill err">${msg.task?.failKind === "quota" ? tHtml("额度用完") : unconfirmed ? tHtml("提交待确认") : tHtml("没答成")}</span>`
                           : "";
                         const standInPill = msg.task?.standInFor
               ? `<span class="lite-stand-in-pill" title="${tHtml("{0} 的额度用完了", escapeHtml(msg.task.standInFor))}">${tHtml("替 {0} 答", escapeHtml(msg.task.standInFor))}</span>`
@@ -20311,6 +20322,8 @@ function renderGroupMessagesHtml(
                     </div>
                   </div>
                 `
+                : relayStep !== undefined && msg.status === "error" && msg.task?.failKind === "quota"
+                  ? `<div class="group-msg-pending">${tHtml("额度用完了，这段没做")}</div>`
                 : msg.status === "error" && msg.error
                   ? `
                     <div class="group-error-box">
@@ -33559,6 +33572,7 @@ async function bootstrap(): Promise<void> {
         }
         const summarySlot = document.querySelector<HTMLElement>("#lite-summary-slot");
         if (summarySlot) summarySlot.innerHTML = renderLiteSummaryHtml(snapshot!, nextGroup);
+        if (!isMobilePlatform(snapshot!.platform)) patchLiteRowStatuses(snapshot!);
         bindGroupLiveStatusEvents();
         bindChatMessageScrollTracking();
         restoreScrollPosition();

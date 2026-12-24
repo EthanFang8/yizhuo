@@ -99,7 +99,7 @@ if(location.hash.startsWith("#relay")||location.hash==="#offline"){ // 六个 Mu
   if(state==="fail"){Object.assign(steps[3],{state:"failed",error:"等了很久没等到第 4 段的成品"})}
   const run={id:"r1",userMsgId:"v0",brief:"竖屏 9:16，每段 10 秒，写实风格",output:"video",members:who.slice(0,6),current:2,steps,createdAtMs:now,state:state==="live"?"running":state==="done"?"done":"paused",...(state==="out"?{pause:"quota_out"}:state==="fail"?{pause:"by_user"}:state==="closed"?{pause:"app_closed"}:{})};
   const msgs=[T(M("v0","user",null,"","接力做 12 段视频\n\n竖屏 9:16，每段 10 秒，写实风格\n\n第 1 段："+texts[0]+"\n第 2 段："+texts[1]+"\n第 3 段："+texts[2]+"\n…后面还有 9 段",{targets:who.slice(0,6)}),40)];
-  steps.forEach((s,i)=>{if(s.msgId)msgs.push(T(M(s.msgId,"assistant",s.by,s.byName,"",{status:s.state==="making"?"streaming":s.state==="failed"?"error":"done",error:s.error??null,task:task(i),media:s.state==="done"?[clip(i+1)]:[]}),30-i*2))});
+  steps.forEach((s,i)=>{if(i===3)msgs.push(T(M("q3","assistant",who[0],names[0],"",{status:"error",error:"HTTP 429",task:task(3,{failKind:"quota"})}),25));if(s.msgId)msgs.push(T(M(s.msgId,"assistant",s.by,s.byName,"",{status:s.state==="making"?"streaming":s.state==="failed"?"error":"done",error:s.error??null,task:task(i),media:s.state==="done"?[clip(i+1)]:[]}),30-i*2))});
   S.groupChats=[{...g("g1","剧本接力",state==="new"?[]:msgs,all),workflowMode:"parallel",...(state==="new"?{}:{relayRun:run})},g("g2","选题会",[],[who[0],who[6]])];
  }
  S.activeGroupId=location.search.includes("windows")?"g1":null}
