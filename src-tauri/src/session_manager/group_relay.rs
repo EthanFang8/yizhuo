@@ -215,6 +215,10 @@ impl SessionManager {
       } else {
         Self::cache_user_upload_attachments(&locked.app_data_dir, &atts)?
       };
+      // 新开的一批，每个号都重新看一遍还有没有额度
+      for key in &lineup {
+        locked.quota_out_until_ms.remove(&base_account_key(key));
+      }
       let ts = now_ms();
       let user_msg_id = Uuid::new_v4().hyphenated().to_string();
       let message = GroupChatMessage {
@@ -294,6 +298,7 @@ impl SessionManager {
       let run = group.relay_run.as_deref_mut().ok_or_else(|| "这批活已经收起来了".to_string())?;
       let live = matches!(run.state, RelayState::Running | RelayState::Stopping);
       let mut unblock = None;
+      let mut retry: Vec<AccountKey> = Vec::new();
       let go = match action {
         RelayAction::Pause => {
           if live {
@@ -308,6 +313,9 @@ impl SessionManager {
           run.state = RelayState::Running;
           run.pause = None;
           unblock = run.members.get(run.current).map(base_account_key);
+          if action == RelayAction::Resume {
+            retry = run.members.iter().map(base_account_key).collect();
+          }
           true
         }
         RelayAction::Redo | RelayAction::Skip => {
@@ -339,6 +347,10 @@ impl SessionManager {
       if let Some(key) = unblock {
         locked.link_issues.remove(&key);
         locked.quota_out_until_ms.remove(&key);
+      }
+      // 用户点了接着做，多半是额度回来了：之前记的「用完了」不算数，重新看一遍
+      for key in &retry {
+        locked.quota_out_until_ms.remove(key);
       }
       locked.persist_metadata()?;
       (Self::snapshot_from_locked(&locked), go)

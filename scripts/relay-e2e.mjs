@@ -127,6 +127,8 @@ try {
   await stopApp();
   slow = 500;
   ui = await open(appExe);
+  await until(() => has(ui, `[data-chat-entry-id="group:${groupId}"]`), "重开后的列表");
+  await ui.click(`[data-chat-entry-id="group:${groupId}"]`);
   await until(() => has(ui, ".lite-live-bar.relay.paused"), "重开后还在");
   check((await run()).pause === "app_closed" && (await run()).steps[0].state === "done", `重开后停在断的那段：${await ui.text(".lite-relay-head")}`);
   await ui.shot("relay-5-reopen");
