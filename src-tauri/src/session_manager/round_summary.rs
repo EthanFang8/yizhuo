@@ -327,6 +327,7 @@ mod tests {
       task_cards: Vec::new(),
       relay_templates: Vec::new(),
       automation: Default::default(),
+      relay_run: None,
     };
     let (user_id, reply_id) = {
       let mut locked = mgr.inner.lock().await;
@@ -455,6 +456,7 @@ mod tests {
       task_cards: Vec::new(),
       relay_templates: Vec::new(),
       automation: Default::default(),
+      relay_run: None,
     };
     mgr.inner.lock().await.store.group_chats.push(group);
 

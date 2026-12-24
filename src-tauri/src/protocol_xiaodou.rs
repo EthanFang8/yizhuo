@@ -1488,6 +1488,7 @@ pub async fn fetch_latest_reply_for_thread(
   proxy_url: Option<&url::Url>,
   cookie_header: &str,
   thread_url: Option<&str>,
+  sent_prompt: Option<&str>,
 ) -> ProtocolOutcome<ProtocolReply> {
   if extract_xiaodou_session(cookie_header).is_none() {
     return ProtocolOutcome::NeedsAuth("小豆登录过期了，请重新登录".to_string());
@@ -1505,9 +1506,29 @@ pub async fn fetch_latest_reply_for_thread(
     }
   };
   let target_cid = thread_url.and_then(parse_xiaodou_conv_id_from_thread_url);
+  // 只认我们问的那一句：在它之后、下一句提问之前的才是它的回答
+  let time_of = |m: &Value| m.get("create_time").and_then(|v| v.as_i64()).unwrap_or(0);
+  let mut window = (i64::MIN, i64::MAX);
+  if let Some(prompt) = sent_prompt {
+    use crate::protocol_client::{match_sent_prompt, PromptMatch, ERR_PROMPT_NOT_ARRIVED, ERR_PROMPT_UNSURE};
+    let mut asked: Vec<(i64, PromptMatch)> = snap
+      .messages
+      .iter()
+      .filter(|m| m.get("user_type").and_then(|v| v.as_i64()) == Some(1))
+      .map(|m| (time_of(m), match_sent_prompt(prompt, &extract_text_from_message_obj(m))))
+      .collect();
+    asked.sort_by_key(|(at, _)| *at);
+    let Some(idx) = asked.iter().rposition(|(_, hit)| *hit == PromptMatch::Same) else {
+      let unsure = asked.is_empty() || asked.iter().any(|(_, hit)| *hit == PromptMatch::Unsure);
+      let why = if unsure { ERR_PROMPT_UNSURE } else { ERR_PROMPT_NOT_ARRIVED };
+      return ProtocolOutcome::FallbackWebView(why.to_string());
+    };
+    window = (asked[idx].0, asked.get(idx + 1).map_or(i64::MAX, |(at, _)| *at));
+  }
   let candidates: Vec<&Value> = snap
     .messages
     .iter()
+    .filter(|m| sent_prompt.is_none() || (window.0..window.1).contains(&time_of(m)))
     .filter(|m| m.get("user_type").and_then(|v| v.as_i64()) == Some(2))
     .filter(|m| {
       if let Some(ref cid) = target_cid {
@@ -1781,6 +1802,12 @@ pub async fn send_and_stream_reply_in_channel(
             r
           }
           Err(e) => {
+            // 两次都没连上，肯定没问出去
+            if first_err.is_connect() && e.is_connect() {
+              if let Some(checkpoint) = checkpoint {
+                let _ = checkpoint(false).await;
+              }
+            }
             return ProtocolOutcome::FallbackWebView(format!(
               "发送小豆消息失败: {}",
               crate::protocol_client::format_reqwest_error(&e)
@@ -1908,6 +1935,7 @@ pub async fn send_and_stream_reply_in_channel(
   }
 
   let mut final_text = acc.combined_text();
+  let acc_text = final_text.clone();
   let mut collected_media = acc.media;
   let effective_target_cid = acc
     .conversation_id
@@ -2014,7 +2042,13 @@ pub async fn send_and_stream_reply_in_channel(
   }
 
   if final_text.is_empty() && collected_media.is_empty() {
-    return ProtocolOutcome::FallbackWebView("小豆未返回有效文本内容".to_string());
+    return ProtocolOutcome::FallbackWebView(
+      if stream_errored { "小豆连接中断，回答没收完" } else { "小豆未返回有效文本内容" }.to_string(),
+    );
+  }
+  // 断线了，回头去取也没取到更完整的：手上只有半截，不能当成答完
+  if stream_errored && !acc.finished && collected_media.is_empty() && final_text == acc_text {
+    return ProtocolOutcome::FallbackWebView("小豆连接中断，回答没收完".to_string());
   }
 
   let final_conv_id = acc

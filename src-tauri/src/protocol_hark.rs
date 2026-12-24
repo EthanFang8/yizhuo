@@ -1627,6 +1627,11 @@ pub async fn send_and_poll_reply(
             {
               Ok(r) => r,
               Err(e) => {
+                if first_err.is_connect() && e.is_connect() {
+                  if let Some(checkpoint) = checkpoint {
+                    let _ = checkpoint(false).await;
+                  }
+                }
                 return ProtocolOutcome::FallbackWebView(format!(
                   "Hark 发送请求失败: {}",
                   crate::protocol_client::format_reqwest_error(&e)

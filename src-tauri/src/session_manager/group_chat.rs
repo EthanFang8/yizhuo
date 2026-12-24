@@ -532,6 +532,7 @@ impl SessionManager {
         task_cards: Vec::new(),
         relay_templates: Vec::new(),
         automation: Default::default(),
+        relay_run: None,
       };
       let new_id = record.id.clone();
       let group_payload = Self::group_metadata_event_payload(&record);
@@ -1397,8 +1398,10 @@ impl SessionManager {
       .position(|g| g.id == group_id)
       .ok_or_else(|| "未找到对应的群聊".to_string())?;
     let prev = std::mem::take(&mut locked.store.group_chats[idx].messages);
+    let prev_run = locked.store.group_chats[idx].relay_run.take();
     if let Err(err) = locked.persist_metadata() {
       locked.store.group_chats[idx].messages = prev;
+      locked.store.group_chats[idx].relay_run = prev_run;
       return Err(err);
     }
     if let Ok(mut map) = self.group_webview_interactions.lock() {
@@ -1446,6 +1449,7 @@ impl SessionManager {
     let prev_msgs = std::mem::take(&mut locked.store.group_chats[idx].messages);
     let prev_bindings = std::mem::take(&mut locked.store.group_chats[idx].thread_bindings);
     let prev_ctx = locked.store.group_chats[idx].shared_context.clone();
+    let prev_run = locked.store.group_chats[idx].relay_run.take();
     if !keep_shared_context {
       locked.store.group_chats[idx].shared_context.clear();
     }
@@ -1454,6 +1458,7 @@ impl SessionManager {
       g.messages = prev_msgs;
       g.thread_bindings = prev_bindings;
       g.shared_context = prev_ctx;
+      g.relay_run = prev_run;
       return Err(err);
     }
     if let Ok(mut map) = self.group_webview_interactions.lock() {
@@ -2265,7 +2270,7 @@ impl SessionManager {
       return None;
     }
 
-    if let Some(reply) = Box::pin(self.run_group_member_turn(
+    let failed_key = match Box::pin(self.run_group_member_turn_or_stand_in(
       app,
       group_id,
       member_key,
@@ -2279,14 +2284,18 @@ impl SessionManager {
     ))
     .await
     {
-      let mut locked = self.inner.lock().await;
-      locked.group_channel_last_account.insert(
-        (group_id.to_string(), member_key.provider_id.clone()),
-        member_key.clone(),
-      );
-      locked.account_cooldown_until_ms.remove(member_key);
-      return Some((member_key.clone(), reply));
-    }
+      Ok((actual_key, reply)) => {
+        let mut locked = self.inner.lock().await;
+        locked.group_channel_last_account.insert(
+          (group_id.to_string(), actual_key.provider_id.clone()),
+          actual_key.clone(),
+        );
+        locked.account_cooldown_until_ms.remove(&actual_key);
+        return Some((actual_key, reply));
+      }
+      Err(key) => key,
+    };
+    let member_key = &failed_key;
 
     let now = now_ms();
     let failover_snap = {
@@ -2704,6 +2713,7 @@ impl SessionManager {
     app: &AppHandle,
     group_id: &str,
     msg_id: &str,
+    from_turn: bool,
   ) -> Result<Option<ManagerSnapshot>, String> {
     let recovery = {
       let locked = self.inner.lock().await;
@@ -2712,7 +2722,10 @@ impl SessionManager {
       }
       locked.store.group_chats.iter().find(|group| group.id == group_id)
         .and_then(|group| group.messages.iter().find(|message| message.id == msg_id))
-        .filter(|message| matches!(message.status, GroupReplyStatus::Error | GroupReplyStatus::NeedsAuth))
+        .filter(|message| {
+          matches!(message.status, GroupReplyStatus::Error | GroupReplyStatus::NeedsAuth)
+            || (from_turn && message.status == GroupReplyStatus::Queued)
+        })
         .and_then(|message| {
           let task = message.task.as_deref().filter(|task| task.submission_unconfirmed)?;
           let member = message.sender.as_ref()?;
@@ -2754,7 +2767,8 @@ impl SessionManager {
         .and_then(|group| group.messages.iter_mut().find(|message| message.id == msg_id))
         .ok_or_else(|| "未找到原任务".to_string())?;
       if message.task.as_deref() != Some(&task)
-        || !matches!(message.status, GroupReplyStatus::Error | GroupReplyStatus::NeedsAuth)
+        || !(matches!(message.status, GroupReplyStatus::Error | GroupReplyStatus::NeedsAuth)
+          || (from_turn && message.status == GroupReplyStatus::Queued))
       {
         return Ok(Some(Self::snapshot_from_locked(&locked)));
       }
@@ -2776,7 +2790,9 @@ impl SessionManager {
         task.user_msg_id, task.prompt, profile_dir, proxy, cookie, hop_depth, receipt,
       );
     }
-    self.resume_group_workflow_after_recovery(app, group_id, msg_id).await;
+    if !from_turn {
+      self.resume_group_workflow_after_recovery(app, group_id, msg_id).await;
+    }
     Ok(Some(self.get_snapshot().await))
   }
 
@@ -2792,7 +2808,7 @@ impl SessionManager {
         return self.continue_group_commander(app, &group_id, &msg_id).await;
       }
       if !force_retry {
-        if let Some(snapshot) = self.recover_unconfirmed_group_reply(app, &group_id, &msg_id).await? {
+        if let Some(snapshot) = self.recover_unconfirmed_group_reply(app, &group_id, &msg_id, false).await? {
           return Ok(snapshot);
         }
       }
@@ -3018,6 +3034,17 @@ impl SessionManager {
     group_id: String,
     msg_id: String,
   ) -> Result<ManagerSnapshot, String> {
+    self.sync_group_message_reply_inner(app, group_id, msg_id, false).await
+  }
+
+  /// from_turn：断线恢复后由那一轮自己来取。只认问过的那句话，取到也不另起后面的流程
+  pub(super) async fn sync_group_message_reply_inner(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    group_id: String,
+    msg_id: String,
+    from_turn: bool,
+  ) -> Result<ManagerSnapshot, String> {
     let is_dot_reply = {
       let locked = self.inner.lock().await;
       locked.store.group_chats.iter().find(|group| group.id == group_id)
@@ -3026,7 +3053,7 @@ impl SessionManager {
         .is_some_and(|member| member.provider_id.is_dot())
     };
     if is_dot_reply {
-      return self.recover_unconfirmed_group_reply(app, &group_id, &msg_id).await?
+      return self.recover_unconfirmed_group_reply(app, &group_id, &msg_id, from_turn).await?
         .ok_or_else(|| "当前消息没有待同步的 Dot 请求".to_string());
     }
     let muse_sync_ctx = {
@@ -3048,9 +3075,20 @@ impl SessionManager {
             .iter()
             .find(|tb| tb.member == member_key)
             .map(|tb| tb.thread_url.clone());
-          Some((member_key, previous_status, bound_url))
+          let sent_prompt = message
+            .task
+            .as_deref()
+            .and_then(|task| match (task.relay_step, group.relay_run.as_deref()) {
+              (Some(step), Some(run)) if step < run.steps.len() => Some(group_relay::step_closing_line(run, step)),
+              _ => task.submitted_prompt.clone(),
+            })
+            .filter(|_| from_turn);
+          Some((member_key, previous_status, bound_url, sent_prompt))
         });
-      if let Some((member_key, previous_status, bound_url)) = candidate {
+      if let Some((member_key, previous_status, bound_url, sent_prompt)) = candidate {
+        if from_turn && sent_prompt.is_none() {
+          return Err(crate::protocol_client::ERR_PROMPT_UNSURE.to_string());
+        }
         if !locked.conflicts.is_empty() {
           return Err("存在 UUID 归属冲突，请先处理冲突后再同步".to_string());
         }
@@ -3068,15 +3106,15 @@ impl SessionManager {
             .entry(base_account_key(&member_key))
             .or_default(),
         );
-        Some((member_key, previous_status, bound_url, proxy_url, app_data_dir, member_lock))
+        Some((member_key, previous_status, bound_url, sent_prompt, proxy_url, app_data_dir, member_lock))
       } else {
         None
       }
     };
-    if let Some((member_key, previous_status, bound_url, proxy_url, app_data_dir, member_lock)) =
+    if let Some((member_key, previous_status, bound_url, sent_prompt, proxy_url, app_data_dir, member_lock)) =
       muse_sync_ctx
     {
-      if matches!(
+      if !from_turn && matches!(
         previous_status,
         GroupReplyStatus::Queued | GroupReplyStatus::Sending | GroupReplyStatus::Streaming
       ) {
@@ -3110,6 +3148,7 @@ impl SessionManager {
           proxy_url.as_ref(),
           &cookie_header,
           bound_url.as_deref(),
+          sent_prompt.as_deref(),
         )
         .await
       } else {
@@ -3120,6 +3159,7 @@ impl SessionManager {
           proxy_url.as_ref(),
           &cookie_header,
           session_id.as_deref(),
+          sent_prompt.as_deref(),
         )
         .await
       };
@@ -3172,6 +3212,9 @@ impl SessionManager {
           if final_text.is_empty() && !has_media {
             return Err("Muse 服务端暂未生成可同步的回复内容".to_string());
           }
+          if from_turn && !has_media && !self.is_settled_reply(&group_id, &msg_id, &final_text).await {
+            return Err("Muse 服务端暂未生成可同步的回复内容".to_string());
+          }
           self
             .update_group_message_state(
               app,
@@ -3184,7 +3227,7 @@ impl SessionManager {
             )
             .await;
           drop(_member_guard);
-          if previous_status != GroupReplyStatus::Done {
+          if !from_turn && previous_status != GroupReplyStatus::Done {
             self
               .resume_group_workflow_after_recovery(app, &group_id, &msg_id)
               .await;
@@ -4156,6 +4199,29 @@ impl SessionManager {
       let synced = if needs_full_sync { !fingerprint } else { fingerprint };
       return Some((String::new(), prompt.clone(), prompt, synced, Vec::new()));
     }
+    if let Some(step) = group
+      .messages
+      .iter()
+      .find(|m| m.id == msg_id)
+      .and_then(|m| m.task.as_deref())
+      .and_then(|t| t.relay_step)
+    {
+      let prompt = Self::build_relay_step_prompt(group.relay_run.as_deref()?, step, member_key);
+      let synced = if needs_full_sync { !fingerprint } else { fingerprint };
+      return Some((String::new(), prompt.clone(), prompt, synced, Vec::new()));
+    }
+    // 前一个号额度用完，这个号接手：把前面做的带上
+    let handover = group
+      .messages
+      .iter()
+      .find(|m| m.id == msg_id)
+      .and_then(|m| m.task.as_deref())
+      .and_then(|t| t.handover.clone());
+    let with_handover = handover.map(|note| match stage_instruction.map(str::trim).filter(|s| !s.is_empty()) {
+      Some(stage) => format!("{stage}\n\n{note}"),
+      None => note,
+    });
+    let stage_instruction = with_handover.as_deref().or(stage_instruction);
     let member_pairs: Vec<(AccountKey, String)> = group
       .members
       .iter()

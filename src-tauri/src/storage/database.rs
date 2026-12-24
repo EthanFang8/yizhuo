@@ -217,6 +217,7 @@ impl Writer<'_> {
         task_cards: group.task_cards.clone(),
         relay_templates: group.relay_templates.clone(),
         automation: group.automation.clone(),
+        relay_run: group.relay_run.clone(),
         members: Vec::new(), messages: Vec::new(),
       };
       self.put("groups", "", &group.id, position, &head)?;
@@ -425,6 +426,14 @@ fn prepare_topics(store: &mut AccountsStoreFile) {
 
 fn recover_interrupted(store: &mut AccountsStoreFile) -> bool {
   let mut changed = false;
+  // 一桌：软件关过，做到一半的接力停在那里，等用户点「接着做」
+  for run in store.group_chats.iter_mut().filter_map(|group| group.relay_run.as_mut()) {
+    if matches!(run.state, RelayState::Running | RelayState::Stopping) {
+      run.state = RelayState::Paused;
+      run.pause = Some(RelayPause::AppClosed);
+      changed = true;
+    }
+  }
   let groups = store.group_chats.iter_mut().flat_map(|group| &mut group.messages);
   let direct = store.cue_direct_chats.iter_mut().flat_map(|chat| {
     chat.messages.iter_mut().chain(chat.archived_topics.iter_mut().flat_map(|topic| &mut topic.messages))
@@ -434,6 +443,7 @@ fn recover_interrupted(store: &mut AccountsStoreFile) -> bool {
       changed = true;
       if let Some(task) = &mut message.task {
         task.submission_unconfirmed |= message.status == GroupReplyStatus::Streaming;
+        task.waiting_link_ms = None;
       }
       if message.task.is_some() || message.content.trim().is_empty() {
         message.status = GroupReplyStatus::Error;
@@ -833,6 +843,7 @@ mod tests {
       task_cards: Vec::new(),
       relay_templates: Vec::new(),
       automation: Default::default(),
+      relay_run: None,
     }
   }
 

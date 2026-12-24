@@ -1204,8 +1204,16 @@ impl SessionManager {
         .and_then(|m| m.task.as_deref())
         .map(|t| t.kind);
       let effective_hop = msg_opt.map(|m| m.hop_depth).unwrap_or(hop_depth);
+      let relay_media = msg_opt
+        .and_then(|m| m.task.as_deref())
+        .and_then(|t| t.relay_step)
+        .and(grp.relay_run.as_deref())
+        .map(|run| run.media.clone());
 
-      if effective_hop == 0 {
+      if let Some(media) = relay_media {
+        // 分段接力：每一段都带上参考图，换了号也不会少
+        out.extend(media);
+      } else if effective_hop == 0 {
         Self::collect_message_chain_media(grp, user_msg_id, &mut out, &mut seen);
         if let Some(rid) = user_reply_to_id {
           Self::collect_message_chain_media(grp, rid, &mut out, &mut seen);

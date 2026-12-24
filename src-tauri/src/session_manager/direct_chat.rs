@@ -693,7 +693,7 @@ impl SessionManager {
     }
   }
 
-  async fn refresh_account_quota_only_inner(
+  pub(super) async fn refresh_account_quota_only_inner(
     self: &Arc<Self>,
     app: &AppHandle,
     key: AccountKey,
@@ -1547,6 +1547,16 @@ impl SessionManager {
     pending_approval: Option<Option<DirectApprovalRequest>>,
     persist: bool,
   ) {
+    // 一桌：私聊答成了或没答成，都顺便记一下这个号连不连得上
+    let link = match (status, error.as_ref().and_then(|e| e.as_deref())) {
+      (GroupReplyStatus::Done, _) => Some(None),
+      (GroupReplyStatus::Error, Some(text)) => crate::turn_failure::classify(text).map(Some),
+      _ => None,
+    };
+    if let Some(kind) = link {
+      let key = AccountKey { provider_id: provider_id.clone(), uuid: account_uuid.to_string() };
+      self.note_turn_result(app, &key, kind).await;
+    }
     let (snap, notify_info) = {
       let mut locked = self.inner.lock().await;
       let display_alias = locked

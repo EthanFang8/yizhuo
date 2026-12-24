@@ -801,6 +801,9 @@ pub struct AppSettings {
   pub notify_only_when_background: bool,
   #[serde(default)]
   pub ai_note_access_enabled: bool,
+  /// 一桌：群里某个号额度用完，换群里同类的号接着答
+  #[serde(default = "default_true")]
+  pub quota_stand_in: bool,
   #[serde(default)]
   pub relay_proxy: RelayProxyConfig,
   #[serde(default)]
@@ -852,6 +855,7 @@ impl Default for AppSettings {
       reply_sound_custom_data_url: None,
       notify_only_when_background: false,
       ai_note_access_enabled: false,
+      quota_stand_in: true,
       relay_proxy: RelayProxyConfig::default(),
       webdav: WebDavConfig::default(),
       browser_bridge: BrowserBridgeConfig::default(),
@@ -1498,6 +1502,21 @@ pub struct GroupReplyTask {
   /// 一桌：这条是在总结哪一轮，记那一轮用户消息的编号
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub summary_of: Option<String>,
+  /// 一桌：没答成是因为什么
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub fail_kind: Option<crate::turn_failure::FailKind>,
+  /// 一桌：连不上，从什么时候起在等网络恢复。有值就是还在等，恢复后自动接着答
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub waiting_link_ms: Option<u64>,
+  /// 一桌：这条是替谁答的（那个号额度用完了）
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub stand_in_for: Option<String>,
+  /// 一桌：前一个号做到一半的内容，交给接手的号看
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub handover: Option<String>,
+  /// 一桌：分段接力里的第几段，从 0 数
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub relay_step: Option<usize>,
 }
 
 impl GroupReplyTask {
@@ -1519,6 +1538,11 @@ impl GroupReplyTask {
       task_card_id: None,
       source_msg_id: None,
       summary_of: None,
+      fail_kind: None,
+      waiting_link_ms: None,
+      stand_in_for: None,
+      handover: None,
+      relay_step: None,
     }
   }
 }
@@ -1599,6 +1623,101 @@ pub struct GroupChatRecord {
   pub relay_templates: Vec<GroupRelayTemplate>,
   #[serde(default)]
   pub automation: GroupAutomationConfig,
+  /// 一桌：正在做的或刚做完的一批活
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub relay_run: Option<Box<RelayRun>>,
+}
+
+/// 一桌：分段接力。一批活拆成一段一段，一个号做到额度用完，下一个号从断的那段接着做。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RelayRun {
+  pub id: String,
+  /// 用户那条消息
+  pub user_msg_id: String,
+  /// 每一段都要照着的要求
+  #[serde(default)]
+  pub brief: String,
+  /// 参考图，每一段都带上
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub media: Vec<GroupMediaAttachment>,
+  pub output: RelayOutput,
+  /// 按这个顺序接
+  pub members: Vec<AccountKey>,
+  /// 手上这段该谁做
+  #[serde(default)]
+  pub current: usize,
+  pub steps: Vec<RelayStep>,
+  pub state: RelayState,
+  /// 为什么停下来
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub pause: Option<RelayPause>,
+  #[serde(default)]
+  pub created_at_ms: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RelayOutput {
+  Video,
+  Image,
+  Text,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RelayState {
+  Running,
+  /// 用户按了「做完这段停」
+  Stopping,
+  Paused,
+  Done,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RelayPause {
+  ByUser,
+  /// 能用的号额度都用完了
+  QuotaOut,
+  /// 剩下的号都要重新登录或者连不上
+  NobodyLeft,
+  Offline,
+  /// 当前的号被平台限制，不自动换号
+  Blocked,
+  /// 连着两段没做成
+  KeepsFailing,
+  AppClosed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RelayStep {
+  pub text: String,
+  #[serde(default)]
+  pub state: RelayStepState,
+  /// 这一段在群里的哪条消息
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub msg_id: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub by: Option<AccountKey>,
+  #[serde(default)]
+  pub by_name: String,
+  /// 没做成的原因
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RelayStepState {
+  #[default]
+  Todo,
+  /// 已经交给某个号，还没交片
+  Making,
+  Done,
+  Failed,
+  Skipped,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2420,6 +2539,9 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
       .and_then(|v| v.as_bool())
     {
       settings.ai_note_access_enabled = ai_notes;
+    }
+    if let Some(on) = settings_obj.get("quotaStandIn").and_then(|v| v.as_bool()) {
+      settings.quota_stand_in = on;
     }
     if let Some(eng) = settings_obj
       .get("translationEngine")
@@ -3435,6 +3557,9 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
         task_cards,
         relay_templates,
         automation,
+        relay_run: item_obj
+          .get("relayRun")
+          .and_then(|v| serde_json::from_value(v.clone()).ok()),
       });
     }
   }

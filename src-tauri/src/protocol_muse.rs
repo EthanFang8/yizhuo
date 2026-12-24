@@ -6971,6 +6971,7 @@ async fn stream_muse_reply_core_ext(
   let mut last_studio_hist_poll_at = Instant::now();
   let mut last_reply_hist_poll_at = Instant::now();
   let mut fatal_reconnects = 0u32;
+  let mut link_lost = false;
   let mut auto_rounds = 0usize;
   let baseline_other_approval_ids: HashSet<String> =
     if let Some(sid) = session_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
@@ -7549,6 +7550,7 @@ async fn stream_muse_reply_core_ext(
             continue;
           }
         }
+        link_lost = true;
         break;
       }
     };
@@ -7836,6 +7838,14 @@ async fn stream_muse_reply_core_ext(
   }
 
   break 'stream_wait;
+  }
+
+  // 断线了又没收到「答完了」：手上只有半截，不能当成答完
+  if link_lost && !state.saw_message_done && state.media.is_empty() {
+    return (
+      ProtocolOutcome::FallbackWebView("Muse 连接中断，回答没收完".to_string()),
+      state.captured_candidates,
+    );
   }
 
   if muse_state_has_output(&state) {
@@ -8846,10 +8856,43 @@ pub async fn resolve_approval_and_resume_in_session_with_auto_approve(
   }
 }
 
+/// 找到我们问的那句话，取它后面、下一句提问之前的内容
+fn muse_history_turn_for_prompt<'a>(hist_val: &'a Value, prompt: &str) -> Result<Vec<&'a Value>, &'static str> {
+  use crate::protocol_client::{match_sent_prompt, PromptMatch, ERR_PROMPT_NOT_ARRIVED, ERR_PROMPT_UNSURE};
+  let entries = muse_history_entries_sorted(hist_val);
+  let mut unsure = false;
+  for (idx, entry) in entries.iter().enumerate().rev() {
+    if history_entry_role(entry) != "user" {
+      continue;
+    }
+    let payload = entry.get("payload").unwrap_or(entry);
+    let texts: Vec<String> = ["display_text", "content", "text", "items"]
+      .iter()
+      .flat_map(|key| [entry.get(*key), payload.get(*key)])
+      .flatten()
+      .filter_map(extract_muse_value_text)
+      .collect();
+    if texts.is_empty() {
+      unsure = true;
+      continue;
+    }
+    let matched: Vec<PromptMatch> = texts.iter().map(|text| match_sent_prompt(prompt, text)).collect();
+    if matched.contains(&PromptMatch::Same) {
+      let rest = &entries[idx + 1..];
+      let end = rest.iter().position(|e| history_entry_role(e) == "user").unwrap_or(rest.len());
+      return Ok(rest[..end].to_vec());
+    }
+    unsure |= matched.contains(&PromptMatch::Unsure);
+  }
+  Err(if unsure || entries.is_empty() { ERR_PROMPT_UNSURE } else { ERR_PROMPT_NOT_ARRIVED })
+}
+
+/// 带上 sent_prompt 就只认那一句的回答；不带就取最新一轮
 pub async fn sync_session_reply_or_approval(
   proxy_url: Option<&url::Url>,
   cookie_header: &str,
   session_id: Option<&str>,
+  sent_prompt: Option<&str>,
 ) -> ProtocolOutcome<ProtocolReply> {
   if cookie_header.trim().is_empty() {
     return ProtocolOutcome::NeedsAuth("缺少 Muse 登录 Cookie".to_string());
@@ -8901,7 +8944,13 @@ pub async fn sync_session_reply_or_approval(
       return ProtocolOutcome::FallbackWebView(format!("Muse 历史查询失败: {err}"));
     }
   };
-  let turn_entries = muse_studio_latest_history_turn(&hist_val);
+  let turn_entries = match sent_prompt {
+    None => muse_studio_latest_history_turn(&hist_val),
+    Some(prompt) => match muse_history_turn_for_prompt(&hist_val, prompt) {
+      Ok(entries) => entries,
+      Err(why) => return ProtocolOutcome::FallbackWebView(why.to_string()),
+    },
+  };
   let text = extract_muse_reply_text_from_entries_with_options(&turn_entries, false);
   let cands = extract_muse_media_from_entries(&turn_entries);
   if text.trim().is_empty() && cands.is_empty() {

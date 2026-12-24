@@ -20,7 +20,8 @@ use crate::storage::{
   parse_cue_role_uuid, AccountKey, AccountRecord, AccountStorage, AccountsStoreFile,
   AiNoteActionKind, AiNoteActionRecord, AiNoteActionStatus, AppSettings, AuthState,
   CloudSyncProvider, ConflictItem, CueDirectChatRecord, CustomProviderRecord,
-  DirectApprovalRequest, DirectChatTopic, ExternalAgentKind, ExternalAgentRecord, GroupAttachment,
+  DirectApprovalRequest, DirectChatTopic, RelayOutput, RelayPause, RelayRun, RelayState, RelayStep,
+  RelayStepState, ExternalAgentKind, ExternalAgentRecord, GroupAttachment,
   GroupChatRecord, GroupMediaAttachment, GroupMemberRole, GroupRelayTemplate,
   GroupRelayTemplateStep, GroupReplyStatus, GroupReplyTask, GroupSharedSkill, GroupTaskCard,
   GroupTaskCardStatus, GroupTaskKind, GroupWorkflowMode, MAX_GROUP_RELAY_HOPS, MessageWrites,
@@ -94,8 +95,12 @@ mod direct_chat;
 pub(crate) use direct_chat::ResolvedBrainTarget;
 mod group_chat;
 mod group_execution;
+mod group_relay;
+pub use group_relay::RelayAction;
+mod link_health;
 mod media_cache;
 mod notes_desktop_tools;
+mod quota_stand_in;
 mod round_summary;
 mod webview_lifecycle;
 
@@ -152,6 +157,7 @@ pub struct ManagerSnapshot {
   pub cue_direct_chats: Vec<CueDirectChatRecord>,
   pub proxy_pools: Vec<ProxyPool>,
   pub account_errors: Vec<AccountPageError>,
+  pub link_issues: Vec<link_health::LinkIssue>,
   pub cue_browser_waiting_uuid: Option<String>,
   pub hark_browser_waiting_uuid: Option<String>,
   #[serde(default)]
@@ -511,6 +517,10 @@ pub(crate) struct InnerState {
   #[cfg_attr(not(desktop), allow(dead_code))]
   account_cooldown_until_ms: HashMap<AccountKey, u64>,
   account_page_errors: HashMap<AccountKey, String>,
+  /// 一桌：连不上、被平台限制的号，从什么时候起
+  link_issues: HashMap<AccountKey, (crate::turn_failure::FailKind, u64)>,
+  /// 一桌：平台说额度用完了，但用量接口还没更新的号，记到什么时候
+  quota_out_until_ms: HashMap<AccountKey, u64>,
   cookie_identity_hints: HashMap<AccountKey, String>,
   recent_synced_cookie_keys: HashMap<AccountKey, u64>,
   cue_browser_waiting_uuid: Option<String>,
@@ -1172,6 +1182,10 @@ pub struct SessionManager {
   self_hosted_rt: Arc<crate::self_hosted_sync::SelfHostedRealtimeRuntime>,
   group_stop_versions: std::sync::Mutex<HashMap<String, u64>>,
   in_flight_protocol_muse: std::sync::Mutex<HashMap<AccountKey, usize>>,
+  link_watching: AtomicBool,
+  link_kick: tokio::sync::Notify,
+  look_back_seen: std::sync::Mutex<HashMap<String, String>>,
+  relay_runners: std::sync::Mutex<HashSet<String>>,
   pub(crate) inner: Mutex<InnerState>,
 }
 
@@ -1358,6 +1372,10 @@ impl SessionManager {
       self_hosted_rt,
       group_stop_versions: std::sync::Mutex::new(HashMap::new()),
       in_flight_protocol_muse: std::sync::Mutex::new(HashMap::new()),
+      link_watching: AtomicBool::new(false),
+      link_kick: tokio::sync::Notify::new(),
+      look_back_seen: std::sync::Mutex::new(HashMap::new()),
+      relay_runners: std::sync::Mutex::new(HashSet::new()),
       inner: Mutex::new(InnerState {
         storage: loaded.storage,
         app_data_dir,
@@ -1383,6 +1401,8 @@ impl SessionManager {
         account_last_assigned_ms: HashMap::new(),
         account_cooldown_until_ms: HashMap::new(),
         account_page_errors: HashMap::new(),
+        link_issues: HashMap::new(),
+        quota_out_until_ms: HashMap::new(),
         cookie_identity_hints: HashMap::new(),
         recent_synced_cookie_keys: HashMap::new(),
         cue_browser_waiting_uuid: None,
@@ -2692,6 +2712,7 @@ impl SessionManager {
       cue_direct_chats: locked.store.cue_direct_chats.clone(),
       proxy_pools: locked.store.proxy_pools.clone(),
       account_errors,
+      link_issues: Self::link_issues_locked(locked),
       cue_browser_waiting_uuid: locked.cue_browser_waiting_uuid.clone(),
       hark_browser_waiting_uuid: locked.hark_browser_waiting_uuid.clone(),
       dot_browser_waiting_uuid: locked.dot_browser_waiting_uuid.clone(),

@@ -357,6 +357,7 @@
       task_cards: Vec::new(),
       relay_templates: Vec::new(),
       automation: Default::default(),
+      relay_run: None,
       messages: vec![
         GroupChatMessage {
           id: "msg-old-removed".to_string(),
@@ -718,6 +719,7 @@
         task_cards: Vec::new(),
         relay_templates: Vec::new(),
         automation: Default::default(),
+        relay_run: None,
       });
     }
 
@@ -881,6 +883,7 @@
       task_cards: Vec::new(),
       relay_templates: Vec::new(),
       automation: Default::default(),
+      relay_run: None,
     });
     let eligible = SessionManager::collect_group_eligible_members_locked(&locked, 0);
 
@@ -1013,6 +1016,7 @@
       task_cards: Vec::new(),
       relay_templates: Vec::new(),
       automation: Default::default(),
+      relay_run: None,
     });
     let eligible = SessionManager::collect_group_eligible_members_locked(&locked, 0);
 
@@ -1147,6 +1151,7 @@
         task_cards: Vec::new(),
         relay_templates: Vec::new(),
         automation: Default::default(),
+        relay_run: None,
       }],
       external_agents: Vec::new(),
       cue_direct_chats: Vec::new(),
@@ -1640,6 +1645,7 @@
       task_cards: Vec::new(),
       relay_templates: Vec::new(),
       automation: Default::default(),
+      relay_run: None,
     });
 
     let eligible = SessionManager::collect_group_eligible_members_locked(&locked, 0);
@@ -1748,6 +1754,7 @@
       task_cards: Vec::new(),
       relay_templates: Vec::new(),
       automation: Default::default(),
+      relay_run: None,
     });
 
     // 撤销 append 恢复原文
@@ -2093,6 +2100,7 @@
       task_cards: Vec::new(),
       relay_templates: Vec::new(),
       automation: Default::default(),
+      relay_run: None,
       messages: vec![
         GroupChatMessage {
           id: "u1".to_string(),
@@ -2644,6 +2652,7 @@
       task_cards: Vec::new(),
       relay_templates: Vec::new(),
       automation: Default::default(),
+      relay_run: None,
     });
     let mut ask = |text: &str| {
       SessionManager::resolve_group_dispatch_targets_locked(
@@ -2733,6 +2742,7 @@
       task_cards: Vec::new(),
       relay_templates: Vec::new(),
       automation: Default::default(),
+      relay_run: None,
     });
     let ask = |locked: &mut InnerState, text: &str, eligible: &[(AccountKey, String)]| {
       SessionManager::resolve_group_dispatch_targets_locked(

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-quota-stand-in"
+description = "Enables the set_quota_stand_in command without any pre-configured scope."
+commands.allow = ["set_quota_stand_in"]
+
+[[permission]]
+identifier = "deny-set-quota-stand-in"
+description = "Denies the set_quota_stand_in command without any pre-configured scope."
+commands.deny = ["set_quota_stand_in"]

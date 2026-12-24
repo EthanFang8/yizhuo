@@ -31,6 +31,7 @@ mod singbox_sidecar;
 mod site_adapters;
 mod storage;
 mod sync_bundle;
+mod turn_failure;
 mod ui_text;
 mod updater;
 mod welfare;
@@ -1898,6 +1899,68 @@ async fn set_ai_note_access(
     return Err("仅账号管理页可以切换 AI 笔记本权限".to_string());
   }
   mgr.set_ai_note_access(&app, enabled).await
+}
+
+#[tauri::command]
+async fn set_quota_stand_in(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  enabled: bool,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以改这个设置".to_string());
+  }
+  mgr.set_quota_stand_in(&app, enabled).await
+}
+
+#[tauri::command]
+async fn check_links(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+) -> Result<(), String> {
+  if webview.label() == "manager" {
+    mgr.check_links_now(&app).await;
+  }
+  Ok(())
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn start_group_relay(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  group_id: String,
+  brief: String,
+  steps: Vec<String>,
+  members: Vec<AccountKey>,
+  output: crate::storage::RelayOutput,
+  attachments: Option<Vec<crate::protocol_client::DirectUploadAttachment>>,
+  content: String,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以发送群聊消息".to_string());
+  }
+  mgr
+    .start_group_relay(&app, group_id, brief, steps, members, output, attachments, content)
+    .await
+}
+
+#[tauri::command]
+async fn control_group_relay(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  group_id: String,
+  action: session_manager::RelayAction,
+  step: Option<usize>,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以发送群聊消息".to_string());
+  }
+  mgr.control_group_relay(&app, group_id, action, step).await
 }
 
 #[tauri::command]
@@ -4499,6 +4562,10 @@ pub fn run() {
       delete_note,
       export_note_markdown,
       set_ai_note_access,
+      set_quota_stand_in,
+      check_links,
+      start_group_relay,
+      control_group_relay,
       resolve_ai_note_action,
       undo_ai_note_action,
       add_custom_provider,

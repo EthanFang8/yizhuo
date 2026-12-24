@@ -778,6 +778,12 @@ impl SessionManager {
             || reason.contains("风控")
             || reason.contains("未能定位")
             || reason.contains("流式订阅失败"));
+        // Muse 直接回了 4xx：这句话它没收下，不算问出去过
+        let muse_refused = member_key.provider_id.is_muse() && reason.contains("chat.stream 返回 HTTP 4");
+        if muse_refused {
+          let _ = self.store_group_submission(group_id, msg_id, None, false, None).await;
+          submission_unconfirmed = false;
+        }
         if definite_dot_unsubmitted {
           let _ = self.store_group_submission(group_id, msg_id, None, false, None).await;
           submission_unconfirmed = false;
@@ -987,37 +993,6 @@ impl SessionManager {
     }
     eprintln!("[smoke] done, exiting");
     app.exit(0);
-  }
-
-  #[allow(clippy::too_many_arguments)]
-  pub(super) async fn run_group_member_turn(
-    self: &Arc<Self>,
-    app: &AppHandle,
-    group_id: &str,
-    member_key: &AccountKey,
-    msg_id: &str,
-    user_msg_id: &str,
-    raw_user_content: &str,
-    stage_instruction: Option<&str>,
-    fallback_stage_instruction: Option<&str>,
-    attachment: Option<&GroupAttachment>,
-    hop_depth: u8,
-  ) -> Option<String> {
-    self
-      .run_group_member_turn_inner(
-        app,
-        group_id,
-        member_key,
-        msg_id,
-        user_msg_id,
-        raw_user_content,
-        stage_instruction,
-        fallback_stage_instruction,
-        attachment,
-        hop_depth,
-        true,
-      )
-      .await
   }
 
   #[allow(clippy::too_many_arguments)]
@@ -2713,6 +2688,11 @@ impl SessionManager {
           msg.status = GroupReplyStatus::Error;
           msg.error = Some("已手动停止接力".to_string());
           msg.pending_approval = None;
+        }
+      }
+      if let Some(run) = locked.store.group_chats[g_idx].relay_run.as_deref_mut() {
+        if run.state == RelayState::Running {
+          run.state = RelayState::Stopping;
         }
       }
       for card in &mut locked.store.group_chats[g_idx].task_cards {

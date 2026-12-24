@@ -9,6 +9,43 @@ pub const CHROME_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) App
 
 static PROTOCOL_CLIENT_CACHE: OnceLock<Mutex<HashMap<(String, u64), reqwest::Client>>> = OnceLock::new();
 
+/// 去原对话里找答案时：那句话根本没到，可以放心再问一遍
+pub const ERR_PROMPT_NOT_ARRIVED: &str = "原对话里没有这句话";
+/// 去原对话里找答案时：分不清到没到
+pub const ERR_PROMPT_UNSURE: &str = "分不清这句话有没有问出去";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptMatch {
+  Same,
+  Other,
+  /// 平台只留了开头，看不全
+  Unsure,
+}
+
+fn squeeze(text: &str) -> String {
+  text.chars().filter(|c| !c.is_whitespace()).collect()
+}
+
+/// 原对话里的一句话，是不是我们问出去的那句。
+/// 每次问的开头常常一样（群公告、角色说明），所以主要看结尾。
+pub fn match_sent_prompt(sent: &str, seen: &str) -> PromptMatch {
+  let sent = squeeze(sent);
+  let seen = squeeze(seen);
+  if sent.is_empty() || seen.is_empty() {
+    return PromptMatch::Other;
+  }
+  let skip = sent.chars().count().saturating_sub(80);
+  let tail: String = sent.chars().skip(skip).collect();
+  if seen == sent || seen.contains(&tail) {
+    return PromptMatch::Same;
+  }
+  let head = seen.trim_end_matches(['…', '.']);
+  if head.chars().count() >= 20 && sent.starts_with(head) {
+    return PromptMatch::Unsure;
+  }
+  PromptMatch::Other
+}
+
 pub type SubmissionCheckpoint<'a, Receipt> =
   &'a (dyn Fn(Receipt) -> futures_util::future::BoxFuture<'a, Result<(), String>> + Send + Sync);
 
@@ -182,7 +219,6 @@ pub fn is_transient_pre_send_error_message(msg: &str) -> bool {
     "http 502",
     "http 503",
     "http 504",
-    "http 429",
     "tls",
     "handshake",
     "connection closed",
