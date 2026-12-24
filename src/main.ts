@@ -20174,8 +20174,15 @@ function renderGroupMessagesHtml(
                 ? `data-open-ext-agent-id="${escapeHtml(senderKey.uuid)}"`
                 : `data-jump-provider="${escapeHtml(senderKey.providerId)}" data-jump-uuid="${escapeHtml(senderKey.uuid)}"`
               : "";
+            const relayStep = msg.task?.relayStep;
+            const relayNow = activeGroup.relayRun?.userMsgId === msg.task?.userMsgId ? activeGroup.relayRun : null;
+            // 接力里的一段，答完话还要等成品出来才算完
+            const relayMaking = relayStep !== undefined && relayNow?.steps[relayStep]?.msgId === msg.id && relayNow.steps[relayStep].state === "making" &&
+              (relayNow.state === "running" || relayNow.state === "stopping");
             const statusPill =
-              msg.status === "queued"
+              relayMaking && ["sending", "streaming", "done"].includes(msg.status)
+                ? `<span class="group-status-pill streaming">${tHtml("正在做")}</span>`
+                : msg.status === "queued"
                 ? msg.task?.waitingLinkMs
                   ? `<span class="group-status-pill warn">${tHtml("连不上")}</span>`
                   : `<span class="group-status-pill queued">${tHtml("排队中")}</span>`
@@ -20190,9 +20197,7 @@ function renderGroupMessagesHtml(
                         : msg.status === "error"
                           ? `<span class="group-status-pill err">${unconfirmed ? tHtml("提交待确认") : tHtml("没答成")}</span>`
                           : "";
-            const relayStep = msg.task?.relayStep;
-            const relayNow = activeGroup.relayRun?.userMsgId === msg.task?.userMsgId ? activeGroup.relayRun : null;
-            const standInPill = msg.task?.standInFor
+                        const standInPill = msg.task?.standInFor
               ? `<span class="lite-stand-in-pill" title="${tHtml("{0} 的额度用完了", escapeHtml(msg.task.standInFor))}">${tHtml("替 {0} 答", escapeHtml(msg.task.standInFor))}</span>`
               : "";
             const stagePill = relayStep !== undefined
