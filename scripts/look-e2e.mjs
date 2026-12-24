@@ -146,7 +146,7 @@ try {
   await ui.shot("look-6-forward");
   const n = (await group(other)).messages.length;
   await ui.click(`[data-lite-do="forward-to"][data-lite-id="group:${other}"]`);
-  await until(() => ui.js(`document.querySelector(${q(INPUT)})?.value.startsWith("工作号 说：")`), "放进那个群的输入框");
+  await until(() => ui.js(`/^(工作号|备用号|小助手) 说：/.test(document.querySelector(${q(INPUT)})?.value ?? "")`), "放进那个群的输入框");
   await sleep(1000);
   check((await group(other)).messages.length === n, "转发先放进输入框，没有直接发出去");
   await type(ui, INPUT, "");

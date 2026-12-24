@@ -1,0 +1,31 @@
+name: tmp look test
+on:
+  push:
+    branches: [claude/project-thread-yse61q]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  look:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@v7
+        with:
+          name: yizhuo-windows
+          path: out
+          run-id: 51593787914
+          github-token: ${{ github.token }}
+      - shell: pwsh
+        env:
+          SHOT_DIR: shots
+          SHOT_LOG: 1
+        run: |
+          New-Item -ItemType Directory shots -Force | Out-Null
+          $exe = Get-ChildItem out -Recurse -Filter *-setup.exe | Select-Object -First 1
+          Start-Process $exe.FullName -ArgumentList "/S" -Wait
+          node scripts/look-e2e.mjs "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"

@@ -86,7 +86,9 @@ export async function open(appExe, env = {}) {
       await sleep(600);
     },
     rightClick: async (sel) => {
-      const [x, y] = await js(`(() => { const e = document.querySelector(${q(sel)}); e.scrollIntoView({ block: "center" }); const r = e.getBoundingClientRect(); return [r.left + 60, r.top + r.height / 2]; })()`);
+      await js(`document.querySelector(${q(sel)}).scrollIntoView({ block: "center" })`);
+      await sleep(500);
+      const [x, y] = await js(`(() => { const e = document.querySelector(${q(sel)}); const r = e.getBoundingClientRect(); return [r.left + 60, r.top + r.height / 2]; })()`);
       for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x, y, button: "right", clickCount: 1 });
       await sleep(400);
       return [x, y];
