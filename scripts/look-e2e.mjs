@@ -139,8 +139,9 @@ try {
 
   // 5. 转发给另一个群：只放进输入框
   await ui.click(row(main));
-  await until(() => has(ui, `.group-msg[data-msg-id="${answer.id}"]`), "回到选题会");
-  await ui.rightClick(`.group-msg[data-msg-id="${answer.id}"] .group-bubble`);
+  const tail = (await group()).messages.at(-1);
+  await until(() => visible(tail.id), "回到选题会");
+  await ui.rightClick(`.group-msg[data-msg-id="${tail.id}"] .group-bubble`);
   await ui.click('.lite-msg-menu [data-lite-msg="forward"]');
   await until(() => has(ui, ".lite-forward-list"), "选转发给谁");
   await ui.shot("look-6-forward");
