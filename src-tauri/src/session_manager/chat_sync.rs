@@ -849,10 +849,8 @@ fn apply(locked: &mut InnerState, book: &mut Book, wires: Vec<(u64, Wire)>, curs
         let all = std::mem::take(&mut locked.store.group_chats[pos].messages);
         let kept: Vec<_> = all.into_iter().filter(|m| m.created_at_ms > at || is_running(m.status)).collect();
         let _ = locked.store.group_chats[pos].relay_run.take_if(|run| run.created_at_ms <= at);
-        if !kept.is_empty() {
-          // 先存一次空的，把早先翻篇存起来的也清掉
-          locked.persist()?;
-        }
+        // 先存一次空的，把早先翻篇存起来的也清掉；清完再聊的可能就在同一批里
+        locked.persist()?;
         locked.store.group_chats[pos].messages = kept;
         out.changed = true;
       }

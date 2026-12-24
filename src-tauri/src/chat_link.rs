@@ -222,7 +222,6 @@ pub struct PullResult {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Hello {
-  pub born: String,
   pub now: u64,
 }
 
