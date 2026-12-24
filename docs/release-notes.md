@@ -6,6 +6,7 @@
 - 断线：哪个号连不上，聊天列表和群里都标出来。网络恢复后自动重连，把没答的补上。
 - 补答不会偷偷多耗额度：分不清问没问出去的，先停下来让你决定。
 - Muse 报「429 Too Many Requests」：群里 Muse 多的时候，现在会错开着连。Muse 说太频繁，就等一会儿自动再问，不用你一个个点重试。
+- 开着「Muse 要权限时自动同意」时，没人说话就不再一直去连 Muse。正在答的、刚答完的、在一桌里开着网页干活的照样自动同意；在手机或别处开的活，要在一桌里打开那个号才会自动同意。
 - 被平台限制的号只标出来，不会自动换号，也不会反复重试。
 
 接力时一桌要开着，每段耗一次做它那个号的额度。Muse 和小豆能自动把断线前的回答取回来，别的成员断在半路要你点一下重试。
@@ -18,6 +19,7 @@
 - Lost connection: accounts that can't connect are marked in the chat list and the group. When the network is back they reconnect and fill in the missing answers.
 - No surprise quota use: if it isn't clear whether a question was already sent, it stops and lets you decide.
 - Muse "429 Too Many Requests": when a group has many Muse accounts, they now connect a little apart. If Muse says there are too many requests, Yizhuo waits and asks again by itself.
+- With "Approve Muse permission requests automatically" on, Yizhuo no longer keeps connecting to Muse while nobody is talking. Members that are answering, have just answered, or are working in a page open in Yizhuo are still approved. For work started elsewhere, open that account in Yizhuo.
 - Accounts restricted by a platform are only marked. They are never swapped out or retried automatically.
 
 Keep Yizhuo open during a relay. Each part uses the quota of the account that makes it. Muse and Xiaodou can fetch an answer that was cut off. For other members, press Retry.

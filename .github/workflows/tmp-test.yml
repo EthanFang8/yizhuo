@@ -1,0 +1,21 @@
+name: tmp unit tests
+on:
+  push:
+    branches: [claude/release-0-1-11-9086z2]
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: 22, cache: npm }
+      - run: sudo apt-get update -q && sudo apt-get install -yq libwebkit2gtk-4.1-dev librsvg2-dev libpipewire-0.3-dev libclang-dev libgbm-dev libegl-dev libxdo-dev >/dev/null
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: "./src-tauri -> target" }
+      - run: npm ci && node scripts/check-i18n.mjs && npx tsc --noEmit && npx vite build
+      - run: cd src-tauri && cargo test --lib
