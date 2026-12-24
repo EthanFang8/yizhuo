@@ -19990,8 +19990,8 @@ function renderGroupRoundStatusBarHtml(state: ManagerSnapshot, group: GroupChatR
   }
   // 说完的人上面已经有回答了，这里只留还没好的；都说完就整行收起
   const all = Array.from(latestByMember.values());
-  // 断线的上面有一整条提示，这里不再重复
-  const entries = all.filter((m) => m.status !== "done" && !m.task?.waitingLinkMs);
+  // 断线的上面有一整条提示，接力的下面有进度条，这里都不再重复
+  const entries = all.filter((m) => m.status !== "done" && !m.task?.waitingLinkMs && m.task?.relayStep === undefined);
   const quickStop = renderGroupStopButtonHtml(group, true);
   const isMobile = isMobilePlatform(state.platform);
   if (entries.length === 0) {
