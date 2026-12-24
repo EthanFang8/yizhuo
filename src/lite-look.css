@@ -317,3 +317,5 @@
 .lite-mobile .direct-fullscreen-overlay .cue-direct-modal, .lite-mobile .direct-fullscreen-overlay .group-messages, .lite-mobile .direct-fullscreen-overlay .wx-mob-chat-header { background: transparent !important; }
 .lite-mobile .cue-direct-sub { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 :root[data-theme="dark"] .mini-link-btn, :root[data-theme="dark"] .lite-stage-pill { color: #8fbcff; }
+/* 字多了框自己变高，别被挤扁 */
+.group-composer .group-input-row .group-chat-input.group-chat-input { flex: 0 0 auto; }
