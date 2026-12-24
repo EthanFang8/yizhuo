@@ -1813,8 +1813,10 @@ mod tests {
 
     // 中转上什么都看不懂，登录信息压根没发
     let raw = String::from_utf8_lossy(&relay.raw()).to_string();
-    for secret in ["海边", "周末", "小缪", "example.com", "SECRET", "Mia", &uuid(1)] {
-      assert!(!raw.contains(secret), "中转里不该看到 {secret}");
+    // 密文是一长串字母，三个字母会碰巧撞上，所以邮箱带着 @ 查；大小写都算
+    let raw = raw.to_lowercase();
+    for secret in ["海边", "周末", "小缪", "example.com", "SECRET", "Mia@", &uuid(1)] {
+      assert!(!raw.contains(&secret.to_lowercase()), "中转里不该看到 {secret}");
     }
   }
 
