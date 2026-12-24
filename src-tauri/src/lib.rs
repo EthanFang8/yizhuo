@@ -3228,6 +3228,12 @@ async fn save_media_url_to_downloads(
     .await
 }
 
+// 红黄绿三个按钮放在左边窄栏的正中，不碰到聊天列表
+#[cfg(target_os = "macos")]
+const MAC_LIGHTS_X: f64 = 17.0;
+#[cfg(target_os = "macos")]
+const MAC_LIGHTS_Y: f64 = 36.0;
+
 #[cfg(desktop)]
 const DEFAULT_DESKTOP_WINDOW_WIDTH: f64 = 1360.0;
 #[cfg(desktop)]
@@ -4217,8 +4223,8 @@ pub fn run() {
         #[cfg(target_os = "macos")]
         platform::position_macos_traffic_lights(
           &main_window,
-          28.0 * initial_zoom,
-          39.0 * initial_zoom,
+          MAC_LIGHTS_X * initial_zoom,
+          MAC_LIGHTS_Y * initial_zoom,
         );
 
         #[cfg(windows)]
@@ -4428,7 +4434,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             if let Some(win) = app_for_resize.get_window("main") {
               let z = mgr_for_resize.ui_zoom_factor();
-              platform::position_macos_traffic_lights(&win, 28.0 * z, 39.0 * z);
+              platform::position_macos_traffic_lights(&win, MAC_LIGHTS_X * z, MAC_LIGHTS_Y * z);
             }
             let seq = resize_seq.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
             let seq_ref = Arc::clone(&resize_seq);
@@ -4458,7 +4464,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             if let Some(win) = app_for_resize.get_window("main") {
               let z = mgr_for_resize.ui_zoom_factor();
-              platform::position_macos_traffic_lights(&win, 28.0 * z, 39.0 * z);
+              platform::position_macos_traffic_lights(&win, MAC_LIGHTS_X * z, MAC_LIGHTS_Y * z);
             }
             if *focused {
               let app_inner = app_for_resize.clone();
