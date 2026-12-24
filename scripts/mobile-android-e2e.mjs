@@ -1,6 +1,7 @@
 // 在安卓模拟器里真装真开：先开给人装的包，再用带调试口的包把主要页面点一遍。不登录任何账号。
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { SyncPeer } from "./sync-peer.mjs";
 
 const PKG = "com.ethanfang.yizhuo";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -146,6 +147,49 @@ try {
   await click("#mobile-quick-menu-btn"); await click('[data-quick-action="create-group"]'); shot("d2-newgroup");
   await back();
   sh("cmd uimode night yes"); await sleep(3000); shot("d3-dark"); sh("cmd uimode night no");
+  // 连电脑：中转起在打包机上，「电脑」是按同样办法收发的脚本
+  await click("#mobile-quick-menu-btn"); await click('.mobile-quick-menu [data-lite-do="sync-open"]'); shot("s1-scan");
+  const relay = spawn(process.execPath, ["relay/server.mjs", "8937", "/tmp/relay.db"], { stdio: ["ignore", "pipe", "inherit"] });
+  process.on("exit", () => relay.kill());
+  await new Promise((ok) => relay.stdout.once("data", ok));
+  const pc = new SyncPeer("http://127.0.0.1:8937", { name: "书房的电脑" });
+  const helper = { providerId: "muse", uuid: "00000000-0000-4000-8000-000000000001" };
+  await pc.hello(true);
+  await pc.device([{ p: "muse", u: helper.uuid, name: "工作号" }]);
+  await pc.group("g-pc", "出门清单", [helper], { notice: "回答要短" });
+  const ask = await pc.say("g-pc", { text: "明天出门带什么", at: Date.now() - 60000 });
+  await pc.say("g-pc", { role: "assistant", by: helper, name: "工作号", text: "带伞，下午有雨。", at: Date.now() - 50000, task: { q: ask.id } });
+  const fill = (sel, value) => js(`(()=>{const e=document.querySelector(${JSON.stringify(sel)});e.value=${JSON.stringify(value)};e.dispatchEvent(new Event('input',{bubbles:true}));return true})()`);
+  const wait = async (what, test) => { for (let i = 0; i < 40; i++) { if (await Promise.resolve().then(test).catch(() => false)) return true; await sleep(750); } fail(`等不到：${what}`); return false; };
+  await click(".lite-sync-card .lite-more summary");
+  await fill("#lite-sync-code", pc.code("http://10.0.2.2:8937"));
+  await click('[data-lite-do="sync-join"]');
+  await wait("手机显示连好了", async () => (await js("document.querySelector('.lite-sync-status')?.textContent"))?.includes("两边都有了"));
+  shot("s2-linked");
+  await click("#modal-cancel-btn");
+  await wait("电脑的群到了手机", async () => (await text()).includes("出门清单"));
+  shot("s3-home");
+  await click('[data-select-group-id="g-pc"]');
+  const chat = () => js("document.querySelector('.group-messages')?.innerText ?? ''");
+  await wait("电脑上聊的，手机上有", async () => { const c = await chat(); return c.includes("下午有雨") && c.includes("工作号"); });
+  await pc.live([{ groupId: "g-pc", name: "工作号" }]);
+  await wait("看到电脑那边正在答", () => js("Boolean(document.querySelector('.lite-live-bar'))"));
+  shot("s4-group");
+  await pc.live([]);
+  // 切到后台再回来，补上中间的
+  sh("input keyevent 3"); await sleep(8000);
+  await pc.say("g-pc", { text: "手机锁屏时电脑上说的" });
+  sh(`am start -n ${PKG}/.MainActivity`); await sleep(3000); await connect(isApp);
+  await wait("回到前台补齐", async () => (await chat()).includes("手机锁屏时"));
+  shot("s5-back");
+  const sent = JSON.stringify(await pc.pull());
+  if (!sent.includes('"platform":"android"')) fail("电脑上看不到这台手机");
+  // 只有聊天和名字出得去
+  const keys = new Set((await pc.pull()).filter((x) => x.t === "dev").flatMap((d) => d.accounts.flatMap(Object.keys)));
+  console.log("手机传出来的账号信息只有", [...keys].join());
+  if ([...keys].some((k) => !["p", "u", "name", "who", "same"].includes(k))) fail("传了多余的账号信息");
+  crashes("同步");
+  await back();
   // 杀掉重开，数据还在
   sh(`am force-stop ${PKG}`); start(); await sleep(15000); await connect(isApp);
   const n = await js("document.querySelectorAll('.lm-member').length");
@@ -156,6 +200,9 @@ try {
   console.log("重开后语言", lang, "记号", order);
   if (lang !== "zh-CN" || order !== "1") fail("重开后，语言和排序这些设置没了");
   shot("d4-restart");
+  await pc.say("g-pc", { text: "手机关着时电脑上说的" });
+  await wait("重开后接着同步", () => js(`(async()=>JSON.stringify((await window.__TAURI_INTERNALS__.invoke('get_manager_state')).groupChats).includes('手机关着时'))()`));
+  relay.kill();
   // 开着一桌时改系统字体、显示大小和语言，再按返回：以前会闪退
   sh("logcat -c");
   const was = pid();

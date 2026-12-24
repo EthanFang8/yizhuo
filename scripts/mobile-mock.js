@@ -120,6 +120,10 @@ const inv=async(c,a={})=>{window.__calls.push(c);
  if(c==="update_group_knowledge")Object.assign(G,{sharedContext:a.sharedContext.trim(),memberRoles:a.memberRoles});
  if(c==="start_group_relay"){window.__relay=a;G.relayRun={id:"r2",userMsgId:"v0",brief:a.brief,output:a.output,members:a.members,current:0,createdAtMs:Date.now(),state:"running",steps:a.steps.map((text,i)=>({text,byName:i?"":"工作号",state:i?"todo":"making"}))};G.messages.push(M("v0","user",null,"",a.content,{targets:a.members}))}
  if(c==="control_group_relay"){window.__control=a;const r=G.relayRun;if(a.action==="close")G.relayRun=null;else if(a.action==="pause")r.state="stopping";else if(a.action==="skip")r.steps[a.step].state="skipped";else if(a.action==="redo"){r.steps[a.step].state="todo";r.state="running"}else{r.state="running";delete r.pause}}
+ if(c==="chat_sync_code")return ["yizhuo://link?u=eA&k=eA",FAKEQR];
+ if(c==="chat_sync_start"||c==="chat_sync_join"){window.__sync=a;S.chatSync={...SYNC,devices:[{id:"a",name:"书房的电脑",platform:S.platform,current:true}]}}
+ if(c==="chat_sync_leave"){window.__sync=a;S.chatSync={...SYNC,linked:false}}
+ if(c==="chat_sync_match"){window.__sync=a;S.chatSync.others=S.chatSync.others.filter(o=>o.key.uuid!==a.theirs.uuid)}
  if(c==="check_links")S.linkIssues=(S.linkIssues??[]).filter(x=>x.kind!=="offline");
  if(c==="set_quota_stand_in")S.settings.quotaStandIn=a.enabled;
  if(c==="clear_group_messages")G.messages=[];
@@ -141,5 +145,24 @@ const inv=async(c,a={})=>{window.__calls.push(c);
  if(c==="get_im_channel_statuses"||/_(list|statuses|devices|adapters)$/.test(c))return [];
  if(/status|preview|scan/.test(c)||c.startsWith("get_")&&c!=="get_manager_state")return null;
  return structuredClone(S)};
+// 电脑和手机同步聊天：#sync 两台都连上了，#sync-wait 刚开始、等手机来扫，加在 #rich 的数据上
+const FAKEQR=(()=>{let r=7,d="";const n=29,eye=(x,y)=>(x<8&&y<8)||(x>n-9&&y<8)||(x<8&&y>n-9);
+ for(let y=0;y<n;y++)for(let x=0;x<n;x++){r=(r*1103515245+12345)%2147483648;if(!eye(x,y)&&r%97<46)d+=`M${x} ${y}h1v1h-1z`}
+ for(const [x,y] of [[0,0],[n-7,0],[0,n-7]])d+=`M${x} ${y}h7v7h-7zM${x+1} ${y+1}v5h5v-5zM${x+2} ${y+2}h3v3h-3z`;
+ return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${n} ${n}"><path fill-rule="evenodd" d="${d}"/></svg>`})();
+const SYNC={linked:true,url:"https://yizhuo-relay.example.workers.dev",state:"ok",error:null,lastOkMs:now,devices:[],others:[],busy:[],pending:0,clockOffSecs:0,maxFileBytes:30*1024*1024};
+S.chatSync={...SYNC,linked:false,url:"",state:"",maxFileBytes:0};
+if(new URLSearchParams(location.search).has("sync")){
+ const kind=new URLSearchParams(location.search).get("sync"),pc=S.platform==="windows";
+ const dev=[{id:"a",name:"书房的电脑",platform:"windows",current:pc},{id:"b",name:"Pixel 9",platform:"android",current:!pc}];
+ S.chatSync={...SYNC,devices:kind==="wait"?dev.slice(0,1):dev};
+ if(kind==="on"&&!pc){ // 手机上只登录了几个号
+  const far=S.groupChats[0].members.filter(m=>m.providerId==="cli"||m.uuid==="t3");
+  S.accounts=S.accounts.filter(a=>["t0","d1","x1"].includes(a.uuid));S.externalAgents=[];
+  S.chatSync.others=far.map(key=>({key,name:{t3:"文案号",claude:"Claude",grok:"Grok"}[key.uuid],device:"书房的电脑"}));
+  S.chatSync.busy=[{device:"书房的电脑",groupId:"g1",name:"Claude",waiting:false}];
+  S.groupChats[0].messages.push({...M("k7","user",null,"","@Claude 标题再短一点",{targets:[k("cli","claude")]}),createdAtMs:now-20000})}
+ if(kind==="on"&&pc)S.chatSync.others=[{key:k("muse","zz"),name:"手机上的号",device:"Pixel 9"}];
+ if(kind==="off"){S.chatSync.state="offline";S.chatSync.error="连不上中转，联网后会自动接着同步"}}
 window.__TAURI_INTERNALS__={invoke:inv,metadata:{currentWindow:{label:"manager"},currentWebview:{label:"manager",windowLabel:"main"}},transformCallback:()=>++cb,unregisterCallback(){},convertFileSrc:x=>x};
 window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener(){}};

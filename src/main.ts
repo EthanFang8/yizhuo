@@ -4537,7 +4537,7 @@ function renderLiteSyncModal(state: ManagerSnapshot, m: Extract<ModalMode, { kin
     return shell(`${intro}${lost}
       <label class="modal-desc" for="lite-sync-url">${tHtml("中转地址")}</label>
       <div class="lite-sync-line">
-        <input id="lite-sync-url" class="modal-input" type="url" placeholder="https://yizhuo-relay.….workers.dev" value="${escapeHtml(m.urlDraft)}" autocomplete="off" spellcheck="false" ${off} />
+        <input id="lite-sync-url" class="modal-input" type="url" placeholder="https://yizhuo-relay.xxx.workers.dev" value="${escapeHtml(m.urlDraft)}" autocomplete="off" spellcheck="false" ${off} />
         <button class="btn primary" data-lite-do="sync-start" type="button" ${off}>${m.saving ? tHtml("正在连接…") : tHtml("开始")}</button>
       </div>
       <div class="modal-hint">${tHtml("中转是你自己的一个小网址，电脑关着时替你存消息。内容先加密再放上去，它看不到。")} <button class="mini-link-btn" data-lite-do="sync-guide" type="button">${tHtml("还没有？照着点几下就能搭一个，免费")}</button></div>

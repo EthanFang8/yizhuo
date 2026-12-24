@@ -23,3 +23,13 @@ jobs:
       - run: node relay/test.mjs
       - run: mkdir -p dist && echo ok > dist/index.html
       - run: cd src-tauri && cargo test --lib
+  web:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: node scripts/check-i18n.mjs
+      - run: npm run build

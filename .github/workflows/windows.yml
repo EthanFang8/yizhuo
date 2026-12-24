@@ -165,6 +165,16 @@ jobs:
         env:
           SHOT_DIR: shots
         run: node scripts/relay-e2e.mjs "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
+      # 连上本机起的中转，和一台「手机」互相同步；不碰谁的 Cloudflare
+      - name: Sync with a phone
+        shell: pwsh
+        timeout-minutes: 12
+        env:
+          SHOT_DIR: shots
+        run: |
+          node relay/test.mjs
+          if ($LASTEXITCODE) { exit 1 }
+          node scripts/sync-e2e.mjs "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
       # 同一个安装包换成 99.0.0 的版本号当「新版」，在软件里点一次更新
       - name: Pack a pretend newer version
         shell: pwsh
