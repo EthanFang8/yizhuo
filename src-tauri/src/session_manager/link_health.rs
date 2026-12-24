@@ -381,7 +381,12 @@ impl SessionManager {
     let since = now_ms();
     let window = if task_kind == GroupTaskKind::CommanderWorker { window.min(WORKER_WINDOW_MS) } else { window };
     if busy && member_key.provider_id.is_muse() {
-      let cooling = Self::muse_cooling_locked(&*self.inner.lock().await, member_key).as_secs();
+      let proxy = Self::member_proxy_locked(&*self.inner.lock().await, member_key);
+      if crate::muse_pace::cooling(proxy.as_ref()).is_zero() {
+        // 连上了、说话时才被说太频繁的，也记下来，大家一起缓一缓
+        crate::muse_pace::busy(proxy.as_ref(), None);
+      }
+      let cooling = crate::muse_pace::cooling(proxy.as_ref()).as_secs();
       if cooling * 1000 > window {
         let text = format!("Muse 说太频繁，要等 {} 分钟。到时候再点重试", cooling.div_ceil(60));
         self.set_waiting_link(app, group_id, msg_id, None, GroupReplyStatus::Error, Some(&text)).await;
@@ -444,11 +449,10 @@ impl SessionManager {
     true
   }
 
-  fn muse_cooling_locked(locked: &InnerState, key: &AccountKey) -> std::time::Duration {
-    let proxy = Self::find_group_member_account_locked(locked, key)
+  fn member_proxy_locked(locked: &InnerState, key: &AccountKey) -> Option<Url> {
+    Self::find_group_member_account_locked(locked, key)
       .and_then(|acc| Self::resolve_account_effective_proxy(&locked.store, acc).ok())
-      .flatten();
-    crate::muse_pace::cooling(proxy.as_ref())
+      .flatten()
   }
 
   /// 等到这个号连得上，或者对方说的「太频繁」过去了。用户按了停止、消息没了、等太久都返回 false
@@ -474,13 +478,13 @@ impl SessionManager {
       if !Self::message_locked(&locked, group_id, msg_id).is_some_and(|m| m.status == GroupReplyStatus::Queued) {
         return false;
       }
-      let clear = if busy {
-        !key.provider_id.is_muse() || Self::muse_cooling_locked(&locked, &key).is_zero()
+      let ready = if busy && key.provider_id.is_muse() {
+        // Muse 有自己的节奏，对方说等多久就等多久
+        crate::muse_pace::cooling(Self::member_proxy_locked(&locked, &key).as_ref()).is_zero()
       } else {
-        waited >= pause_secs * 1000 && !locked.link_issues.contains_key(&key)
+        waited >= pause_secs * 1000 && (busy || !locked.link_issues.contains_key(&key))
       };
-      // Muse 那边说的时间才算数，别的平台按我们自己的来
-      if clear && (key.provider_id.is_muse() || waited >= pause_secs * 1000) {
+      if ready {
         return true;
       }
     }
