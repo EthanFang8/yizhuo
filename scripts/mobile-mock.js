@@ -75,6 +75,34 @@ if(location.hash==="#rich"){ // 账号多、群多，什么都有一点
  S.cueDirectChats=[{providerId:"dot",accountUuid:"d1",messages:[T(M("q1","user",null,"","语音转文字的软件，哪个免费？"),40),T(M("q2","assistant",gpt,"家里的 GPT","手机自带的录音软件多半就能转。要更准的话：\n\n- **电脑**：用一桌里的任何一个成员，直接把录音稿贴给它整理\n- **手机**：先用自带的转，再让它改错字"),39)]},{providerId:"xiaodou",accountUuid:"x1",messages:[]}];
  S.notes=[{id:"n1",title:"视频开头的三种写法",content:"先放问题，再放对比，最后放结果。",tags:[],pinned:false,sourceLabel:"选题会 · 工作号",createdAtMs:now,updatedAtMs:now}];
  S.activeGroupId=location.search.includes("windows")?"g1":null}
+if(location.hash.startsWith("#relay")||location.hash==="#offline"){ // 六个 Muse 接力做视频；断线和顶替
+ const names=["工作号","备用号","老号","新号","资料号","文案号"],left=[0,0,64,100,92,100];
+ S.accounts=names.map((n,i)=>A("muse","t"+i,n,{quotaPercent:left[i],quotaText:left[i]?"剩余 "+left[i]+"%":"额度已用尽",quotaDetail:Q("5小时限额",left[i]?"剩余 "+left[i]+"%":"100%","将在 今天 21:30 重置",100-left[i])})).concat([A("dot","d1","家里的 GPT",{lightweightChat:true}),A("xiaodou","x1","小豆",{lightweightChat:true})]);
+ const who=S.accounts.map(a=>k(a.providerId,a.uuid)),all=[...who];
+ const texts=["清晨，写字楼大厅，阿姨推着清洁车走进来","电梯里，几个年轻人低头看手机，没人看她","她擦玻璃，看到玻璃里自己的倒影","会议室，老板对着客户发火","阿姨捡起地上揉成一团的方案","她在走廊把方案展开，认真看完","深夜，工具间，她拿笔在方案上改","第二天，老板在桌上发现改好的方案","老板翻到最后一页，愣住了","监控室，老板倒着看录像","画面里，阿姨坐在台阶上写字","老板追到楼下，叫住她"];
+ const clip=(n)=>({kind:"image",url:PIC,mimeType:"image/png",name:"第"+String(n).padStart(2,"0")+"段.png",localPath:"pic.png",sizeBytes:9200000});
+ const by=[0,0,0,1,1,1,1,2];
+ const T=(m,min)=>({...m,createdAtMs:now-min*60000});
+ const task=(i,x={})=>({userMsgId:"v0",kind:"reply",relayStep:i,...x});
+ if(location.hash==="#offline"){
+  S.linkIssues=[{providerId:"dot",uuid:"d1",kind:"offline",sinceMs:now-20000}];
+  S.accounts[5].authState="authenticated";S.linkIssues.push({providerId:"muse",uuid:"t5",kind:"blocked",sinceMs:now-900000});
+  const m=[who[1],who[3],who[6],who[7]];
+  S.groupChats=[g("g1","选题会",[T(M("u1","user",null,"","这周的视频讲哪个工具好？",{targets:[who[3],who[6],who[7]]}),3),
+   T(M("u2","assistant",who[3],"新号","建议讲**语音转文字**：新手一学就会，搜的人也多。",{task:{userMsgId:"u1",kind:"reply",standInFor:"备用号"}}),2),
+   T(M("u3","assistant",who[7],"小豆","可以顺便做一张前后对比的封面图。",{task:{userMsgId:"u1",kind:"reply"}}),2),
+   T(M("u4","assistant",who[6],"家里的 GPT","",{status:"queued",task:{userMsgId:"u1",kind:"reply",waitingLinkMs:now-20000}}),2)],m),g("g2","剧本接力",[],all)];
+ }else{
+  const state=location.hash.split("-")[1]||"live";
+  const made=state==="new"?0:state==="done"?12:7,making=state==="live"||state==="closed";
+  const steps=texts.map((x,i)=>{const w=i<made?(by[i]??2+(i%2)):i===made&&making?2:null;return {text:x,state:i<made?"done":w!==null?"making":"todo",byName:w===null?"":names[w],...(w===null?{}:{by:who[w],msgId:"v"+(i+1)})}});
+  if(state==="fail"){Object.assign(steps[3],{state:"failed",error:"等了很久没等到第 4 段的成品"})}
+  const run={id:"r1",userMsgId:"v0",brief:"竖屏 9:16，每段 10 秒，写实风格",output:"video",members:who.slice(0,6),current:2,steps,createdAtMs:now,state:state==="live"?"running":state==="done"?"done":"paused",...(state==="out"?{pause:"quota_out"}:state==="fail"?{pause:"by_user"}:state==="closed"?{pause:"app_closed"}:{})};
+  const msgs=[T(M("v0","user",null,"","接力做 12 段视频\n\n竖屏 9:16，每段 10 秒，写实风格\n\n第 1 段："+texts[0]+"\n第 2 段："+texts[1]+"\n第 3 段："+texts[2]+"\n…后面还有 9 段",{targets:who.slice(0,6)}),40)];
+  steps.forEach((s,i)=>{if(s.msgId)msgs.push(T(M(s.msgId,"assistant",s.by,s.byName,"",{status:s.state==="making"?"streaming":s.state==="failed"?"error":"done",error:s.error??null,task:task(i),media:s.state==="done"?[clip(i+1)]:[]}),30-i*2))});
+  S.groupChats=[{...g("g1","剧本接力",state==="new"?[]:msgs,all),workflowMode:"parallel",...(state==="new"?{}:{relayRun:run})},g("g2","选题会",[],[who[0],who[6]])];
+ }
+ S.activeGroupId=location.search.includes("windows")?"g1":null}
 const upd={currentVersion:"0.1.4",latestVersion:"0.1.5",hasUpdate:true,releaseNotes:"",pubDate:null,downloadUrl:"https://x",sha256:"x",filename:"a.exe",size:9000000,releasePageUrl:"https://x",channel:"public"};
 let cb=0;
 const inv=async(c,a={})=>{window.__calls.push(c);
@@ -90,6 +118,10 @@ const inv=async(c,a={})=>{window.__calls.push(c);
  const G=S.groupChats.find(x=>x.id===a.groupId);
  if(c==="update_group_workflow")Object.assign(G,{workflowMode:a.workflowMode,maxRelayHops:a.maxRelayHops,commander:a.commander});
  if(c==="update_group_knowledge")Object.assign(G,{sharedContext:a.sharedContext.trim(),memberRoles:a.memberRoles});
+ if(c==="start_group_relay"){window.__relay=a;G.relayRun={id:"r2",userMsgId:"v0",brief:a.brief,output:a.output,members:a.members,current:0,createdAtMs:Date.now(),state:"running",steps:a.steps.map((text,i)=>({text,byName:i?"":"工作号",state:i?"todo":"making"}))};G.messages.push(M("v0","user",null,"",a.content,{targets:a.members}))}
+ if(c==="control_group_relay"){window.__control=a;const r=G.relayRun;if(a.action==="close")G.relayRun=null;else if(a.action==="pause")r.state="stopping";else if(a.action==="skip")r.steps[a.step].state="skipped";else if(a.action==="redo"){r.steps[a.step].state="todo";r.state="running"}else{r.state="running";delete r.pause}}
+ if(c==="check_links")S.linkIssues=(S.linkIssues??[]).filter(x=>x.kind!=="offline");
+ if(c==="set_quota_stand_in")S.settings.quotaStandIn=a.enabled;
  if(c==="clear_group_messages")G.messages=[];
  if(c==="delete_group_chat"){S.groupChats=S.groupChats.filter(x=>x!==G);if(S.activeGroupId===a.groupId)S.activeGroupId=S.groupChats[0]?.id??null}
  if(c==="upsert_note")S.notes.unshift({id:"n"+(++cb),pinned:false,tags:[],...a,id:a.id??"n"+cb,createdAtMs:Date.now(),updatedAtMs:Date.now()});

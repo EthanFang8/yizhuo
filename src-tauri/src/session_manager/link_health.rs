@@ -1,5 +1,5 @@
 use super::*;
-use crate::turn_failure::{classify, FailKind};
+use crate::turn_failure::{classify, surely_not_sent, FailKind};
 
 /// 一桌：哪个号连不上、什么时候恢复，恢复后把没答完的那句补上。
 ///
@@ -15,7 +15,7 @@ const RESEND_WAITS_SECS: &[u64] = &[0, 10, 30];
 pub(super) const ERR_TOO_LONG: &str = "断线太久，没有自动补答。还要的话点重试";
 pub(super) const ERR_UNSTABLE: &str = "网络一直不稳，补了几次都没成。网络好了再点重试";
 pub(super) const ERR_HALF: &str = "答到一半断线了，上面是断线前的部分。点重试会重新问一遍，再耗一次额度";
-pub(super) const ERR_UNKNOWN: &str = "断线前可能已经问出去了，去它的主聊天看一眼。点重试会再问一遍，再耗一次额度";
+pub(super) const ERR_UNKNOWN: &str = "断线前可能已经问出去了。点重试会再问一遍，再耗一次额度";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -327,9 +327,11 @@ impl SessionManager {
         _ => return AfterFail::GiveUp,
       };
       let half = !message.content.trim().is_empty() || !message.media.is_empty();
+      // API、Claude、Grok 没有「问出去了没有」的记录，只有根本没连上才算没问出去
+      let unsure = member_key.provider_id.is_external() && !message.error.as_deref().is_some_and(surely_not_sent);
       let Some(task) = message.task.as_mut() else { return AfterFail::GiveUp };
       task.fail_kind = kind;
-      let out = (kind, task.submission_unconfirmed, half, task.kind);
+      let out = (kind, task.submission_unconfirmed || unsure, half, task.kind);
       locked.persist_or_notify(MessageWrites::Only(msg_id));
       out
     };
@@ -482,7 +484,17 @@ impl SessionManager {
     false
   }
 
-  pub(super) async fn look_back_once(self: &Arc<Self>, app: &AppHandle, group_id: &str, msg_id: &str) -> Recovered {
+  // 返回装好箱的，编译器才不会绕着「答题 → 取答案 → 接着答」转圈推类型
+  pub(super) fn look_back_once<'a>(
+    self: &'a Arc<Self>,
+    app: &'a AppHandle,
+    group_id: &'a str,
+    msg_id: &'a str,
+  ) -> futures_util::future::BoxFuture<'a, Recovered> {
+    Box::pin(self.look_back_once_inner(app, group_id, msg_id))
+  }
+
+  async fn look_back_once_inner(self: &Arc<Self>, app: &AppHandle, group_id: &str, msg_id: &str) -> Recovered {
     match self.sync_group_message_reply_inner(app, group_id.to_string(), msg_id.to_string(), true).await {
       Ok(_) => {
         let locked = self.inner.lock().await;

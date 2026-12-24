@@ -332,7 +332,7 @@ mod tests {
   }
 
   /// 群里五个号：Muse 1 正在答，2 用完了，3 剩得少，4 剩得多，5 是小豆；6 是没拉进群的 Muse
-  async fn table() -> (Arc<SessionManager>, std::path::PathBuf) {
+  async fn table() -> (SessionManager, std::path::PathBuf) {
     let dir = std::env::temp_dir().join(format!("yizhuo-stand-in-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let mgr = SessionManager::new(dir.clone());

@@ -4700,6 +4700,7 @@ function renderLiteRelayBar(state: ManagerSnapshot, group: GroupChatRecord): str
     ops = (made > 0 && run.output !== "text" ? btn("files", t("看成品"), "primary-text") : "") + btn("relay-close", t("收起"));
   }
   const open = liteRelayOpen.has(run.id);
+  if (open) queueMicrotask(() => keepLiteRelayScroll(run));
   const who = new Map<string, number>();
   for (const s of run.steps) if (s.state === "done") who.set(s.byName, (who.get(s.byName) ?? 0) + 1);
   const rows = run.steps
@@ -4727,8 +4728,22 @@ function renderLiteRelayBar(state: ManagerSnapshot, group: GroupChatRecord): str
     </button>
     <div class="lite-relay-ops">${ops}</div>
     <div class="lite-relay-track" aria-hidden="true"><i style="width:${Math.round((made / Math.max(1, total)) * 100)}%"></i></div>
-    ${open ? `${split ? `<div class="lite-relay-hint">${escapeHtml(split)}</div>` : ""}<div class="lite-relay-steps" data-keep-scroll="relay">${rows}</div>` : ""}
+    ${open ? `${split ? `<div class="lite-relay-hint">${escapeHtml(split)}</div>` : ""}<div class="lite-relay-steps">${rows}</div>` : ""}
   </div>`;
+}
+
+// 界面会重画：用户滚到哪就停在哪，没滚过就停在正在做的那段
+let liteRelayScroll: { id: string; top: number } | null = null;
+function keepLiteRelayScroll(run: RelayRun): void {
+  const box = document.querySelector<HTMLElement>(".lite-relay-steps");
+  if (!box) return;
+  const now = box.querySelector<HTMLElement>(".lite-relay-step.making");
+  if (liteRelayScroll?.id === run.id) box.scrollTop = liteRelayScroll.top;
+  else if (now) box.scrollTop = now.offsetTop - box.offsetTop - 56;
+  const touched = () => (liteRelayScroll = { id: run.id, top: box.scrollTop });
+  box.addEventListener("wheel", () => requestAnimationFrame(touched), { passive: true });
+  box.addEventListener("touchend", touched, { passive: true });
+  box.addEventListener("pointerup", touched, { passive: true });
 }
 
 async function controlLiteRelay(groupId: string, action: string, step?: number): Promise<void> {
@@ -4745,6 +4760,7 @@ function liteRelayDo(action: string, group: GroupChatRecord, el: HTMLElement): v
   if (action === "relay-open") return void openLiteRelay(group);
   if (!run) return;
   if (action === "relay-toggle") {
+    liteRelayScroll = null;
     if (!liteRelayOpen.delete(run.id)) liteRelayOpen.add(run.id);
     return rerenderPreservingScroll();
   }
@@ -19962,7 +19978,8 @@ function renderGroupRoundStatusBarHtml(state: ManagerSnapshot, group: GroupChatR
   }
   // 说完的人上面已经有回答了，这里只留还没好的；都说完就整行收起
   const all = Array.from(latestByMember.values());
-  const entries = all.filter((m) => m.status !== "done");
+  // 断线的上面有一整条提示，这里不再重复
+  const entries = all.filter((m) => m.status !== "done" && !m.task?.waitingLinkMs);
   const quickStop = renderGroupStopButtonHtml(group, true);
   const isMobile = isMobilePlatform(state.platform);
   if (entries.length === 0) {
@@ -19978,8 +19995,8 @@ function renderGroupRoundStatusBarHtml(state: ManagerSnapshot, group: GroupChatR
       let cls = "active";
       let badge = t("输入中");
       if (m.status === "queued") {
-        cls = m.task?.waitingLinkMs ? "warn" : "active queued";
-        badge = m.task?.waitingLinkMs ? t("等网络") : t("排队中");
+        cls = "active queued";
+        badge = t("排队中");
       } else if (m.status === "sending") {
         badge = t("思考中");
       } else if (m.status === "waiting_approval" || m.status === "needs_auth") {
@@ -20209,7 +20226,7 @@ function renderGroupMessagesHtml(
                     : msg.status === "sending"
                       ? `<div class="group-msg-pending">${tHtml("已收到问题，正在组织思路…")}</div>`
                       : msg.status === "streaming"
-                        ? `<div class="group-msg-pending">${tHtml("正在输入回复内容…")}</div>`
+                        ? `<div class="group-msg-pending">${relayStep !== undefined ? tHtml("正在做第 {0} 段…", relayStep + 1) : tHtml("正在输入回复内容…")}</div>`
                         : "";
 
             const canSyncReply = Boolean(

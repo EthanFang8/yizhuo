@@ -85,6 +85,21 @@ const OFFLINE: &[&str] = &[
   "http 504",
 ];
 
+/// 连都没连上，这句话肯定没问出去，再问一遍不会多耗额度
+const NOT_SENT: &[&str] = &[
+  "client error (connect)",
+  "error trying to connect",
+  "connection refused",
+  "dns error",
+  "network is unreachable",
+  "连不上 claude",
+  "连不上 grok",
+];
+
+pub fn surely_not_sent(text: &str) -> bool {
+  hits(&text.to_ascii_lowercase(), NOT_SENT)
+}
+
 fn hits(low: &str, words: &[&str]) -> bool {
   words.iter().any(|w| low.contains(w))
 }
@@ -139,5 +154,13 @@ mod tests {
     assert!(reply_says_quota_out("You've reached your usage limit. Resets at 6 PM."));
     assert!(!reply_says_quota_out(&format!("额度用完以后怎么办：{}", "先看重置时间。".repeat(60))));
     assert!(!reply_says_quota_out("视频做好了"));
+  }
+
+  #[test]
+  fn only_a_failed_connection_is_safe_to_ask_again() {
+    assert!(surely_not_sent("请求模型 API 失败: error sending request: client error (Connect): tcp connect error: Connection refused"));
+    assert!(surely_not_sent("连不上 Claude，请检查网络或代理后再点重试"));
+    assert!(!surely_not_sent("读取模型响应失败: error decoding response body: connection reset by peer"));
+    assert!(!surely_not_sent("HTTP 504: gateway timeout"));
   }
 }

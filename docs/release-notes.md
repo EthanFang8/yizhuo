@@ -1,32 +1,28 @@
 **这一版改了什么**
 
-- 群聊和单独聊天右上角多了「···」：置顶、搜索、导出、清空都在里面。群里还能看成员、改名、换人，不要的群可以「解散群」，账号不受影响。
-- 群里有四种聊法：一起答、轮流点评、一个接一个、一人带队。点输入框上方的小按钮换。新建的群默认一起答，原来的群不变。
-- 群公告：写一次，大家每次回答都会参考。
-- 图片文件：群里传过的集中看，能存，也能转给别人。
-- 聊天列表可以自己排：按住一行拖动，手机上长按再拖。右键一行（手机点「···」）能置顶、改名、解散或移除。
-- 列表顶上能搜聊天，也能搜以前说过的话，点一下跳到那一条。
-- 好的回答能存成笔记，在右上角的笔记按钮里找。
-- 修好了：小豆头像空白；安卓开着一桌时改字体或显示大小，再按返回会闪退；有些安卓手机加过账号后，语言又变回去。
+- 分段接力：把分好段的脚本贴进群里，一段一段做视频、图片或文字。谁的额度用完，下一个就从断的那段接着做，做好的不重做。做到第几段、每段谁做的都看得到。点输入框上方的聊法按钮，选「分段接力」。
+- 接手的号会拿到整份脚本、参考图和做到哪了。选的号都用完就停下来告诉你，恢复后点「接着做」。
+- 平时聊天也一样：群里谁的额度用完，换同类、还有额度的号接着答，消息上写明替谁答的。只从这个群里挑，不想要就在「设置 → 常规」里关掉。
+- 断线：哪个号连不上，聊天列表和群里都标出来。网络恢复后自动重连，把没答的补上。
+- 补答不会偷偷多耗额度：分不清问没问出去的，先停下来让你决定。
+- 被平台限制的号只标出来，不会自动换号，也不会反复重试。
 
-一起答和轮流点评会让几个账号同时耗额度。Claude 和 Grok 还是 `@` 它才回答，除非你让它带队，或带队的派活给它。
+接力时一桌要开着，每段耗一次做它那个号的额度。Muse 和小豆能自动把断线前的回答取回来，别的成员断在半路要你点一下重试。
 
 **English**
 
-- A "···" button in every chat: pin, search, export and clear. In groups you can also see members, rename, change who's in, or delete the group. Accounts are not affected.
-- Four ways for a group to talk: all at once, take turns, pass it on, or one leads. Switch with the small button above the message box. New groups start with "All at once"; existing groups stay as they were.
-- Pinned note: write it once and every answer takes it into account.
-- Pictures and files: everything shared in a group in one place, to save or forward.
-- Sort your chat list by dragging a row (long-press on a phone). Right-click a row, or tap "···" on a phone, to pin, rename or remove it.
-- Search chats and past messages from the top of the list, and jump to the one you want.
-- Save good answers as notes, and find them from the notes button at the top right.
-- Fixed: blank Xiaodou avatar; a crash on Android after changing font or display size and pressing back; language resetting on some Android phones after adding an account.
+- Relay: paste a script split into parts and make videos, images or text one part at a time. When someone runs out of quota, the next account picks up from that part, and finished parts aren't redone. You can see which part it's on and who made each one. Click the mode button above the message box and choose "Relay".
+- Whoever takes over gets the whole script, the reference images and the progress. If every chosen account runs out, it stops and tells you. Press "Continue" after the quota resets.
+- Everyday chats too: when a member runs out of quota, another account of the same kind in the group answers instead, and the message shows who it stood in for. You can turn this off in Settings, General.
+- Lost connection: accounts that can't connect are marked in the chat list and the group. When the network is back they reconnect and fill in the missing answers.
+- No surprise quota use: if it isn't clear whether a question was already sent, it stops and lets you decide.
+- Accounts restricted by a platform are only marked. They are never swapped out or retried automatically.
 
-"All at once" and "Take turns" use quota on several accounts at once. Claude and Grok still answer only when you `@` them, unless one leads the group or the leader hands them work.
+Keep Yizhuo open during a relay. Each part uses the quota of the account that makes it. Muse and Xiaodou can fetch an answer that was cut off. For other members, press Retry.
 
 **怎么装**
 
-1. 下载下面的 `yizhuo_0.1.10_x64-setup.exe`，双击安装。已经装了 0.1.4 或更新的，点右上角的「有新版」就能更新，账号和聊天都会保留。
+1. 下载下面的 `yizhuo_0.1.11_x64-setup.exe`，双击安装。已经装了 0.1.4 或更新的，点右上角的「有新版」就能更新，账号和聊天都会保留。
 2. 安装包没有代码签名，Windows 可能会弹出提醒。文件的校验值在 `SHA256.txt` 里。
 3. 打开后点左上角的 `+` 加账号，再建一个群。
 

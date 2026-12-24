@@ -1,5 +1,22 @@
 // 软件后端发来的提示的英文。{0}、{1} 是名字、编号或原因，按顺序对应。
 export const backendEnglish: Readonly<Record<string, string>> = {
+  // 断线和分段接力
+  "断线太久，没有自动补答。还要的话点重试": "Offline for too long, so it wasn't answered automatically. Press Retry if you still want it",
+  "网络一直不稳，补了几次都没成。网络好了再点重试": "The network kept dropping and several tries failed. Press Retry when it's stable",
+  "答到一半断线了，上面是断线前的部分。点重试会重新问一遍，再耗一次额度": "The connection dropped midway. The part above is what arrived. Retry asks again and uses quota again",
+  "断线前可能已经问出去了。点重试会再问一遍，再耗一次额度": "It may have been asked before the connection dropped. Retry asks again and uses quota again",
+  "Muse 连接中断，回答没收完": "The Muse connection dropped before the answer was complete",
+  "还没写要做哪几段": "Write the parts first",
+  "一次最多 60 段，多的分两批做": "60 parts at most. Please split the rest into another batch",
+  "写得太长了，每段最多 4000 字": "Too long. Each part can have up to 4,000 characters",
+  "这个群还有一批没做完，先做完或收起来": "This group still has an unfinished relay. Finish it or close it first",
+  "选一下谁来做": "Choose who makes them",
+  "这批活已经收起来了": "This relay is already closed",
+  "没有这一段": "That part doesn't exist",
+  "只有没做成的那段才能重做或跳过": "Only failed parts can be redone or skipped",
+  "还在做，先停下来再收": "Still running. Stop it before closing",
+  "没写出内容": "Nothing was written",
+  "等了很久没等到第 {0} 段的成品": "Waited a long time, but part {0} never arrived",
   // 更新
   "更新包不是来自一桌的发布页，没有下载": "The update isn't from Yizhuo's release page, so it wasn't downloaded",
   "创建网络客户端失败: {0}": "Couldn't start a network connection: {0}",
