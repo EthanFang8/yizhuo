@@ -65,10 +65,20 @@ try {
   await until(() => has(ui, ".lite-info-modal"), "窄窗口的右边栏");
   await ui.shot("look-0-narrow-info");
   await ui.click("#modal-cancel-btn");
-  await ui.size(1280, 800);
-  await sleep(500);
   await send(main, "这周的视频讲哪个工具好？");
   await settle(main, 4);
+  // 菜单要出在鼠标旁边
+  const where = () => ui.js(`(() => { const r = document.querySelector(".lite-menu").getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top)]; })()`);
+  await ui.js(`document.addEventListener("contextmenu", (e) => (window.__ctx = [e.clientX, e.clientY, e.target.className, e.isTrusted]), true)`);
+  const p = await ui.rightClick(".group-msg.assistant .group-bubble");
+  await until(() => has(ui, ".lite-msg-menu"), "右键菜单");
+  const m = await where();
+  console.log("鼠标在", p, "菜单在", m, "收到的位置", await ui.js("JSON.stringify(window.__ctx)"));
+  await ui.shot("look-2-menu-real");
+  check(Math.abs(m[0] - p[0]) < 40 && Math.abs(m[1] - p[1]) < 300, "右键菜单出在鼠标旁边");
+  await ui.click(".lite-menu-back");
+  await ui.size(1280, 800);
+  await sleep(500);
 
   // 1. 列表：最后一句话去掉了符号
   await until(async () => (await ui.text(`${row(main)} .lite-row-preview`)).length > 4, "列表上的最后一句");
@@ -218,6 +228,12 @@ try {
   console.log(`::error title=look test::${err.message}`);
   await ui?.shot("look-failed").catch(() => {});
   console.log(await ui?.text(".wx-desktop").catch(String));
+}
+// 没过也收拾干净，别影响后面的测试
+if (failed) {
+  const s = await ui?.invoke("get_manager_state").catch(() => null);
+  for (const g of s?.groupChats ?? []) await ui.invoke("delete_group_chat", { groupId: g.id }).catch(() => {});
+  for (const a of s?.externalAgents ?? []) await ui.invoke("delete_external_agent", { id: a.id }).catch(() => {});
 }
 await stopApp();
 closePolicy();

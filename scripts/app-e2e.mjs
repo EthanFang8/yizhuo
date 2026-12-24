@@ -86,9 +86,10 @@ export async function open(appExe, env = {}) {
       await sleep(600);
     },
     rightClick: async (sel) => {
-      const [x, y] = await js(`(() => { const r = document.querySelector(${q(sel)}).getBoundingClientRect(); return [r.left + 60, r.top + r.height / 2]; })()`);
+      const [x, y] = await js(`(() => { const e = document.querySelector(${q(sel)}); e.scrollIntoView({ block: "center" }); const r = e.getBoundingClientRect(); return [r.left + 60, r.top + r.height / 2]; })()`);
       for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x, y, button: "right", clickCount: 1 });
       await sleep(400);
+      return [x, y];
     },
     // 打包机的屏幕只有 1024 宽，按平常窗口的大小来排版和截图
     size: (width, height) => send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1.5, mobile: false }),

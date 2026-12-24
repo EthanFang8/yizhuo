@@ -4428,10 +4428,11 @@ function renderLiteDrawer(state: ManagerSnapshot): string {
 async function openLiteInfo(id: string): Promise<void> {
   const room = window.innerWidth - getDesktopLeftPaneWidth() - LITE_STAGE_EDGES >= LITE_DRAWER_ROOM;
   if (!isMobilePlatform(snapshot?.platform) && room) return setDesktopDrawerOpen(!desktopDrawerOpen);
+  (document.activeElement as HTMLElement | null)?.blur?.(); // 手机上先收起键盘
   await setModal({ kind: "lite-info", id });
 }
 
-// 右键（手机上是每行右边的「···」）
+// 右键（手机上长按）
 let liteRowMenu: { id: string; x: number; y: number } | null = null;
 
 function renderLiteRowMenu(state: ManagerSnapshot): string {
@@ -6004,19 +6005,25 @@ function initLiteSorting(): void {
     true
   );
   document.addEventListener("dragstart", (ev) => (ev.target as HTMLElement | null)?.closest?.("[data-lite-sort]") && ev.preventDefault());
+  // 用键盘的菜单键打开时没有鼠标位置，就放在那一条旁边
+  const at = (ev: MouseEvent, el: Element | null): [number, number] => {
+    if (ev.clientX > 0 || ev.clientY > 0) return [ev.clientX, ev.clientY];
+    const r = el?.getBoundingClientRect();
+    return r ? [r.left + 40, Math.max(r.top, 0) + 24] : [0, 0];
+  };
   document.addEventListener("contextmenu", (ev) => {
     const el = ev.target as HTMLElement | null;
     const phone = isMobilePlatform(snapshot?.platform);
     const id = el?.closest<HTMLElement>("[data-chat-entry-id]")?.dataset.chatEntryId;
     if (id) {
       ev.preventDefault();
-      if (!phone && modal.kind === "none") openLiteRowMenu(id, ev.clientX, ev.clientY);
+      if (!phone && modal.kind === "none") openLiteRowMenu(id, ...at(ev, el));
       return;
     }
     const msgId = liteMsgAt(el);
     if (!msgId) return;
     ev.preventDefault();
-    if (!phone) openLiteMsgMenu(msgId, ev.clientX, ev.clientY);
+    if (!phone) openLiteMsgMenu(msgId, ...at(ev, el));
   });
   initLiteLongPress();
 }
