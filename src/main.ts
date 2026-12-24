@@ -5424,9 +5424,10 @@ function openLiteRelay(group: GroupChatRecord): Promise<void> {
   return setModal({ kind: "lite-relay", groupId: group.id });
 }
 
-function liteRelayQuota(state: ManagerSnapshot, key: AccountKey): string {
+function liteRelayQuota(state: ManagerSnapshot, key: AccountKey, output: RelayRun["output"]): string {
   const link = liteLinkKind(state, key);
   if (link) return link === "offline" ? t("连不上") : t("被限制");
+  if (output === "video" && state.settings.videoOut?.some((v) => sameAccountKey(v.account, key) && v.untilMs > Date.now())) return t("视频到上限");
   const acc = resolveMemberMeta(state, key).acc;
   if (!acc) return "";
   if (resolveAccountPresence(state, acc).state === "limited") return t("额度用完");
@@ -5460,7 +5461,7 @@ function renderLiteRelayModal(state: ManagerSnapshot, cur: Extract<ModalMode, { 
   const chips = liteRelayCandidates(state, group)
     .map((key) => {
       const at = draft.members.findIndex((m) => sameAccountKey(m, key));
-      const quota = liteRelayQuota(state, key);
+      const quota = liteRelayQuota(state, key, draft.output);
       return `<button class="group-target-chip lite-relay-who ${at >= 0 ? "active" : ""}" data-lite-do="relay-who" data-provider-id="${escapeHtml(key.providerId)}" data-uuid="${escapeHtml(key.uuid)}" type="button" aria-pressed="${at >= 0}" ${off}>${at >= 0 ? `<b>${at + 1}</b>` : ""}${escapeHtml(resolveMemberMeta(state, key).alias)}${quota ? `<small>${escapeHtml(quota)}</small>` : ""}</button>`;
     })
     .join("");
@@ -5539,6 +5540,8 @@ function liteRelayPauseText(state: ManagerSnapshot, run: RelayRun): string {
   switch (run.pause) {
     case "quota_out":
       return t("选的号额度都用完了，停在第 {0} 段。额度恢复后点「接着做」", at);
+    case "video_out":
+      return t("选的号都做不了视频了，停在第 {0} 段。Muse 每周能做多少视频有上限，恢复后点「接着做」", at);
     case "nobody_left":
       return t("剩下的号要登录或连不上，停在第 {0} 段", at);
     case "offline":
@@ -14066,7 +14069,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         <span class="setting-label">${tHtml("群里谁的额度用完，换同类的号接着答")}</span>
         <input id="modal-stand-in-checkbox" class="setting-checkbox" type="checkbox" ${modal.quotaStandIn ? "checked" : ""} ${saving ? "disabled" : ""} />
       </label>
-      <div class="modal-hint">${tHtml("只从这个群里挑，耗的是接手那个号的额度。消息上会写明替谁答的。")}</div>
+      <div class="modal-hint">${tHtml("只从这个群里挑，耗的是接手那个号的额度。消息上会写明替谁答的。做视频到了上限也会换，那个号照样能聊天。")}</div>
       ${!isMobile ? `
       <label class="setting-row" for="modal-tray-checkbox">
         <span class="setting-label">${tHtml("关掉窗口后继续在后台收消息")}</span>
@@ -21251,10 +21254,10 @@ function renderGroupMessagesHtml(
                       : msg.status === "needs_auth"
                         ? `<span class="group-status-pill warn">${tHtml("需重新登录")}</span>`
                         : msg.status === "error"
-                          ? `<span class="group-status-pill err">${msg.task?.failKind === "quota" ? tHtml("额度用完") : unconfirmed ? tHtml("提交待确认") : tHtml("没答成")}</span>`
+                          ? `<span class="group-status-pill err">${msg.task?.failKind === "quota" ? tHtml("额度用完") : msg.task?.failKind === "video_quota" ? tHtml("视频到上限") : unconfirmed ? tHtml("提交待确认") : tHtml("没答成")}</span>`
                           : "";
                         const standInPill = msg.task?.standInFor
-              ? `<span class="lite-stand-in-pill" title="${tHtml("{0} 的额度用完了", escapeHtml(msg.task.standInFor))}">${tHtml("替 {0} 答", escapeHtml(msg.task.standInFor))}</span>`
+              ? `<span class="lite-stand-in-pill" title="${tHtml("{0} 的额度用完了，或者做视频到上限了", escapeHtml(msg.task.standInFor))}">${tHtml("替 {0} 答", escapeHtml(msg.task.standInFor))}</span>`
               : "";
             const stagePill = relayStep !== undefined
               ? `<span class="lite-stage-pill">${tHtml("第 {0} 段", relayStep + 1)}</span>`
@@ -21366,6 +21369,8 @@ function renderGroupMessagesHtml(
                     </div>
                   </div>
                 `
+                : relayStep !== undefined && msg.status === "error" && msg.task?.failKind === "video_quota"
+                  ? `<div class="group-msg-pending">${tHtml("做视频到上限了，这段没做")}</div>`
                 : relayStep !== undefined && msg.status === "error" && msg.task?.failKind === "quota"
                   ? `<div class="group-msg-pending">${tHtml("额度用完了，这段没做")}</div>`
                 : msg.status === "error" && msg.error

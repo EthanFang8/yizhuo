@@ -11,6 +11,7 @@
 - 一次发来三个以上的图片或视频，合成一张卡片，能展开，也能全部保存。
 - 分段接力：把分好段的脚本贴进群里，一段一段做视频、图片或文字。谁的额度用完，下一个从断的那段接着做，做好的不重做。点输入框左下角的聊法，选「分段接力」。
 - 群里谁的额度用完，换同类、还有额度的号接着答，消息上写明替谁答的。不想要就在「设置 → 常规」里关掉。
+- Muse 每周能做的视频到了上限，一桌认得出来，接力和群里都会换下一个还能做的 Muse。到上限的那个照样能聊天、做图。
 - 哪个号连不上会标出来，网络恢复后自动重连、把没答的补上。分不清问没问出去的，先停下来让你决定。
 - Muse 报「429 Too Many Requests」：群里的 Muse 现在错开着连，碰到了会等一会儿自动再问。没人说话时也不再一直去连。
 - 开着「Muse 要权限时自动同意」的，在手机或别处开的活，要在一桌里打开那个号才会自动同意。
@@ -32,6 +33,7 @@ This is a bigger update: a cleaner layout, relays, and chats that sync between y
 - Three or more images or videos in one message become a single card that you can expand or save in one go.
 - Relay: paste a script split into parts and make videos, images or text one part at a time. When someone runs out of quota, the next account picks up from that part, and finished parts aren't redone. Click the reply style at the bottom left of the message box and choose "Relay".
 - When a group member runs out of quota, another account of the same kind answers instead, and the message shows who it stood in for. You can turn this off in Settings, General.
+- Yizhuo recognizes when a Muse reaches its weekly video limit, and the next Muse that can still make videos takes over in relays and groups. The one at its limit can still chat and make images.
 - Accounts that can't connect are marked. When the network is back they reconnect and fill in missing answers. If it isn't clear whether a question was sent, Yizhuo stops and lets you decide.
 - Muse "429 Too Many Requests": Muse accounts now connect a little apart, and Yizhuo waits and asks again by itself. It also no longer keeps connecting while nobody is talking.
 - With "Approve Muse permission requests automatically" on, open an account in Yizhuo if its work was started on your phone or elsewhere.
