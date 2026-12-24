@@ -5772,7 +5772,8 @@ fn muse_awaiting_expected_media(state: &MuseStreamState) -> bool {
       || text.contains("[[muse_options]]")
       || text.contains("[[hatch_widget:")
       || muse_text_asks_user_choice(text)
-      || muse_text_looks_like_refusal_or_error(text))
+      || muse_text_looks_like_refusal_or_error(text)
+      || crate::turn_failure::says_video_limit(text))
   {
     return false;
   }

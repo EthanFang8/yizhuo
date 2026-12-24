@@ -39,6 +39,7 @@ pub enum RelayAction {
 enum Verdict {
   Made,
   QuotaOut,
+  VideoOut,
   NeedsLogin,
   Offline,
   Throttled,
@@ -348,10 +349,12 @@ impl SessionManager {
       if let Some(key) = unblock {
         locked.link_issues.remove(&key);
         locked.quota_out_until_ms.remove(&key);
+        Self::set_video_out_locked(&mut locked, &key, false);
       }
       // 用户点了接着做，多半是额度回来了：之前记的「用完了」不算数，重新看一遍
       for key in &retry {
         locked.quota_out_until_ms.remove(key);
+        Self::set_video_out_locked(&mut locked, key, false);
       }
       locked.persist_metadata()?;
       (Self::snapshot_from_locked(&locked), go)
@@ -406,6 +409,10 @@ impl SessionManager {
         "接力停了：选的号额度都用完了",
         "The relay stopped: every chosen account is out of quota",
       ),
+      Some(RelayPause::VideoOut) => self.notification_text(
+        "接力停了：选的号做视频都到上限了",
+        "The relay stopped: every chosen account has reached its video limit",
+      ),
       Some(_) => self.notification_text("接力停下来了，要你看一眼", "The relay stopped and needs you"),
     };
     let progress = format!("{}/{total}", total - left - failed);
@@ -455,10 +462,18 @@ impl SessionManager {
       let (state, error) = match &verdict {
         Verdict::Made => {
           fails = 0;
+          if run.output == RelayOutput::Video {
+            self.note_video_out(app, &key, false).await;
+          }
           (RelayStepState::Done, None)
         }
         Verdict::QuotaOut => {
           self.mark_quota_out(&key).await;
+          (RelayStepState::Todo, None)
+        }
+        // 已经记在这个号上了，下一轮自然轮到别人
+        Verdict::VideoOut => {
+          self.cancel_group_muse_watcher(&key.uuid, group_id);
           (RelayStepState::Todo, None)
         }
         Verdict::NeedsLogin => {
@@ -525,11 +540,12 @@ impl SessionManager {
     skip: &HashSet<AccountKey>,
   ) -> Result<(usize, AccountKey), RelayPause> {
     let mut quota_out = false;
+    let mut video_out = false;
     for offset in 0..run.members.len() {
       let at = (run.current + offset) % run.members.len();
       let key = &run.members[at];
       let base = base_account_key(key);
-      let (usable, blocked) = {
+      let (usable, blocked, no_video) = {
         let locked = self.inner.lock().await;
         let usable = locked
           .store
@@ -537,7 +553,8 @@ impl SessionManager {
           .iter()
           .position(|g| g.id == group_id)
           .is_some_and(|g| Self::collect_group_eligible_members_locked(&locked, g).iter().any(|(k, _)| k == key));
-        (usable, locked.link_issues.get(&base).is_some_and(|(kind, _)| *kind == FailKind::Blocked))
+        let blocked = locked.link_issues.get(&base).is_some_and(|(kind, _)| *kind == FailKind::Blocked);
+        (usable, blocked, run.output == RelayOutput::Video && Self::video_out_locked(&locked, key))
       };
       if blocked {
         // 手上的号被平台限制：停下来让用户决定，不自动换号绕过去
@@ -549,13 +566,21 @@ impl SessionManager {
       if !usable || skip.contains(key) {
         continue;
       }
+      if no_video {
+        video_out = true;
+        continue;
+      }
       if self.check_quota_out(app, key).await {
         quota_out = true;
         continue;
       }
       return Ok((at, key.clone()));
     }
-    Err(if quota_out { RelayPause::QuotaOut } else { RelayPause::NobodyLeft })
+    Err(match (video_out, quota_out) {
+      (true, _) => RelayPause::VideoOut,
+      (_, true) => RelayPause::QuotaOut,
+      _ => RelayPause::NobodyLeft,
+    })
   }
 
   /// 把这一段交给某个号：群里多一条它的消息
@@ -644,8 +669,10 @@ impl SessionManager {
           if error == "已手动停止接力" {
             return Verdict::Stopped;
           }
-          if self.failed_for_quota(app, group_id, key, msg_id).await {
-            return Verdict::QuotaOut;
+          match self.failed_for_quota(app, group_id, key, msg_id).await {
+            Some(FailKind::VideoQuota) if run.output == RelayOutput::Video => return Verdict::VideoOut,
+            Some(FailKind::Quota) => return Verdict::QuotaOut,
+            _ => {}
           }
           return match classify(&error) {
             Some(FailKind::Offline) => Verdict::Offline,
@@ -661,8 +688,10 @@ impl SessionManager {
           {
             return Verdict::Made;
           }
-          if self.failed_for_quota(app, group_id, key, msg_id).await {
-            return Verdict::QuotaOut;
+          match self.failed_for_quota(app, group_id, key, msg_id).await {
+            Some(FailKind::VideoQuota) if run.output == RelayOutput::Video => return Verdict::VideoOut,
+            Some(FailKind::Quota) => return Verdict::QuotaOut,
+            _ => {}
           }
           if run.output == RelayOutput::Text {
             return Verdict::Failed("没写出内容".to_string());

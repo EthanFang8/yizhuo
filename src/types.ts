@@ -331,6 +331,8 @@ export interface AppSettings {
   quotaStandIn?: boolean;
   /** 免打扰的聊天，编号像 group:xx、acc:平台:xx */
   mutedChats?: string[];
+  /** 做视频到上限的号，到什么时候再试 */
+  videoOut?: { account: AccountKey; untilMs: number }[];
   isolateSameProxyKeepAlive: boolean;
   maxWarmDesktopViews?: number;
   idleReclaimMins?: number;
@@ -720,7 +722,7 @@ export interface GroupChatMessage {
     /** 这句是替谁答的 */
     standInFor?: string;
     /** 没答成的原因 */
-    failKind?: "offline" | "login" | "quota" | "throttled" | "blocked";
+    failKind?: "offline" | "login" | "quota" | "video_quota" | "throttled" | "blocked";
     /** 分段接力里的第几段，从 0 数 */
     relayStep?: number;
   };
@@ -743,7 +745,7 @@ export interface RelayRun {
     error?: string;
   }[];
   state: "running" | "stopping" | "paused" | "done";
-  pause?: "by_user" | "quota_out" | "nobody_left" | "offline" | "throttled" | "blocked" | "keeps_failing" | "app_closed";
+  pause?: "by_user" | "quota_out" | "video_out" | "nobody_left" | "offline" | "throttled" | "blocked" | "keeps_failing" | "app_closed";
   createdAtMs: number;
 }
 
