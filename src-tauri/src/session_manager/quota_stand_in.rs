@@ -317,3 +317,97 @@ impl SessionManager {
     Ok(snap)
   }
 }
+
+#[cfg(test)]
+mod tests {
+  use super::super::tests::make_test_account;
+  use super::*;
+
+  fn key(provider: ProviderId, n: u8) -> AccountKey {
+    AccountKey { provider_id: provider, uuid: format!("00000000-0000-4000-8000-0000000000{n:02}") }
+  }
+
+  fn muse(n: u8) -> AccountKey {
+    key(ProviderId::muse(), n)
+  }
+
+  /// 群里五个号：Muse 1 正在答，2 用完了，3 剩得少，4 剩得多，5 是小豆；6 是没拉进群的 Muse
+  async fn table() -> (Arc<SessionManager>, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("yizhuo-stand-in-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mgr = SessionManager::new(dir.clone());
+    let members = [muse(1), muse(2), muse(3), muse(4), key(ProviderId::xiaodou(), 5)];
+    let mut locked = mgr.inner.lock().await;
+    for (key, used) in members.iter().cloned().chain([muse(6)]).zip([100u8, 100, 70, 10, 0, 0]) {
+      let mut acc = make_test_account(key.provider_id.clone(), &key.uuid, &format!("号{}", &key.uuid[34..]));
+      acc.auth_state = AuthState::Authenticated;
+      acc.quota_percent = Some(100 - used);
+      locked.store.accounts.push(acc);
+    }
+    let group = serde_json::json!({
+      "id": "g", "name": "群", "members": members, "createdAtMs": 1,
+      "messages": [
+        { "id": "u", "role": "user", "content": "写一段", "status": "done", "targets": [muse(1)] },
+        {
+          "id": "a", "role": "assistant", "sender": muse(1), "senderName": "号01", "status": "error",
+          "error": "额度已用完", "content": "前半段",
+          "task": { "userMsgId": "u", "prompt": "写一段", "submissionUnconfirmed": true }
+        }
+      ]
+    });
+    locked.store.group_chats.push(serde_json::from_value(group).unwrap());
+    drop(locked);
+    (mgr, dir)
+  }
+
+  #[tokio::test]
+  async fn only_the_same_kind_in_the_same_group_with_quota_left_steps_in() {
+    let (mgr, dir) = table().await;
+    {
+      let mut locked = mgr.inner.lock().await;
+      let pick = |locked: &InnerState| {
+        SessionManager::pick_stand_in_locked(locked, "g", &muse(1), "a", "u").map(|(key, _)| key)
+      };
+      assert_eq!(pick(&locked), Some(muse(4)), "剩得最多的先来");
+      // 4 被平台限制、或者连不上，都不找它
+      SessionManager::note_link_locked(&mut locked, &muse(4), Some(FailKind::Blocked));
+      assert_eq!(pick(&locked), Some(muse(3)));
+      // 3 刚说过额度用完
+      locked.quota_out_until_ms.insert(muse(3), now_ms() + 60_000);
+      assert_eq!(pick(&locked), None, "不去找小豆，也不找没拉进群的 Muse");
+      locked.quota_out_until_ms.clear();
+      // 3 这一轮自己也在答
+      let mut third = locked.store.group_chats[0].messages[1].clone();
+      third.id = "b".to_string();
+      third.sender = Some(muse(3));
+      locked.store.group_chats[0].messages.push(third);
+      assert_eq!(pick(&locked), None);
+    }
+    let _ = std::fs::remove_dir_all(dir);
+  }
+
+  #[tokio::test]
+  async fn the_half_answer_stays_and_goes_along_to_the_next_account() {
+    let (mgr, dir) = table().await;
+    {
+      let mut locked = mgr.inner.lock().await;
+      assert!(SessionManager::hand_over_locked(&mut locked, "g", "a", "u", (&muse(4), "号04")));
+      let messages = &locked.store.group_chats[0].messages;
+      assert_eq!(messages.len(), 3);
+      assert_eq!(messages[0].targets, vec![muse(4)]);
+      assert_eq!((messages[1].content.as_str(), messages[1].sender.as_ref()), ("前半段", Some(&muse(1))));
+      assert_eq!(messages[1].status, GroupReplyStatus::Done);
+      let next = &messages[2];
+      assert_eq!((next.id.as_str(), next.sender.as_ref()), ("a", Some(&muse(4))));
+      assert!(next.content.is_empty() && next.error.is_none() && next.status == GroupReplyStatus::Queued);
+      let task = next.task.as_deref().unwrap();
+      assert_eq!(task.stand_in_for.as_deref(), Some("号01"));
+      assert!(!task.submission_unconfirmed);
+      assert!(task.handover.as_deref().is_some_and(|h| h.contains("前半段") && h.contains("号01")));
+      // 用户按过停止的，不再交出去
+      locked.store.group_chats[0].messages[2].error = Some("已手动停止接力".to_string());
+      assert!(!SessionManager::hand_over_locked(&mut locked, "g", "a", "u", (&muse(3), "号03")));
+    }
+    let _ = std::fs::remove_dir_all(dir);
+  }
+}

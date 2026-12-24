@@ -1,7 +1,7 @@
   use super::*;
   use crate::storage::save_store_atomic;
 
-  fn make_test_account(provider_id: ProviderId, uuid: &str, alias: &str) -> AccountRecord {
+  pub(super) fn make_test_account(provider_id: ProviderId, uuid: &str, alias: &str) -> AccountRecord {
     AccountRecord {
       provider_id,
       uuid: uuid.to_string(),

@@ -498,3 +498,41 @@ impl SessionManager {
     }
   }
 }
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[tokio::test]
+  async fn marks_come_and_go_and_a_retry_starts_clean() {
+    let dir = std::env::temp_dir().join(format!("yizhuo-link-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mgr = SessionManager::new(dir.clone());
+    let key = AccountKey { provider_id: ProviderId::muse(), uuid: "00000000-0000-4000-8000-000000000001".to_string() };
+    {
+      let mut locked = mgr.inner.lock().await;
+      assert!(SessionManager::note_link_locked(&mut locked, &key, Some(FailKind::Offline)));
+      assert!(!SessionManager::note_link_locked(&mut locked, &key, Some(FailKind::Offline)), "没变化就不重画");
+      assert_eq!(SessionManager::link_issues_locked(&locked).len(), 1);
+      assert!(SessionManager::note_link_locked(&mut locked, &key, None), "答成了就清掉");
+      assert!(!SessionManager::note_link_locked(&mut locked, &key, Some(FailKind::Login)), "登录过期另外有标记");
+      assert!(SessionManager::link_issues_locked(&locked).is_empty());
+
+      let group = serde_json::json!({
+        "id": "g", "name": "群", "members": [key], "createdAtMs": 1,
+        "messages": [{
+          "id": "a", "role": "assistant", "sender": key, "status": "queued", "content": "一半",
+          "task": { "userMsgId": "u", "prompt": "问题", "submissionUnconfirmed": true, "submittedPrompt": "问题" }
+        }]
+      });
+      locked.store.group_chats.push(serde_json::from_value(group).unwrap());
+      assert!(SessionManager::reset_for_retry_locked(&mut locked, "g", "a"));
+      let message = locked.store.group_chats[0].messages[0].clone();
+      let task = message.task.as_deref().unwrap();
+      assert!(message.content.is_empty() && !task.submission_unconfirmed && task.submitted_prompt.is_none());
+      locked.store.group_chats[0].messages[0].error = Some("已手动停止接力".to_string());
+      assert!(!SessionManager::reset_for_retry_locked(&mut locked, "g", "a"), "停了就不再问");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+  }
+}
