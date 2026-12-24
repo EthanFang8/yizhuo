@@ -11,7 +11,7 @@
 
 先把电脑和手机上的一桌都更新到 0.1.13 或更新。再要有一个 GitHub 账号和一个 [Cloudflare](https://dash.cloudflare.com/sign-up) 账号，都是免费的。
 
-1. 登录 GitHub，打开 [EthanFang8/yizhuo](https://github.com/EthanFang8/yizhuo)，点右上角的「Fork」，再点「Create fork」。你的账号下会多一份 `yizhuo`。
+1. 登录 GitHub，打开 [EthanFang8/yizhuo](https://github.com/EthanFang8/yizhuo)，点右上角的「Fork」，再点「Create fork」。你的账号下会多一份 `yizhuo`。这一步不能省，Cloudflare 只能连你自己管得了的仓库。
 2. 登录 [Cloudflare](https://dash.cloudflare.com)，点左边的「Workers & Pages」，再点「Create application」，选「GitHub」。第一次用要连 GitHub：只勾选刚才那份 `yizhuo`，不用给全部仓库。
 3. 在列表里选 `yizhuo`，照这样填，别的不改：
    - 名字：`yizhuo-relay`（要一字不差，不然搭不成）
@@ -35,6 +35,7 @@ Cloudflare 免费版每天有 10 万次请求、10 万行写入，一共能存 5
 
 ## 遇到问题
 
+- **Cloudflare 说「无法获取存储库内容」，或者列表里找不到 `yizhuo`**：多半是 Cloudflare 还没拿到这个仓库的授权。先确认你已经照第 1 步分出了自己的一份，连的是你账号下的 `yizhuo`，不是 EthanFang8 的那份。再到 GitHub 的「Settings → Applications」，找到 Cloudflare，点「Configure」，在仓库里加上 `yizhuo`，不用选全部仓库，保存后回 Cloudflare 重新选。重新连过以后，第 3 步填的几项可能会变回默认，要逐项再看一遍。
 - **说「已经有人在用了」**：这个中转被另一套设备占着。是你自己以前连的，就用那台设备上的「再连一台设备」。那台设备没了，就在 Cloudflare 里把 `yizhuo-relay` 删掉，再搭一次。
 - **手机丢了，或者二维码给别人看到了**：在电脑的「连手机」里点「全部断开，并清空中转」，再重新开始，旧的二维码就作废了。
 - **打不开 workers.dev 的网址**：有些地区的网络连不上它。可以在 Cloudflare 里给这个 Worker 绑一个你自己的域名，再填那个域名。
@@ -60,5 +61,7 @@ To sync chats between your computer and phone, Yizhuo needs a small relay that h
 3. Pick `yizhuo` and fill in: name `yizhuo-relay` (it must match exactly), root directory `relay`, build command empty, deploy command `npx wrangler deploy`. Choose Save and Deploy.
 4. Find the address under Workers & Pages, yizhuo-relay, Settings, Domains & Routes. It looks like `yizhuo-relay.your-name.workers.dev`. Opening it should show `{"yizhuoRelay":1,"taken":false}`.
 5. In Yizhuo on your computer, choose "Link phone" at the bottom left, paste the address and press Start. The relay is now yours. On your phone, tap +, choose "Link computer" and scan the QR code.
+
+If Cloudflare says it can't fetch the repository contents, or `yizhuo` isn't in the list, it probably has no access to your fork. On GitHub, open Settings, Applications, Cloudflare, Configure and add `yizhuo` only. After reconnecting, check every field in step 3 again, because they may have been reset.
 
 If you lose a phone, choose "Disconnect all and clear the relay" on your computer and start again. To run it without Cloudflare, use `node server.mjs 8787 relay.db` with Node.js 22.13 or later.
