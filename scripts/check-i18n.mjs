@@ -14,7 +14,8 @@ const report = (file, line, what, text) => problems.push(`${file}:${line}  ${wha
 
 // irm | iex 会把 UTF-8 BOM 当作 PowerShell 命令的一部分。
 if (read("scripts/install.ps1").startsWith("\uFEFF")) {
-  report("scripts/install.ps1", 1, "发现 UTF-8 BOM", "请另存为 UTF-8 无 BOM");
+  console.error("scripts/install.ps1:1  发现 UTF-8 BOM，请另存为 UTF-8 无 BOM");
+  process.exit(1);
 }
 
 // 从语言文件里取出「原文: 译文」
