@@ -213,6 +213,7 @@ try {
   check((await ui.text(".lite-relay-head")).includes("做不了视频"), await ui.text(".lite-relay-head"));
   await ui.shot("relay-10-video-limit");
   await ui.click('[data-lite-do="relay-close"]');
+  await ui.click("#modal-confirm-btn"); // 还有没做的，会先问一句
   await until(async () => !(await run()), "收起来");
   ui.close();
   await stopApp();
@@ -228,6 +229,7 @@ try {
   await until(async () => (await run())?.state === "paused", "直接停住", 60);
   check((await run()).pause === "video_out" && asked.length === 0, `没有再去撞（${asked.length}）`);
   await ui.click('[data-lite-do="relay-close"]');
+  await ui.click("#modal-confirm-btn"); // 还有没做的，会先问一句
   await until(async () => !(await run()), "收起来");
   await type(ui, INPUT, "@一号 在吗");
   await ui.click("#group-send-btn");
