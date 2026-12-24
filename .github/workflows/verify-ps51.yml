@@ -32,5 +32,7 @@ jobs:
           Write-Output "Fresh install PASS $exe PID=$($app.Id)"
           $output = (irm $url | iex 6>&1 | Out-String).Trim()
           Write-Output "Running message: $output"
-          if ($output -ne '请先退出一桌再安装' -or $app.HasExited) { throw 'Running check failed' }
+          $expected = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('6K+35YWI6YCA5Ye65LiA5qGM5YaN5a6J6KOF'))
+          if ($output -ne $expected) { throw 'Unexpected message' }
+          if ($app.HasExited) { throw 'Running app exited' }
           Write-Output "Running check PASS PID=$($app.Id)"
