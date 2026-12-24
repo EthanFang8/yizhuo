@@ -4206,7 +4206,7 @@ impl SessionManager {
       .and_then(|m| m.task.as_deref())
       .and_then(|t| t.relay_step)
     {
-      let prompt = Self::build_relay_step_prompt(group.relay_run.as_deref()?, step, member_key);
+      let prompt = Self::build_relay_step_prompt(group.relay_run.as_deref()?, step, member_key)?;
       let synced = if needs_full_sync { !fingerprint } else { fingerprint };
       return Some((String::new(), prompt.clone(), prompt, synced, Vec::new()));
     }

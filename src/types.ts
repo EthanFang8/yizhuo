@@ -328,6 +328,7 @@ export interface AppSettings {
   telemetryEnabled?: boolean;
   globalShortcut: string;
   autoApprove: boolean;
+  quotaStandIn?: boolean;
   isolateSameProxyKeepAlive: boolean;
   maxWarmDesktopViews?: number;
   idleReclaimMins?: number;
@@ -712,7 +713,41 @@ export interface GroupChatMessage {
     awaitDispatch?: boolean;
     hasDispatch?: boolean;
     summaryOf?: string;
+    /** 问出去或答的时候断线了，在等网络恢复 */
+    waitingLinkMs?: number;
+    /** 这句是替谁答的 */
+    standInFor?: string;
+    /** 分段接力里的第几段，从 0 数 */
+    relayStep?: number;
   };
+}
+
+export interface RelayRun {
+  id: string;
+  userMsgId: string;
+  brief: string;
+  media?: GroupMediaAttachment[];
+  output: "video" | "image" | "text";
+  members: AccountKey[];
+  current: number;
+  steps: {
+    text: string;
+    state: "todo" | "making" | "done" | "failed" | "skipped";
+    msgId?: string;
+    by?: AccountKey;
+    byName: string;
+    error?: string;
+  }[];
+  state: "running" | "stopping" | "paused" | "done";
+  pause?: "by_user" | "quota_out" | "nobody_left" | "offline" | "blocked" | "keeps_failing" | "app_closed";
+  createdAtMs: number;
+}
+
+export interface LinkIssue {
+  providerId: ProviderId;
+  uuid: string;
+  kind: "offline" | "blocked";
+  sinceMs: number;
 }
 
 export interface GroupChatRecord {
@@ -734,6 +769,7 @@ export interface GroupChatRecord {
   taskCards?: GroupTaskCard[];
   relayTemplates?: GroupRelayTemplate[];
   automation?: GroupAutomationConfig;
+  relayRun?: RelayRun | null;
 }
 
 export interface NoteRecord {
@@ -810,6 +846,7 @@ export interface ManagerSnapshot {
   lastCommitted: AccountKey | null;
   pendingCleanup: AccountKey[];
   conflicts: ConflictItem[];
+  linkIssues?: LinkIssue[];
   notice: string | null;
   modalActive: boolean;
   settings: AppSettings;

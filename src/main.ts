@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { splitRelayScript } from "./relay";
 import { escapeHtml, getLanguage, isAppLanguage, localizeReleaseNotes, setLanguage, t, tBackend, tHtml } from "./i18n";
 
 function localizeProviderName(prov: Pick<ProviderInfo, "name"> | null | undefined): string {
@@ -145,6 +146,7 @@ import type {
   ProxyPool,
   ProxyTestResult,
   QuotaDetail,
+  RelayRun,
   ScanQrResult,
   SelfHostedDeviceInfo,
   SiteAdaptersSnapshot,
@@ -546,6 +548,7 @@ type ModalMode =
   | { kind: "lite-info"; id: string }
   | { kind: "lite-confirm"; title: string; desc: string; ok: string; run: () => Promise<void> }
   | { kind: "lite-notice"; groupId: string; draft: string; saving?: boolean; error?: string }
+  | { kind: "lite-relay"; groupId: string; saving?: boolean; error?: string }
   | {
       kind: "lite-files";
       groupId: string;
@@ -599,6 +602,7 @@ type ModalMode =
       diagError?: string | null;
       globalShortcut: string;
       autoApprove: boolean;
+      quotaStandIn: boolean;
       isolateSameProxyKeepAlive: boolean;
       maxWarmDesktopViews: number;
       idleReclaimMins: number;
@@ -2303,11 +2307,7 @@ function findBestAvailableAccount(
     return true;
   });
   if (candidates.length === 0) return null;
-  candidates.sort((a, b) => {
-    const ra = typeof a.quotaPercent === "number" ? Math.max(0, 100 - a.quotaPercent) : 50;
-    const rb = typeof b.quotaPercent === "number" ? Math.max(0, 100 - b.quotaPercent) : 50;
-    return rb - ra;
-  });
+  candidates.sort((a, b) => compareAccountAvailability(a, b, state));
   return candidates[0];
 }
 
@@ -3575,6 +3575,9 @@ function liteAccountStatus(state: ManagerSnapshot, acc: AccountRecord): LiteRowS
       c.messages.some((m) => m.status === "waiting_approval")
   );
   if (waitingInGroup || waitingDirect) return { text: t("等审批"), tone: "wait" };
+  const link = liteLinkKind(state, acc);
+  if (link === "offline") return { text: t("连不上"), title: t("网络恢复后自动重连"), tone: "warn" };
+  if (link === "blocked") return { text: t("被限制"), title: t("被平台限制了，去它的主聊天看看"), tone: "warn" };
   const presence = resolveAccountPresence(state, acc);
   if (presence.state === "offline" || acc.authState !== "authenticated") {
     return { text: t("要登录"), tone: "warn" };
@@ -3643,11 +3646,12 @@ function liteSummaryPicks(): Record<string, string> {
 
 // 这一轮都答完、至少两个人答了、还没总结过，才返回这一轮用户消息的编号
 function liteRoundToSummarize(group: GroupChatRecord): string | null {
-  if (group.messages.some((m) => m.role === "assistant" && ["queued", "sending", "streaming"].includes(m.status))) {
+  // 断线在等网络的不算，别让它挡着大家总结
+  if (group.messages.some((m) => m.role === "assistant" && ["queued", "sending", "streaming"].includes(m.status) && !m.task?.waitingLinkMs)) {
     return null;
   }
   const last = [...group.messages].reverse().find((m) => m.role === "user");
-  if (!last) return null;
+  if (!last || group.messages.some((m) => m.task?.userMsgId === last.id && m.task.relayStep !== undefined)) return null;
   let roundId = last.id;
   const summary = group.messages.find((m) => m.task?.userMsgId === last.id && m.task.summaryOf);
   if (summary?.task?.summaryOf) {
@@ -3975,7 +3979,7 @@ function renderLiteMemberTile(state: ManagerSnapshot, key: AccountKey): string {
   return `<button class="lite-info-member" ${attrs} type="button" title="${escapeHtml(meta.alias)}">
     ${renderMemberAvatarNode(state, meta.acc, meta.alias, "", meta.ext)}
     <span>${escapeHtml(meta.alias)}</span>
-    ${meta.loggedOut ? `<small>${tHtml("要登录")}</small>` : ""}
+    ${meta.loggedOut ? `<small>${tHtml("要登录")}</small>` : liteLinkKind(state, key) ? `<small>${liteLinkKind(state, key) === "offline" ? tHtml("连不上") : tHtml("被限制")}</small>` : ""}
   </button>`;
 }
 
@@ -4150,6 +4154,8 @@ async function liteDo(action: string, id: string, el: HTMLElement): Promise<void
     const r = el.getBoundingClientRect();
     return openLiteRowMenu(id, r.left, r.bottom);
   }
+  if (action === "check-links") return liteCheckLinks();
+  if (action.startsWith("relay-") && liteRelayFormDo(action, el)) return;
   if (action === "notes") return setModal({ kind: "notes-mobile", query: "" });
   if (action === "files-more" && modal.kind === "lite-files") {
     modal.shown += LITE_FILES_PAGE;
@@ -4200,6 +4206,7 @@ async function liteDo(action: string, id: string, el: HTMLElement): Promise<void
   }
   if (target.kind !== "group") return;
   const g = target.group;
+  if (action.startsWith("relay-")) return liteRelayDo(action, g, el);
   if (action === "members") return openEditGroupModal(g);
   if (action === "roles") return openGroupKnowledgeModal(g, "roles");
   if (action === "notice") return setModal({ kind: "lite-notice", groupId: g.id, draft: g.sharedContext ?? "" });
@@ -4414,7 +4421,375 @@ function renderLiteModal(state: ManagerSnapshot): string | null {
         </div>
       </div>`;
   }
+  if (cur.kind === "lite-relay") return renderLiteRelayModal(state, cur);
   return cur.kind === "lite-files" ? renderLiteFilesModal(state, cur) : null;
+}
+
+// ---------- 一桌：连不上的号 ----------
+
+function liteLinkKind(state: ManagerSnapshot, key: AccountKey): "offline" | "blocked" | null {
+  return (state.linkIssues ?? []).find((x) => x.providerId === key.providerId && x.uuid === key.uuid)?.kind ?? null;
+}
+
+function liteCountOffline(state: ManagerSnapshot, group: GroupChatRecord): number {
+  return group.members.filter((m) => liteLinkKind(state, m) === "offline").length;
+}
+
+function liteGroupRowStatus(state: ManagerSnapshot, group: GroupChatRecord): LiteRowStatus {
+  const waiting = liteCountWaiting(group);
+  if (waiting > 0) return { text: t("{0} 个等审批", waiting), tone: "wait" };
+  const offline = liteCountOffline(state, group);
+  if (offline > 0) return { text: t("{0} 个连不上", offline), title: t("网络恢复后自动重连"), tone: "warn" };
+  const run = group.relayRun;
+  if (run && (run.state === "running" || run.state === "stopping")) {
+    return { text: t("接力 {0}/{1}", liteRelayMade(run), run.steps.length), tone: "muted" };
+  }
+  return { text: "", tone: "" };
+}
+
+function liteRowStatusHtml(st: LiteRowStatus): string {
+  if (!st.text) return "";
+  return `<span class="lite-row-status ${st.tone}"${st.title ? ` title="${escapeHtml(st.title)}"` : ""}>${escapeHtml(st.text)}</span>`;
+}
+
+// 断线的消息在等什么
+function liteWaitingLinkText(msg: GroupChatMessage): string {
+  return msg.task?.submissionUnconfirmed
+    ? t("答到一半断线了，网络恢复后自动把答案取回来")
+    : t("连不上，网络恢复后自动接着答");
+}
+
+function renderLiteOfflineBar(state: ManagerSnapshot, group: GroupChatRecord): string {
+  const names = group.members.filter((m) => liteLinkKind(state, m) === "offline").map((m) => resolveMemberMeta(state, m).alias);
+  if (names.length === 0) return "";
+  const who = names.length > 3 ? t("{0} 等 {1} 个", names.slice(0, 3).join(t("、")), names.length) : names.join(t("、"));
+  return `<div class="lite-live-bar offline" role="status">
+    <span>${tHtml("{0} 连不上，网络恢复后自动重连", escapeHtml(who))}</span>
+    <button class="mini-btn" data-lite-do="check-links" type="button" ${liteCheckingLinks ? "disabled" : ""}>${liteCheckingLinks ? tHtml("正在试…") : tHtml("现在试试")}</button>
+  </div>`;
+}
+
+let liteCheckingLinks = false;
+async function liteCheckLinks(): Promise<void> {
+  if (liteCheckingLinks) return;
+  liteCheckingLinks = true;
+  rerenderPreservingScroll();
+  try {
+    acceptSnapshot(await invoke<ManagerSnapshot>("check_links"));
+  } catch (err) {
+    showInlineNotice(liteErrorText(String(err)));
+  } finally {
+    liteCheckingLinks = false;
+    rerenderPreservingScroll();
+  }
+}
+
+// ---------- 一桌：分段接力 ----------
+
+type LiteRelayDraft = {
+  script: string;
+  brief: string;
+  output: RelayRun["output"];
+  members: AccountKey[];
+};
+
+// 没开始就关掉，写好的脚本还在
+const liteRelayDrafts: Record<string, LiteRelayDraft> = {};
+const liteRelayFiles: Record<string, DirectDraftAttachment[]> = {};
+const liteRelayOpen = new Set<string>();
+const LITE_RELAY_MAX = 60;
+
+function liteRelayMade(run: RelayRun): number {
+  return run.steps.filter((s) => s.state === "done").length;
+}
+
+function liteRelayUnit(output: RelayRun["output"]): string {
+  return output === "video" ? t("视频") : output === "image" ? t("图片") : t("文字");
+}
+
+function liteRelayCandidates(state: ManagerSnapshot, group: GroupChatRecord): AccountKey[] {
+  return group.members.filter((m) => !resolveMemberMeta(state, m).loggedOut);
+}
+
+// 出视频、图片先只勾 Muse；群里没有 Muse 就全勾
+function liteRelayDefaultMembers(state: ManagerSnapshot, group: GroupChatRecord, output: RelayRun["output"]): AccountKey[] {
+  const all = liteRelayCandidates(state, group);
+  const muse = all.filter((m) => m.providerId === "muse");
+  const own = all.filter((m) => m.providerId !== "cli" && m.providerId !== "api");
+  if (output !== "text" && muse.length > 0) return muse;
+  return own.length > 0 ? own : all;
+}
+
+function openLiteRelay(group: GroupChatRecord): Promise<void> {
+  const state = snapshot!;
+  const draft = (liteRelayDrafts[group.id] ??= {
+    script: "",
+    brief: "",
+    output: "video",
+    members: liteRelayDefaultMembers(state, group, "video"),
+  });
+  const usable = liteRelayCandidates(state, group);
+  draft.members = draft.members.filter((m) => usable.some((u) => sameAccountKey(u, m)));
+  // 输入框里已经放好的图，多半就是参考图
+  const pics = (groupAttachedFiles[group.id] ?? []).filter((f) => f.mimeType.startsWith("image/"));
+  if (pics.length > 0 && !liteRelayFiles[group.id]?.length) liteRelayFiles[group.id] = pics;
+  liteComposerPanel = "";
+  return setModal({ kind: "lite-relay", groupId: group.id });
+}
+
+function liteRelayQuota(state: ManagerSnapshot, key: AccountKey): string {
+  const link = liteLinkKind(state, key);
+  if (link) return link === "offline" ? t("连不上") : t("被限制");
+  const acc = resolveMemberMeta(state, key).acc;
+  if (!acc) return "";
+  if (resolveAccountPresence(state, acc).state === "limited") return t("额度用完");
+  const score = scoreAccountAvailability(acc);
+  return typeof acc.quotaPercent === "number" || acc.quotaDetail?.planUsedPercent != null
+    ? t("剩 {0}%", Math.round(Math.min(100, score.tier === 2 ? score.score - 200 : score.score)))
+    : "";
+}
+
+function liteRelayCountText(script: string): string {
+  const { steps } = splitRelayScript(script);
+  if (steps.length === 0) return t("一行算一段，中间空一行也行。写了「第 1 段」「镜头 1」就按它分");
+  if (steps.length > LITE_RELAY_MAX) return t("认出 {0} 段，一次最多 {1} 段，分两批做", steps.length, LITE_RELAY_MAX);
+  const first = steps[0].replace(/\s+/g, " ");
+  return t("认出 {0} 段，第 1 段是「{1}」", steps.length, first.length > 24 ? `${first.slice(0, 24)}…` : first);
+}
+
+function liteRelayStartText(steps: number): string {
+  return steps > 0 ? t("开始做 {0} 段", steps) : t("开始做");
+}
+
+function renderLiteRelayModal(state: ManagerSnapshot, cur: Extract<ModalMode, { kind: "lite-relay" }>): string {
+  const group = state.groupChats.find((g) => g.id === cur.groupId);
+  const draft = liteRelayDrafts[cur.groupId];
+  if (!group || !draft) return "";
+  const off = cur.saving ? "disabled" : "";
+  const count = splitRelayScript(draft.script).steps.length;
+  const kinds = (["video", "image", "text"] as const)
+    .map((k) => `<button class="glass-seg-btn ${draft.output === k ? "active" : ""}" data-lite-do="relay-output" data-kind="${k}" type="button" ${off}>${escapeHtml(liteRelayUnit(k))}</button>`)
+    .join("");
+  const chips = liteRelayCandidates(state, group)
+    .map((key) => {
+      const at = draft.members.findIndex((m) => sameAccountKey(m, key));
+      const quota = liteRelayQuota(state, key);
+      return `<button class="group-target-chip lite-relay-who ${at >= 0 ? "active" : ""}" data-lite-do="relay-who" data-provider-id="${escapeHtml(key.providerId)}" data-uuid="${escapeHtml(key.uuid)}" type="button" aria-pressed="${at >= 0}" ${off}>${at >= 0 ? `<b>${at + 1}</b>` : ""}${escapeHtml(resolveMemberMeta(state, key).alias)}${quota ? `<small>${escapeHtml(quota)}</small>` : ""}</button>`;
+    })
+    .join("");
+  const files = liteRelayFiles[cur.groupId] ?? [];
+  return `
+    <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
+      <div class="modal-card lite-relay-card">
+        <div class="modal-title">${tHtml("分段接力")}</div>
+        <div class="modal-desc">${tHtml("一段一段做。谁的额度用完，下一个就从断的那段接着做，做好的不重做。")}</div>
+        <div class="glass-seg-pill lite-relay-kinds">${kinds}</div>
+        <textarea id="lite-relay-script" class="modal-textarea" rows="7" placeholder="${tHtml("把分好段的脚本贴进来")}" ${off}>${escapeHtml(draft.script)}</textarea>
+        <div id="lite-relay-count" class="lite-relay-hint">${escapeHtml(liteRelayCountText(draft.script))}</div>
+        <label class="lite-relay-label" for="lite-relay-brief">${tHtml("每一段都要照着的要求（可不填）")}</label>
+        <textarea id="lite-relay-brief" class="modal-textarea" rows="2" maxlength="5000" placeholder="${tHtml("比如：竖屏 9:16，每段 10 秒，主角一直是短发、穿蓝色工服")}" ${off}>${escapeHtml(draft.brief)}</textarea>
+        <div class="lite-relay-files">
+          <button class="mini-btn" data-lite-do="relay-pick" type="button" ${off}>${tHtml("加参考图")}</button>
+          <input id="lite-relay-file-input" type="file" accept="image/*" multiple hidden />
+          ${files.length > 0 ? renderComposerAttachTray(files, "data-lite-relay-unpick") : `<span class="lite-relay-hint">${tHtml("人物、画风的图，换谁做都会一起给它")}</span>`}
+        </div>
+        <div class="lite-relay-label">${tHtml("谁来做，按这个顺序接")}</div>
+        <div class="group-target-chips lite-relay-lineup">${chips}</div>
+        <div class="lite-relay-hint">${tHtml("每段耗一次做它那个号的额度。做的时候一桌要开着。")}</div>
+        ${cur.error ? `<div class="update-error-box" role="alert">${escapeHtml(tBackend(cur.error))}</div>` : ""}
+        <div class="modal-footer">
+          <button id="modal-cancel-btn" class="btn" type="button" ${off}>${tHtml("取消")}</button>
+          <button id="lite-relay-start" class="btn primary" data-lite-do="relay-start" type="button" ${cur.saving || !count || count > LITE_RELAY_MAX || draft.members.length === 0 ? "disabled" : ""}>${escapeHtml(liteRelayStartText(count))}</button>
+        </div>
+      </div>
+    </div>`;
+}
+
+async function startLiteRelay(): Promise<void> {
+  const cur = modal;
+  if (cur.kind !== "lite-relay" || cur.saving) return;
+  const { groupId } = cur;
+  const draft = liteRelayDrafts[groupId];
+  if (!draft) return;
+  const { intro, steps } = splitRelayScript(draft.script);
+  const brief = [intro, draft.brief.trim()].filter(Boolean).join("\n");
+  const shown = steps.slice(0, 3).map((s, i) => t("第 {0} 段：{1}", i + 1, s.replace(/\s+/g, " ")));
+  if (steps.length > 3) shown.push(t("…后面还有 {0} 段", steps.length - 3));
+  const title = draft.output === "video" ? t("接力做 {0} 段视频", steps.length) : draft.output === "image" ? t("接力做 {0} 张图片", steps.length) : t("接力写 {0} 段文字", steps.length);
+  cur.saving = true;
+  cur.error = undefined;
+  render();
+  try {
+    const attachments = await buildUploadAttachmentsWithPdfText(liteRelayFiles[groupId] ?? []);
+    acceptSnapshot(
+      await invoke<ManagerSnapshot>("start_group_relay", {
+        groupId,
+        brief,
+        steps,
+        members: draft.members,
+        output: draft.output,
+        attachments: attachments.length > 0 ? attachments : null,
+        content: [title, brief, shown.join("\n")].filter(Boolean).join("\n\n"),
+      })
+    );
+    const used = new Set(liteRelayFiles[groupId] ?? []);
+    if (groupAttachedFiles[groupId]) groupAttachedFiles[groupId] = groupAttachedFiles[groupId].filter((f) => !used.has(f));
+    delete liteRelayDrafts[groupId];
+    delete liteRelayFiles[groupId];
+    forceChatScrollBottomKeys.add(`group:${groupId}`);
+    if (modal === cur) await setModal({ kind: "none" });
+  } catch (err) {
+    cur.saving = false;
+    cur.error = String(err);
+    render();
+  }
+}
+
+function liteRelayPauseText(state: ManagerSnapshot, run: RelayRun): string {
+  const at = run.steps.findIndex((s) => s.state === "making" || s.state === "todo") + 1;
+  const now = run.members[run.current];
+  const who = now ? resolveMemberMeta(state, now).alias : "";
+  switch (run.pause) {
+    case "quota_out":
+      return t("选的号额度都用完了，停在第 {0} 段。额度恢复后点「接着做」", at);
+    case "nobody_left":
+      return t("剩下的号要登录或连不上，停在第 {0} 段", at);
+    case "offline":
+      return t("网络断太久，停在第 {0} 段。网络好了点「接着做」", at);
+    case "blocked":
+      return t("{0} 被平台限制了，停在第 {1} 段。先去它的主聊天看看", who, at);
+    case "keeps_failing":
+      return t("连着两段没做成，先停下来，免得白耗额度");
+    case "app_closed":
+      return t("刚才一桌关了，停在第 {0} 段", at);
+    default:
+      return t("停在第 {0} 段", at);
+  }
+}
+
+function renderLiteRelayBar(state: ManagerSnapshot, group: GroupChatRecord): string {
+  const run = group.relayRun;
+  if (!run) return "";
+  const total = run.steps.length;
+  const made = liteRelayMade(run);
+  const failed = run.steps.filter((s) => s.state === "failed").length;
+  const live = run.state === "running" || run.state === "stopping";
+  const making = run.steps.findIndex((s) => s.state === "making");
+  const left = run.steps.some((s) => s.state === "todo" || s.state === "making");
+  const id = escapeHtml(`group:${group.id}`);
+  const btn = (action: string, label: string, cls = "") =>
+    `<button class="mini-btn ${cls}" data-lite-do="${action}" data-lite-id="${id}" type="button">${escapeHtml(label)}</button>`;
+  let text: string;
+  let ops: string;
+  if (run.state === "stopping") {
+    text = t("做完第 {0} 段就停", making + 1);
+    ops = btn("relay-resume", t("不停了"));
+  } else if (live) {
+    text = making >= 0 ? t("{0} 在做第 {1} 段", run.steps[making].byName, making + 1) : t("正在找下一个号…");
+    ops = btn("relay-pause", t("做完这段停"));
+  } else if (run.state === "paused") {
+    text = liteRelayPauseText(state, run);
+    ops =
+      (left ? btn("relay-resume", t("接着做"), run.pause === "blocked" ? "" : "primary-text") : "") +
+      (left && run.members.length > 1 && ["blocked", "keeps_failing", "by_user"].includes(run.pause ?? "by_user")
+        ? btn("relay-next", t("换下一个号做"))
+        : "") +
+      btn("relay-close", t("收起"));
+  } else {
+    text = failed > 0 ? t("做好 {0} 段，{1} 段没做成", made, failed) : t("{0} 段都做好了", made);
+    ops = (made > 0 && run.output !== "text" ? btn("files", t("看成品"), "primary-text") : "") + btn("relay-close", t("收起"));
+  }
+  const open = liteRelayOpen.has(run.id);
+  const who = new Map<string, number>();
+  for (const s of run.steps) if (s.state === "done") who.set(s.byName, (who.get(s.byName) ?? 0) + 1);
+  const rows = run.steps
+    .map((s, i) => {
+      const label =
+        s.state === "done" ? t("做好了") : s.state === "making" ? (live ? t("正在做") : t("做到一半")) : s.state === "failed" ? t("没做成") : s.state === "skipped" ? t("跳过了") : t("没开始");
+      const act = (action: string, name: string) =>
+        `<button class="mini-btn" data-lite-do="${action}" data-lite-id="${id}" data-step="${i}" type="button">${escapeHtml(name)}</button>`;
+      const ops =
+        s.state === "failed" ? act("relay-redo", t("再做一次")) + act("relay-skip", t("跳过")) : s.state === "skipped" ? act("relay-redo", t("再做一次")) : "";
+      return `<div class="lite-relay-step ${s.state}">
+        <span class="lite-relay-no">${i + 1}</span>
+        <span class="lite-relay-text" title="${escapeHtml(s.text)}">${escapeHtml(s.text.replace(/\s+/g, " "))}</span>
+        ${s.byName ? `<span class="lite-relay-by">${escapeHtml(s.byName)}</span>` : ""}
+        ${s.msgId ? `<button class="lite-relay-state" data-lite-hit="${id}" data-lite-hit-msg="${escapeHtml(s.msgId)}" type="button" title="${tHtml("去看这一段")}">${escapeHtml(label)}</button>` : `<span class="lite-relay-state">${escapeHtml(label)}</span>`}
+        ${ops}
+        ${s.error ? `<small>${escapeHtml(liteErrorText(s.error))}</small>` : ""}
+      </div>`;
+    })
+    .join("");
+  const split = [...who].map(([name, n]) => t("{0} {1} 段", name, n)).join(t("、"));
+  return `<div class="lite-live-bar relay ${run.state}">
+    <button class="lite-relay-head" data-lite-do="relay-toggle" data-lite-id="${id}" type="button" aria-expanded="${open}">
+      <b>${tHtml("接力 {0}/{1}", made, total)}</b><span>${escapeHtml(text)}</span><i>${open ? "▴" : "▾"}</i>
+    </button>
+    <div class="lite-relay-ops">${ops}</div>
+    <div class="lite-relay-track" aria-hidden="true"><i style="width:${Math.round((made / Math.max(1, total)) * 100)}%"></i></div>
+    ${open ? `${split ? `<div class="lite-relay-hint">${escapeHtml(split)}</div>` : ""}<div class="lite-relay-steps" data-keep-scroll="relay">${rows}</div>` : ""}
+  </div>`;
+}
+
+async function controlLiteRelay(groupId: string, action: string, step?: number): Promise<void> {
+  try {
+    acceptSnapshot(await invoke<ManagerSnapshot>("control_group_relay", { groupId, action, step: step ?? null }));
+  } catch (err) {
+    showInlineNotice(liteErrorText(String(err)));
+  }
+  rerenderPreservingScroll();
+}
+
+function liteRelayDo(action: string, group: GroupChatRecord, el: HTMLElement): void {
+  const run = group.relayRun;
+  if (action === "relay-open") return void openLiteRelay(group);
+  if (!run) return;
+  if (action === "relay-toggle") {
+    if (!liteRelayOpen.delete(run.id)) liteRelayOpen.add(run.id);
+    return rerenderPreservingScroll();
+  }
+  const names: Record<string, string> = {
+    "relay-pause": "pause",
+    "relay-resume": "resume",
+    "relay-next": "next_member",
+    "relay-redo": "redo",
+    "relay-skip": "skip",
+    "relay-close": "close",
+  };
+  const step = el.dataset.step === undefined ? undefined : Number(el.dataset.step);
+  if (action === "relay-close" && run.steps.some((s) => s.state === "todo" || s.state === "making")) {
+    return void askLite(t("不做剩下的了？"), t("做好的都还在群里，没做的这些不会再接着做。"), t("不做了"), () => controlLiteRelay(group.id, "close"));
+  }
+  if (names[action]) void controlLiteRelay(group.id, names[action], step);
+}
+
+// 面板里的按钮，不用等整页重画
+function liteRelayFormDo(action: string, el: HTMLElement): boolean {
+  if (modal.kind !== "lite-relay") return false;
+  const draft = liteRelayDrafts[modal.groupId];
+  const group = snapshot?.groupChats.find((g) => g.id === (modal as { groupId: string }).groupId);
+  if (!draft || !group || !snapshot) return false;
+  if (action === "relay-start") {
+    void startLiteRelay();
+    return true;
+  }
+  if (action === "relay-pick") {
+    document.querySelector<HTMLInputElement>("#lite-relay-file-input")?.click();
+    return true;
+  }
+  if (action === "relay-output") {
+    const before = liteRelayDefaultMembers(snapshot, group, draft.output);
+    const untouched = before.length === draft.members.length && before.every((m, i) => sameAccountKey(m, draft.members[i]));
+    draft.output = el.dataset.kind as RelayRun["output"];
+    if (untouched) draft.members = liteRelayDefaultMembers(snapshot, group, draft.output);
+  } else if (action === "relay-who") {
+    const key = { providerId: el.dataset.providerId as ProviderId, uuid: el.dataset.uuid ?? "" };
+    const at = draft.members.findIndex((m) => sameAccountKey(m, key));
+    if (at >= 0) draft.members.splice(at, 1);
+    else draft.members.push(key);
+  } else return false;
+  rerenderPreservingScroll();
+  return true;
 }
 
 // ---------- 一桌：怎么聊 ----------
@@ -4489,6 +4864,9 @@ function renderLiteModePanel(state: ManagerSnapshot, group: GroupChatRecord): st
     ).join("")}</div>
     ${extra}
     <div class="lite-mode-note">${escapeHtml(note)}</div>
+    ${group.relayRun && group.relayRun.state !== "done" ? "" : `<button class="lite-mode lite-relay-entry" data-lite-do="relay-open" data-lite-id="${escapeHtml(`group:${group.id}`)}" type="button">
+      <strong>${tHtml("分段接力")}</strong><span>${tHtml("一批视频或图片一段段做，谁的额度用完，下一个从断的那段接着做")}</span>${ICON_CHEVRON_RIGHT}
+    </button>`}
   </div>`;
 }
 
@@ -4886,6 +5264,21 @@ function initLiteActions(): void {
   document.addEventListener("input", (ev) => {
     const el = ev.target;
     if (el instanceof HTMLTextAreaElement && el.id === "lite-notice-input" && modal.kind === "lite-notice") modal.draft = el.value;
+    if (el instanceof HTMLTextAreaElement && modal.kind === "lite-relay") {
+      const draft = liteRelayDrafts[modal.groupId];
+      if (draft && el.id === "lite-relay-brief") draft.brief = el.value;
+      if (draft && el.id === "lite-relay-script") {
+        draft.script = el.value;
+        const count = splitRelayScript(el.value).steps.length;
+        const hint = document.querySelector("#lite-relay-count");
+        const start = document.querySelector<HTMLButtonElement>("#lite-relay-start");
+        if (hint) hint.textContent = liteRelayCountText(el.value);
+        if (start) {
+          start.textContent = liteRelayStartText(count);
+          start.disabled = !count || count > LITE_RELAY_MAX || draft.members.length === 0;
+        }
+      }
+    }
     if (!(el instanceof HTMLInputElement)) return;
     if (el.id === "desktop-search-input" || el.id === "mobile-messages-search") {
       if (el.id === "desktop-search-input") desktopSearchQuery = el.value;
@@ -8321,11 +8714,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
           <div class="wx-chat-body">
             <div class="wx-chat-top">
               <span class="wx-chat-name">${escapeHtml(g.name)}</span>
-              ${
-                liteCountWaiting(g) > 0
-                  ? `<span class="lite-row-status wait">${tHtml("{0} 个等审批", liteCountWaiting(g))}</span>`
-                  : `<span class="lite-row-status muted">${tHtml("{0} 人", g.members.length)}</span>`
-              }
+              ${liteRowStatusHtml(liteGroupRowStatus(state, g)) || `<span class="lite-row-status muted">${tHtml("{0} 人", g.members.length)}</span>`}
             </div>
           </div>
         </div>
@@ -8418,7 +8807,8 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
     if (q && !ext.name.toLowerCase().includes(q)) continue;
     const brand = liteCliBrand(ext);
     const isGrok = brand.id === "grok";
-    const st = isGrok ? liteGrokRowStatus() : liteClaudeRowStatus();
+    const offline = liteLinkKind(state, { providerId: "cli", uuid: ext.id }) === "offline";
+    const st = offline ? { text: t("连不上"), tone: "warn" } : isGrok ? liteGrokRowStatus() : liteClaudeRowStatus();
     const pinned = desktopPinnedIds.has(`ext:${ext.id}`);
     entries.push({
       id: `ext:${ext.id}`,
@@ -11028,6 +11418,7 @@ function isModalCloseBlocked(m: ModalMode): boolean {
     m.kind === "lite-claude" ||
     m.kind === "lite-grok" ||
     m.kind === "lite-notice" ||
+    m.kind === "lite-relay" ||
     m.kind === "custom-provider" ||
     m.kind === "prompt-templates" ||
     m.kind === "note-editor"
@@ -12650,6 +13041,11 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         <input id="modal-auto-approve-checkbox" class="setting-checkbox" type="checkbox" ${modal.autoApprove ? "checked" : ""} ${saving ? "disabled" : ""} />
       </label>
       <div class="modal-hint">${tHtml("有「始终允许」就选它，没有才允许一次。删除、付钱、退出登录、密码这类照样等你点。「始终允许」记在 Muse 那边，关掉这个开关不会撤回。")}</div>
+      <label class="setting-row" for="modal-stand-in-checkbox">
+        <span class="setting-label">${tHtml("群里谁的额度用完，换同类的号接着答")}</span>
+        <input id="modal-stand-in-checkbox" class="setting-checkbox" type="checkbox" ${modal.quotaStandIn ? "checked" : ""} ${saving ? "disabled" : ""} />
+      </label>
+      <div class="modal-hint">${tHtml("只从这个群里挑，耗的是接手那个号的额度。消息上会写明替谁答的。")}</div>
       ${!isMobile ? `
       <label class="setting-row" for="modal-tray-checkbox">
         <span class="setting-label">${tHtml("关掉窗口后继续在后台收消息")}</span>
@@ -16331,7 +16727,6 @@ function renderMobileQuickMenu(state: ManagerSnapshot): string {
 // 一桌手机版首页：上面是群，下面是成员，没有底部标签栏。样式在 lite-mobile.css
 function renderLiteMobileGroupRow(state: ManagerSnapshot, g: GroupChatRecord): string {
   const last = g.messages[g.messages.length - 1];
-  const waiting = liteCountWaiting(g);
   const unread = getUnreadCount(unreadKeyForGroup(g.id));
   const ts = latestMessageTimestamp(g.messages);
   let preview = t("还没有消息，点进去说第一句");
@@ -16358,7 +16753,7 @@ function renderLiteMobileGroupRow(state: ManagerSnapshot, g: GroupChatRecord): s
         </div>
         <div class="lm-line">
           <span class="lm-preview">${escapeHtml(preview)}</span>
-          ${waiting > 0 ? `<span class="lite-row-status wait">${tHtml("{0} 个等审批", waiting)}</span>` : ""}
+          ${liteRowStatusHtml(liteGroupRowStatus(state, g))}
         </div>
       </div>
       <button class="lm-more" data-lite-do="row-menu" data-lite-id="${escapeHtml(`group:${g.id}`)}" aria-label="${tHtml("更多")}" type="button">${ICON_MORE_DOTS}</button>
@@ -19583,8 +19978,8 @@ function renderGroupRoundStatusBarHtml(state: ManagerSnapshot, group: GroupChatR
       let cls = "active";
       let badge = t("输入中");
       if (m.status === "queued") {
-        cls = "active queued";
-        badge = t("排队中");
+        cls = m.task?.waitingLinkMs ? "warn" : "active queued";
+        badge = m.task?.waitingLinkMs ? t("等网络") : t("排队中");
       } else if (m.status === "sending") {
         badge = t("思考中");
       } else if (m.status === "waiting_approval" || m.status === "needs_auth") {
@@ -19630,7 +20025,13 @@ function renderGroupRoundStatusBarHtml(state: ManagerSnapshot, group: GroupChatR
 }
 
 function renderGroupLiveStatusSlotHtml(state: ManagerSnapshot, group: GroupChatRecord): string {
-  return renderGroupTaskSummaryBarHtml(state, group) + renderGroupRoundStatusBarHtml(state, group);
+  const relayLive = group.relayRun?.state === "running" || group.relayRun?.state === "stopping";
+  return (
+    renderLiteOfflineBar(state, group) +
+    renderGroupTaskSummaryBarHtml(state, group) +
+    (relayLive ? "" : renderGroupRoundStatusBarHtml(state, group)) +
+    renderLiteRelayBar(state, group)
+  );
 }
 
 function renderGroupMessagesHtml(
@@ -19646,6 +20047,8 @@ function renderGroupMessagesHtml(
     groupAliasCounts.set(k, (groupAliasCounts.get(k) ?? 0) + 1);
   }
   let prevGroupMsgMs: number | null = null;
+  const relayRoots = new Set(activeGroup.messages.filter((m) => m.task?.relayStep !== undefined).map((m) => m.task!.userMsgId));
+  if (activeGroup.relayRun) relayRoots.add(activeGroup.relayRun.userMsgId);
   return renderHistory(page) + (activeGroup.messages.length === 0
     ? `
       <div class="group-empty-chat">
@@ -19716,7 +20119,7 @@ function renderGroupMessagesHtml(
                       ${userTextHtml}
                       ${userMediaHtml}
                       <div class="group-save-ctx-wrap">
-                        <button class="group-pin-icon-btn" data-resend-group-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("重发消息")}" aria-label="${tHtml("重发消息")}" type="button" ${groupSending ? "disabled" : ""}>${ICON_REFRESH}</button>
+                        ${relayRoots.has(msg.id) ? "" : `<button class="group-pin-icon-btn" data-resend-group-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("重发消息")}" aria-label="${tHtml("重发消息")}" type="button" ${groupSending ? "disabled" : ""}>${ICON_REFRESH}</button>`}
                         ${quoteUserBtnHtml}
                         <button class="group-pin-icon-btn" data-copy-group-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("复制消息")}" aria-label="${tHtml("复制消息")}" type="button">${ICON_COPY}</button>
                         
@@ -19756,7 +20159,9 @@ function renderGroupMessagesHtml(
               : "";
             const statusPill =
               msg.status === "queued"
-                ? `<span class="group-status-pill queued">${tHtml("排队中")}</span>`
+                ? msg.task?.waitingLinkMs
+                  ? `<span class="group-status-pill warn">${tHtml("连不上")}</span>`
+                  : `<span class="group-status-pill queued">${tHtml("排队中")}</span>`
                 : msg.status === "sending"
                   ? `<span class="group-status-pill sending">${tHtml("思考中…")}</span>`
                   : msg.status === "streaming"
@@ -19768,7 +20173,14 @@ function renderGroupMessagesHtml(
                         : msg.status === "error"
                           ? `<span class="group-status-pill err">${unconfirmed ? tHtml("提交待确认") : tHtml("没答成")}</span>`
                           : "";
-            const stagePill = msg.task?.summaryOf
+            const relayStep = msg.task?.relayStep;
+            const relayNow = activeGroup.relayRun?.userMsgId === msg.task?.userMsgId ? activeGroup.relayRun : null;
+            const standInPill = msg.task?.standInFor
+              ? `<span class="lite-stand-in-pill" title="${tHtml("{0} 的额度用完了", escapeHtml(msg.task.standInFor))}">${tHtml("替 {0} 答", escapeHtml(msg.task.standInFor))}</span>`
+              : "";
+            const stagePill = relayStep !== undefined
+              ? `<span class="lite-stage-pill">${tHtml("第 {0} 段", relayStep + 1)}</span>`
+              : msg.task?.summaryOf
               ? `<span class="lite-summary-pill">${tHtml("总结")}</span>`
               : liteStageName(msg.stageLabel ?? "")
                 ? `<span class="lite-stage-pill">${escapeHtml(liteStageName(msg.stageLabel ?? ""))}</span>`
@@ -19793,7 +20205,7 @@ function renderGroupMessagesHtml(
                 : hasNoteActions
                   ? ""
                   : msg.status === "queued"
-                    ? `<div class="group-msg-pending">${tHtml("排队中，马上就答…")}</div>`
+                    ? `<div class="group-msg-pending">${msg.task?.waitingLinkMs ? escapeHtml(liteWaitingLinkText(msg)) : tHtml("排队中，马上就答…")}</div>`
                     : msg.status === "sending"
                       ? `<div class="group-msg-pending">${tHtml("已收到问题，正在组织思路…")}</div>`
                       : msg.status === "streaming"
@@ -19857,13 +20269,20 @@ function renderGroupMessagesHtml(
                   })()
                 : "";
 
+            // 接力里的那段归进度条管：重做要记进进度，不能只重答这一条
+            const redoStep = relayStep !== undefined && relayNow?.steps[relayStep]?.msgId === msg.id && relayNow.steps[relayStep].state === "failed";
+            const retryBtnHtml = relayStep === undefined
+              ? `<button class="mini-btn primary-text" data-retry-msg-id="${escapeHtml(msg.id)}"${unconfirmed ? " data-force-retry" : ""} type="button">${tHtml("重试")}</button>`
+              : redoStep
+                ? `<button class="mini-btn primary-text" data-lite-do="relay-redo" data-lite-id="${escapeHtml(`group:${activeGroup.id}`)}" data-step="${relayStep}" type="button">${tHtml("再做一次")}</button>`
+                : "";
             const authCard =
               msg.status === "needs_auth"
                 ? `
                   <div class="group-auth-card">
                     <span>${escapeHtml(msg.error ? liteErrorText(msg.error) : t("检测到安全授权弹窗，请切到该账号确认后重试"))}</span>
                     <div class="group-error-ops">
-                      <button class="mini-btn primary-text" data-retry-msg-id="${escapeHtml(msg.id)}"${unconfirmed ? " data-force-retry" : ""} type="button">${tHtml("重试")}</button>
+                      ${retryBtnHtml}
                       ${canSyncReply ? `<button class="mini-btn" data-sync-msg-id="${escapeHtml(msg.id)}" type="button" ${isSyncing ? "disabled" : ""}>${isSyncing ? t("同步中…") : t("同步回复")}</button>` : ""}
                       ${senderKey ? `<button class="mini-btn warn-btn" type="button" ${jumpAttrs}>${tHtml("前往该账号授权 →")}</button>` : ""}
                     </div>
@@ -19874,7 +20293,7 @@ function renderGroupMessagesHtml(
                     <div class="group-error-box">
                       <span>${escapeHtml(liteErrorText(msg.error))}</span>
                       <div class="group-error-ops">
-                        <button class="mini-btn primary-text" data-retry-msg-id="${escapeHtml(msg.id)}"${unconfirmed ? " data-force-retry" : ""} type="button">${tHtml("重试")}</button>
+                        ${retryBtnHtml}
                         ${canSyncReply ? `<button class="mini-btn" data-sync-msg-id="${escapeHtml(msg.id)}" type="button" ${isSyncing ? "disabled" : ""}>${isSyncing ? t("同步中…") : t("同步回复")}</button>` : ""}
                         ${senderKey ? `<button class="mini-btn" type="button" ${jumpAttrs}>${meta?.isExternal ? t("看看怎么回事") : t("前往查看")}</button>` : ""}
                       </div>
@@ -19893,6 +20312,7 @@ function renderGroupMessagesHtml(
                     <span class="group-msg-name">${escapeHtml(senderDisplayName)}</span>
                     ${meta ? `<span class="group-provider-tag">${escapeHtml(meta.providerShort)}</span>` : ""}
                     ${msg.autoRoutedChannel ? `<span class="group-auto-pill" title="${tHtml("由渠道按剩余额度自动选号")}">${tHtml("自动选号")}</span>` : ""}
+                    ${standInPill}
                     ${stagePill}
                     ${statusPill}
                   </div>
@@ -20437,6 +20857,8 @@ function render(): void {
     "group-chat-input",
     "lite-phrase-input",
     "lite-notice-input",
+    "lite-relay-script",
+    "lite-relay-brief",
     "group-search-input",
     "cue-direct-input",
     "direct-search-input",
@@ -24073,6 +24495,23 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     }
   };
 
+  document.querySelector<HTMLInputElement>("#lite-relay-file-input")?.addEventListener("change", (ev) => {
+    const input = ev.currentTarget as HTMLInputElement;
+    const picked = Array.from(input.files ?? []);
+    input.value = "";
+    const cur = modal;
+    if (cur.kind !== "lite-relay" || picked.length === 0) return;
+    void appendComposerFiles(picked, liteRelayFiles, cur.groupId, liteGroupFileLimit(), (msg) => {
+      cur.error = msg;
+    });
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-lite-relay-unpick]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "lite-relay") return;
+      liteRelayFiles[modal.groupId]?.splice(Number(btn.dataset.liteRelayUnpick), 1);
+      rerenderPreservingScroll();
+    });
+  });
   document.querySelector("#group-attach-btn")?.addEventListener("click", () => {
     const gid = state.activeGroupId;
     if (!gid) return;
@@ -24697,6 +25136,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       diagError: null,
       globalShortcut: state.settings.globalShortcut,
       autoApprove: Boolean(state.settings.autoApprove),
+      quotaStandIn: state.settings.quotaStandIn !== false,
       isolateSameProxyKeepAlive: Boolean(state.settings.isolateSameProxyKeepAlive),
       maxWarmDesktopViews: Math.max(
         2,
@@ -28829,6 +29269,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     }
   });
 
+  document.querySelector<HTMLInputElement>("#modal-stand-in-checkbox")?.addEventListener("change", (ev) => {
+    if (modal.kind === "settings") modal.quotaStandIn = (ev.currentTarget as HTMLInputElement).checked;
+  });
   document.querySelector<HTMLInputElement>("#modal-auto-approve-checkbox")?.addEventListener("change", (ev) => {
     if (modal.kind === "settings") {
       modal.autoApprove = (ev.currentTarget as HTMLInputElement).checked;
@@ -31242,6 +31685,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           translationSecondaryLang: currentModal.translationSecondaryLang,
           translationMuseUuids: currentModal.translationMuseUuids,
         });
+        if (saved && currentModal.quotaStandIn !== (snapshot?.settings.quotaStandIn !== false)) {
+          saved = await callCommand("set_quota_stand_in", { enabled: currentModal.quotaStandIn });
+        }
         if (saved && bridgeChanged) {
           try {
             const bridgeRes = await invoke<BrowserBridgeUpdateResponse>(
@@ -33941,6 +34387,7 @@ async function bootstrap(): Promise<void> {
   };
 
   window.addEventListener("online", () => {
+    if (snapshot?.linkIssues?.some((x) => x.kind === "offline")) void liteCheckLinks();
     void maybeAutoCheckForUpdates();
     triggerSilentSelfHostedPull();
   });
