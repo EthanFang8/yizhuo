@@ -331,3 +331,11 @@
 .wx-desktop > .inline-modal.animate-in .modal-card.lite-info-modal { animation: lite-slide-in 0.24s cubic-bezier(0.22, 1, 0.36, 1) both; }
 @keyframes lite-slide-in { from { transform: translateX(40px); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .wx-desktop > .inline-modal.animate-in .modal-card.lite-info-modal { animation: none; } }
+/* 滚动条细一点，不要上下箭头和一整条底色；鼠标移过去才明显 */
+.wx-desktop ::-webkit-scrollbar { width: 9px; height: 9px; background: transparent; }
+.wx-desktop ::-webkit-scrollbar-button, .wx-desktop ::-webkit-scrollbar-corner { display: none; width: 0; height: 0; background: transparent; }
+.wx-desktop ::-webkit-scrollbar-track { background: transparent; }
+.wx-desktop ::-webkit-scrollbar-thumb { border: 2px solid transparent; border-radius: 9px; background: rgba(90, 110, 160, 0.24) content-box; }
+.wx-desktop ::-webkit-scrollbar-thumb:hover { background: rgba(90, 110, 160, 0.48) content-box; }
+:root[data-theme="dark"] .wx-desktop ::-webkit-scrollbar-thumb { background: rgba(190, 205, 240, 0.2) content-box; }
+:root[data-theme="dark"] .wx-desktop ::-webkit-scrollbar-thumb:hover { background: rgba(190, 205, 240, 0.4) content-box; }

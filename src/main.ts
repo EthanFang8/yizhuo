@@ -34571,6 +34571,7 @@ async function bootstrap(): Promise<void> {
         const memberAliases = computeGroupMemberAliasesForRender(snapshot!, nextGroup);
         msgContainer.innerHTML = renderGroupMessagesHtml(snapshot!, nextGroup, memberAliases);
         bindGroupMessageRegionEvents(snapshot!, msgContainer);
+        hydrateCachedMediaElements(); // 光标在输入框里时，新来的图也要显示
         const liveSlot = document.querySelector<HTMLElement>("#group-live-status-slot");
         if (liveSlot) {
           liveSlot.innerHTML = renderGroupLiveStatusSlotHtml(snapshot!, nextGroup);

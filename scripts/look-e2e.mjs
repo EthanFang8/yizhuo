@@ -155,12 +155,15 @@ try {
   // 6. 四张图合成一张卡
   await ui.click(row(main));
   await until(() => has(ui, ".lite-info, .wx-group-header .lite-dots"), "群聊");
+  await ui.js(`document.querySelector(${q(INPUT)}).focus()`);
   const pics = await ui.js(`[["#ff9a5a","#ff4d7d"],["#5aa9ff","#7a5cff"],["#44d7a8","#2f8bff"],["#ffd34d","#ff7a59"]].map(([a, b]) => { const c = document.createElement("canvas"); c.width = 480; c.height = 320; const g = c.getContext("2d"), l = g.createLinearGradient(0, 0, 480, 320); l.addColorStop(0, a); l.addColorStop(1, b); g.fillStyle = l; g.fillRect(0, 0, 480, 320); return c.toDataURL("image/png").split(",")[1]; })`);
   await send(main, "@工作号 四张封面，挑一张", { attachments: pics.map((b, i) => ({ name: `封面${i + 1}.png`, mimeType: "image/png", dataBase64: b, size: Math.floor((b.length * 3) / 4) })) });
   await until(() => ui.js(`document.querySelectorAll(".lite-bundle-cell").length === 4`), "合成一张卡");
   check((await ui.text(".lite-bundle-ops")).includes("共 4 张图"), "四张图合成一张卡");
   await until(async () => (await group()).messages.at(-1).status === "done", "答完");
   await sleep(1500);
+  check(await ui.js(`document.activeElement?.id === "group-chat-input"`), "光标在输入框里");
+  await until(() => ui.js(`[...document.querySelectorAll(".lite-bundle-cell img")].filter((i) => i.naturalWidth).length === 4`), "四张图都显示出来", 15);
   await ui.shot("look-7-bundle");
   await ui.click(".lite-bundle-ops [data-lite-bundle]");
   await until(() => ui.js(`!document.querySelector(".lite-bundle-grid") && document.querySelectorAll(".group-msg.user [data-lite-forward]").length === 4`), "展开");
