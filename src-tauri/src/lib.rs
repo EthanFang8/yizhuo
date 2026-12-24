@@ -13,6 +13,7 @@ mod group_transport;
 mod im_channel;
 #[cfg(desktop)]
 mod mcp_bridge;
+mod muse_pace;
 mod note_agent;
 mod observability;
 mod platform;

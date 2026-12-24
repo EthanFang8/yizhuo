@@ -719,6 +719,20 @@ pub async fn fetch_account_status(
   })
 }
 
+fn retry_after_of(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
+  crate::muse_pace::parse_retry_after(headers.get(reqwest::header::RETRY_AFTER)?.to_str().ok()?)
+}
+
+/// 记下来，走同一个网络的 Muse 都先缓一缓
+fn told_too_often<T>(proxy_url: Option<&url::Url>, headers: &reqwest::header::HeaderMap) -> ProtocolOutcome<T> {
+  crate::muse_pace::busy(proxy_url, retry_after_of(headers));
+  ProtocolOutcome::FallbackWebView(crate::muse_pace::ERR_BUSY.to_string())
+}
+
+fn muse_is_busy<T>(outcome: &ProtocolOutcome<T>) -> bool {
+  matches!(outcome, ProtocolOutcome::FallbackWebView(reason) if reason == crate::muse_pace::ERR_BUSY)
+}
+
 async fn post_muse_json_with_retry(
   client: &reqwest::Client,
   proxy_url: Option<&url::Url>,
@@ -750,7 +764,8 @@ async fn post_muse_json_with_retry(
     {
       Ok(resp) => {
         let code = resp.status().as_u16();
-        if matches!(code, 429 | 502 | 503 | 504) && attempt < BACKOFF_MS.len() {
+        // 429 不在这里重试：说了太频繁还接着敲门，只会更久
+        if matches!(code, 502..=504) && attempt < BACKOFF_MS.len() {
           last_err = Some(format!("HTTP {code}"));
           continue;
         }
@@ -838,6 +853,9 @@ pub async fn fetch_gateway_creds(
       if resp.status().as_u16() == 401 || resp.status().as_u16() == 403 {
         return ProtocolOutcome::NeedsAuth("Muse 登录过期了，请重新登录".to_string());
       }
+      if resp.status().as_u16() == 429 {
+        return told_too_often(proxy_url, resp.headers());
+      }
       if !resp.status().is_success() {
         continue;
       }
@@ -902,6 +920,9 @@ pub async fn fetch_gateway_creds(
     Err(e) => return ProtocolOutcome::FallbackWebView(format!("Muse 获取 token 失败: {e}")),
   };
   let tok_status = tok_resp.status().as_u16();
+  if tok_status == 429 {
+    return told_too_often(proxy_url, tok_resp.headers());
+  }
   if tok_status == 401 {
     return ProtocolOutcome::NeedsAuth("Muse 登录过期了，请重新登录".to_string());
   }
@@ -1180,6 +1201,10 @@ async fn get_cached_or_fetch_creds(
     }
   }
 
+  crate::muse_pace::stagger(proxy_url).await;
+  if !crate::muse_pace::cooling(proxy_url).is_zero() {
+    return ProtocolOutcome::FallbackWebView(crate::muse_pace::ERR_BUSY.to_string());
+  }
   match fetch_gateway_creds(client, proxy_url, cookie_header).await {
     ProtocolOutcome::Ok(creds) => {
       if let Ok(mut guard) = cache.lock() {
@@ -2944,6 +2969,45 @@ async fn connect_muse_noise_with_refresh(
   cookie_header: &str,
   force_refresh_first: bool,
 ) -> ProtocolOutcome<MuseNoiseConn> {
+  // 群里的不在这里等：外面会标成「过一会儿自动再问」，等够了再来。私聊短的就地等一下
+  let patience = if crate::muse_pace::is_urgent() { Duration::from_secs(20) } else { Duration::ZERO };
+  connect_muse_noise_patiently(client, proxy_url, cookie_header, force_refresh_first, patience).await
+}
+
+/// 对方说太频繁时，总共最多等 `patience` 这么久，等不到就交给外面
+async fn connect_muse_noise_patiently(
+  client: &reqwest::Client,
+  proxy_url: Option<&url::Url>,
+  cookie_header: &str,
+  force_refresh_first: bool,
+  mut patience: Duration,
+) -> ProtocolOutcome<MuseNoiseConn> {
+  let mut refresh = force_refresh_first;
+  loop {
+    let wait = crate::muse_pace::cooling(proxy_url);
+    if wait > patience {
+      return ProtocolOutcome::FallbackWebView(crate::muse_pace::ERR_BUSY.to_string());
+    }
+    if !wait.is_zero() {
+      patience -= wait;
+      tokio::time::sleep(wait).await;
+      continue;
+    }
+    let outcome = Box::pin(connect_muse_noise_once(client, proxy_url, cookie_header, refresh)).await;
+    if !muse_is_busy(&outcome) || crate::muse_pace::cooling(proxy_url).is_zero() {
+      return outcome;
+    }
+    // 凭证没有问题，只是太频繁，不用重新领
+    refresh = false;
+  }
+}
+
+async fn connect_muse_noise_once(
+  client: &reqwest::Client,
+  proxy_url: Option<&url::Url>,
+  cookie_header: &str,
+  force_refresh_first: bool,
+) -> ProtocolOutcome<MuseNoiseConn> {
   let mut last_ws_err = None;
   for attempt in 0..3 {
     if attempt > 0 {
@@ -2985,6 +3049,11 @@ async fn connect_muse_noise_with_refresh(
       q.append_pair("request_id", &request_id);
     }
 
+    let _pass = crate::muse_pace::enter(proxy_url).await;
+    // 排队的时候别人刚被说过太频繁，就先不去了
+    if !crate::muse_pace::cooling(proxy_url).is_zero() {
+      return ProtocolOutcome::FallbackWebView(crate::muse_pace::ERR_BUSY.to_string());
+    }
     let tcp_stream = match crate::proxy_bridge::connect_proxied_tcp(proxy_url, &ws_host, ws_port).await {
       Ok(s) => s,
       Err(e) => {
@@ -3000,6 +3069,9 @@ async fn connect_muse_noise_with_refresh(
     .await
     {
       Ok(Ok((ws, _))) => ws,
+      Ok(Err(tokio_tungstenite::tungstenite::Error::Http(resp))) if resp.status().as_u16() == 429 => {
+        return told_too_often(proxy_url, resp.headers());
+      }
       Ok(Err(e)) => {
         last_ws_err = Some(format!("Muse Noise WS 连接失败: {e}"));
         continue;
@@ -5125,7 +5197,8 @@ async fn reconnect_and_resubscribe_muse(
       return false;
     };
     let ProtocolOutcome::Ok(mut fresh_conn) =
-      connect_muse_noise_with_refresh(&client, proxy_url, cookie_header, true).await
+      // 问题已经问出去了，回来取答案的这条线值得多等一会儿
+      connect_muse_noise_patiently(&client, proxy_url, cookie_header, true, Duration::from_secs(90)).await
     else {
       return false;
     };
@@ -10872,6 +10945,66 @@ pub(crate) async fn read_muse_space_html(
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  /// 十二个 Muse 一起连，网关回 429：不接着敲门，不重新领凭证，照它说的时间等
+  #[tokio::test]
+  async fn a_429_stops_everyone_on_that_network() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy = url::Url::parse(&format!("http://{}", server.local_addr().unwrap())).unwrap();
+    let knocks = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&knocks);
+    tokio::spawn(async move {
+      while let Ok((mut peer, _)) = server.accept().await {
+        seen.fetch_add(1, Ordering::SeqCst);
+        tokio::spawn(async move {
+          for reply in [
+            "HTTP/1.1 200 Connection established\r\n\r\n",
+            "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 40\r\nContent-Length: 0\r\n\r\n",
+          ] {
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+              let mut byte = [0u8];
+              if peer.read(&mut byte).await.unwrap_or(0) == 0 {
+                return;
+              }
+              head.push(byte[0]);
+            }
+            let _ = peer.write_all(reply.as_bytes()).await;
+          }
+          tokio::time::sleep(Duration::from_secs(1)).await;
+        });
+      }
+    });
+    let cookies: Vec<String> = (0..12).map(|i| format!("session=pace-test-{i}")).collect();
+    let cache = MUSE_CREDS_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    for cookie in &cookies {
+      let creds = MuseGatewayCreds {
+        vm_id: "vm".to_string(),
+        gateway_url: "ws://pace-test.metaaivm.com".to_string(),
+        auth_token: "t".to_string(),
+        notary_token: None,
+      };
+      let until = Instant::now() + CREDS_CACHE_TTL;
+      cache.lock().unwrap().insert(muse_creds_cache_key(cookie, Some(&proxy)), (creds, until));
+    }
+    let client = build_protocol_http_client(None, 20).unwrap();
+    let started = Instant::now();
+    let outcomes =
+      futures_util::future::join_all(cookies.iter().map(|cookie| connect_muse_noise(&client, Some(&proxy), cookie))).await;
+    assert!(outcomes.iter().all(muse_is_busy));
+    assert!(knocks.load(Ordering::SeqCst) <= 3, "最多试了几个就都停下：{}", knocks.load(Ordering::SeqCst));
+    assert!(started.elapsed() < Duration::from_secs(8));
+    let cooling = crate::muse_pace::cooling(Some(&proxy)).as_secs();
+    assert!((30..=48).contains(&cooling), "照 Retry-After 等：{cooling}");
+    assert!(cookies.iter().all(|c| cache.lock().unwrap().contains_key(&muse_creds_cache_key(c, Some(&proxy)))));
+    // 等的时候再来，连都不去连；私聊也一样
+    let before = knocks.load(Ordering::SeqCst);
+    assert!(muse_is_busy(&connect_muse_noise(&client, Some(&proxy), &cookies[0]).await));
+    assert!(muse_is_busy(&crate::muse_pace::urgent(connect_muse_noise(&client, Some(&proxy), &cookies[0])).await));
+    assert_eq!(knocks.load(Ordering::SeqCst), before);
+  }
 
   #[test]
   fn pb_codec_roundtrip_and_noise_pattern_valid() {

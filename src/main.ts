@@ -4469,8 +4469,15 @@ function patchLiteRowStatuses(state: ManagerSnapshot): void {
   for (const a of state.accounts) patch(`acc:${a.providerId}:${a.uuid}`, liteRowStatusHtml(liteAccountStatus(state, a)));
 }
 
-// 断线的消息在等什么
+// 断线的、对方说太频繁的，在等什么
 function liteWaitingLinkText(msg: GroupChatMessage): string {
+  if (msg.task?.failKind === "throttled") {
+    const from = msg.sender?.providerId ?? "";
+    const who = !from || from === "api" || from === "cli" ? msg.senderName : memberProviderTag(from);
+    return msg.task.submissionUnconfirmed
+      ? t("{0} 说太频繁了，过一会儿自动把答案取回来", who)
+      : t("{0} 说太频繁了，过一会儿自动再问", who);
+  }
   return msg.task?.submissionUnconfirmed
     ? t("答到一半断线了，网络恢复后自动把答案取回来")
     : t("连不上，网络恢复后自动接着答");
@@ -4673,6 +4680,8 @@ function liteRelayPauseText(state: ManagerSnapshot, run: RelayRun): string {
       return t("剩下的号要登录或连不上，停在第 {0} 段", at);
     case "offline":
       return t("网络断太久，停在第 {0} 段。网络好了点「接着做」", at);
+    case "throttled":
+      return t("{0} 那边一直说太频繁，停在第 {1} 段。过几分钟点「接着做」", who, at);
     case "blocked":
       return t("{0} 被平台限制了，停在第 {1} 段。先去它的主聊天看看", who, at);
     case "keeps_failing":
@@ -20196,7 +20205,7 @@ function renderGroupMessagesHtml(
                 ? `<span class="group-status-pill streaming">${tHtml("正在做")}</span>`
                 : msg.status === "queued"
                 ? msg.task?.waitingLinkMs
-                  ? `<span class="group-status-pill warn">${tHtml("连不上")}</span>`
+                  ? `<span class="group-status-pill warn">${msg.task.failKind === "throttled" ? tHtml("等一会儿") : tHtml("连不上")}</span>`
                   : `<span class="group-status-pill queued">${tHtml("排队中")}</span>`
                 : msg.status === "sending"
                   ? `<span class="group-status-pill sending">${tHtml("思考中…")}</span>`

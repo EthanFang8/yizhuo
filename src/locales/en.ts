@@ -1,6 +1,10 @@
 export const english = {
   "额度用完了，这段没做": "Out of quota. This part wasn't made",
   "连不上": "Can't connect",
+  "等一会儿": "Waiting",
+  "{0} 说太频繁了，过一会儿自动再问": "{0} says it's getting too many requests. It will be asked again shortly",
+  "{0} 说太频繁了，过一会儿自动把答案取回来": "{0} says it's getting too many requests. The answer will be fetched shortly",
+  "{0} 那边一直说太频繁，停在第 {1} 段。过几分钟点「接着做」": "{0} keeps getting \"too many requests\". Stopped at part {1}. Press Continue in a few minutes",
   "网络恢复后自动重连": "Reconnects by itself when the network is back",
   "被限制": "Restricted",
   "被平台限制了，去它的主聊天看看": "Restricted by the platform. Check its own chat",
