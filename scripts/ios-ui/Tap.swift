@@ -54,5 +54,15 @@ final class Tap: XCTestCase {
   func test2Muse() { addAccount("Muse", "muse") }
   func test3ChatGPT() { addAccount("ChatGPT", "chatgpt") }
   func test4Xiaodou() { addAccount("小豆", "xiaodou") }
+  // 少了「用相机」的说明，系统会在问相机权限时直接关掉软件
+  func test6Scan() {
+    tap("加账号或建群"); tap("连电脑"); shot("8-sync")
+    tap("扫电脑上的二维码")
+    let ask = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+    let asked = ask.waitForExistence(timeout: 10)
+    shot("8-scan")
+    if asked { ask.buttons.element(boundBy: ask.buttons.count - 1).tap(); sleep(3); shot("8-scan-allowed") }
+    XCTAssertEqual(app.state, .runningForeground, "点扫码后软件退出了")
+  }
   func test5Members() { sleep(3); shot("7-members") }
 }
