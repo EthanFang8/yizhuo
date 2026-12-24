@@ -113,7 +113,7 @@ try {
   // 放一个号进去，更新后要还在
   await ui.invoke("add_account", { providerId: "xiaodou", alias: "更新测试号" });
   let snap = await ui.invoke("get_manager_state");
-  // 再放一个群和一句话进去。成员连不上，答不出来没关系，只看话还在不在
+  // 再放一个群和一句话进去。成员连不上，一直在等网络，正好看看等着的时候更新会不会丢话
   await ui.invoke("upsert_external_agent", {
     id: null, kind: "openai_api", name: "更新测试成员", baseUrl: "http://127.0.0.1:9/v1", apiKey: "test", model: "x",
     command: "", args: [], workdir: null, providerPreset: null, supportsVision: false, enableComputerUse: false,
@@ -122,7 +122,7 @@ try {
   await ui.invoke("create_group_chat", { name: "更新测试群", members: [{ providerId: "api", uuid: agent.id }] });
   const made = (await ui.invoke("get_manager_state")).groupChats.find((g) => g.name === "更新测试群");
   await ui.invoke("send_group_message", { groupId: made.id, content: "更新前说的话", targetMembers: null, autoChannels: null, attachments: null, replyToId: null, templateId: null });
-  await until(async () => (await ui.invoke("get_manager_state")).groupChats.find((g) => g.id === made.id)?.messages.at(-1)?.status === "error", "群里那句话存好", 90);
+  await until(async () => (await ui.invoke("get_manager_state")).groupChats.find((g) => g.id === made.id)?.messages.at(-1)?.task?.waitingLinkMs, "群里那句话存好", 90);
   snap = await ui.invoke("get_manager_state");
   const summary = (s) => JSON.stringify([
     s.accounts.map((a) => [a.uuid, a.alias]), s.externalAgents.map((a) => [a.id, a.name]),
