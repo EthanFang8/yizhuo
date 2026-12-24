@@ -31,8 +31,8 @@ sleep 2; ui press 加账号或建群 10 && ui press 建一个群 10 || bad "打�
 sleep 2; ui text "已选 1 个" 5 || bad "建群窗口里没有默认选上 Claude"
 shot 8-create-group
 ui press 创建 10 || bad "建不了群"
-ui text 选谁来回答 20 || bad "没有进到群里"
-ui focus 选谁来回答 || true
+ui text 发消息， 20 || bad "没有进到群里"
+ui focus 发消息， || true
 printf '@Claude 你好' | pbcopy
 osascript -e 'tell application "System Events" to keystroke "v" using command down'; sleep 1
 osascript -e 'tell application "System Events" to key code 36'; sleep 1
