@@ -7240,6 +7240,7 @@ function resolveElementProviderId(el: HTMLElement | null, fallback: ProviderId):
 let lastGroupListScroll = 0;
 let shouldAnimateModal = false;
 let suppressStateChangedRenderDuringSetModal = false;
+const whatIsShown = (s: ManagerSnapshot | null) => JSON.stringify({ ...s, modalActive: null, stateVersion: null });
 let modalOverlayScrollTop = 0;
 let groupMemberPickerScrollTop = 0;
 let modalCardScrollTop = 0;
@@ -12595,6 +12596,7 @@ async function setModal(
       }
     }
     suppressStateChangedRenderDuringSetModal = true;
+    const shown = snapshot;
     try {
       await invoke<void>("set_modal_active", { active: false });
     } catch (err) {
@@ -12606,6 +12608,12 @@ async function setModal(
       }
     } finally {
       suppressStateChangedRenderDuringSetModal = false;
+    }
+    // 关窗口的那一下正好来了新消息，补画一次，不然要等下一次更新才看得到
+    if (snapshot !== shown && whatIsShown(shown) !== whatIsShown(snapshot)) {
+      saveScrollPosition();
+      render();
+      restoreScrollPosition();
     }
   } else {
     render();

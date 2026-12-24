@@ -102,6 +102,7 @@ try {
   check(parts() === "1a,2a,3b,4b,5b", `一号做 1、2，二号从第 3 段接，没有一段重做（${parts()}）`);
   const third = asked.find((x) => x.part === 3).text;
   check(third.includes("第 1 段（一号）") && third.includes("总要求在前面") && third.includes("主角短头发") && third.includes("地铁"), "接手的号拿到了要求、整份清单和做到哪了");
+  check(await ui.js(`document.querySelector(".lite-relay-track i").offsetWidth > 100`), "进度条画出来了");
   check((await ui.text(".lite-relay-head")).includes("5 段都做好了"), `做完了写清楚：${await ui.text(".lite-relay-head")}`);
   check((await ui.js(`[...document.querySelectorAll(".lite-relay-step .lite-relay-by")].map((e) => e.textContent).join()`)) === "一号,一号,二号,二号,二号", "列表里看得到每段谁做的");
   await ui.shot("relay-3-done");
