@@ -1,6 +1,7 @@
 // 从上一版更新上来，成员、群、聊天、排序、常用话都要在。先对旧版跑 before，装上新版再跑 after。
 // 用法：node scripts/upgrade-e2e.mjs before|after <yizhuo.exe>
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -23,6 +24,11 @@ const api = createServer((req, res) => {
   });
 });
 await new Promise((ok, fail) => api.once("error", fail).listen(API_PORT, "127.0.0.1", ok));
+
+// 旧版已经占好自己的中转，更新后要还连着，不能变成「已经有人在用了」
+const RELAY = "http://127.0.0.1:8935";
+const relay = spawn(process.execPath, ["relay/server.mjs", "8935", join(process.env.RUNNER_TEMP ?? ".", "upgrade-relay.db")], { stdio: ["ignore", "pipe", "inherit"] });
+await new Promise((ok) => relay.stdout.once("data", ok));
 
 let failed = null;
 let ui;
@@ -59,6 +65,12 @@ try {
     await until(async () => (await rows()) === want, "旧版里排好");
     await ui.js(`localStorage.setItem("upgrade-check", ${q(want)})`);
     check(true, "旧版里建好三个群、一段聊天、排序、置顶和常用话");
+    if ((await state()).chatSync) {
+      await ui.invoke("chat_sync_start", { url: RELAY });
+      await until(async () => (await state()).chatSync.state === "ok", "旧版占好中转");
+      await ui.js('localStorage.setItem("upgrade-relay", "1")');
+      check(true, "旧版里占好自己的中转");
+    }
     await sleep(2000);
   } else if (await ui.js(`Boolean(localStorage.getItem("upgrade-check"))`)) {
     const s = await state();
@@ -71,6 +83,11 @@ try {
     check(true, "更新后排序和置顶都没变");
     check(s.promptTemplates.some((p) => p.content === "旧版存的话"), "更新后常用话在");
     check((await ui.invoke("search_chat_history", { query: "旧版里的话", limit: 10 })).length === 1, "旧版的聊天也搜得到");
+    if (await ui.js(`Boolean(localStorage.getItem("upgrade-relay"))`)) {
+      await until(async () => { const c = (await state()).chatSync; return c.linked && !c.lan && c.url === RELAY && c.state === "ok"; }, "更新后还连着自己的中转");
+      check(true, "更新后还连着自己的中转，不用重新占");
+      await ui.invoke("chat_sync_leave", { everywhere: true });
+    }
     await ui.click(`[data-chat-entry-id="group:${old.id}"]`);
     await until(() => has(ui, ".lite-mode-chip"), "打开旧群");
     await ui.shot("upgrade-after");
@@ -78,7 +95,7 @@ try {
     for (const g of s.groupChats) await ui.invoke("delete_group_chat", { groupId: g.id });
     for (const a of s.externalAgents) await ui.invoke("delete_external_agent", { id: a.id });
     for (const p of s.promptTemplates.filter((x) => !x.id.startsWith("builtin-"))) await ui.invoke("delete_prompt_template", { id: p.id });
-    await ui.js(`["upgrade-check", "maam.desktop.chatOrder", "maam.desktop.pinnedIds"].forEach((k) => localStorage.removeItem(k))`);
+    await ui.js(`["upgrade-check", "maam.desktop.chatOrder", "maam.desktop.pinnedIds", "upgrade-relay"].forEach((k) => localStorage.removeItem(k))`);
   } else {
     console.log("::notice title=upgrade::没有上一版，跳过");
   }
@@ -89,6 +106,7 @@ try {
   console.log(await ui?.invoke("get_manager_state").then((s) => JSON.stringify(s.groupChats)).catch(String));
 }
 await stopApp();
+relay.kill();
 closePolicy();
 api.closeAllConnections();
 api.close();
