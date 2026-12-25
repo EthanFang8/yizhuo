@@ -1,3 +1,10 @@
+.startup-hint {
+  margin: 6px 12px 12px;
+  color: var(--wx-text-sub);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
 /* 一桌：在叠号原样式上做减法。只放覆盖规则，方便跟上游合并。 */
 .wx-desktop .wx-seam-toggle-slot.is-left { display: none; }
 

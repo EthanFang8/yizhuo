@@ -299,8 +299,14 @@ impl Reader<'_> {
       if !usable(&payload) {
         continue;
       }
+      let item = match serde_json::from_str(&payload) {
+        Err(_) if table == "state" && id == "settings" => {
+          return Err("[accounts.db/settings] 应用配置不是有效的 JSON".into());
+        }
+        result => result?,
+      };
       self.index.rows.insert((table, owner.to_owned(), id), (position, Sha256::digest(payload.as_bytes()).into()));
-      items.push(serde_json::from_str(&payload)?);
+      items.push(item);
     }
     Ok(items)
   }
@@ -348,8 +354,12 @@ impl Reader<'_> {
     reader.index.starts = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
       .collect::<rusqlite::Result<_>>()?;
     let mut state: Vec<Value> = reader.collection("state", "")?;
-    if state.len() < 2 || state.len() > 3 {
-      return Err("数据库缺少应用配置".into());
+    // 旧版允许缺少第三行 cloud_account，前两行必须齐全。
+    let missing_required = ["settings", "session"].iter().any(|id| {
+      !reader.index.rows.contains_key(&("state", String::new(), id.to_string()))
+    });
+    if missing_required || !(2..=3).contains(&state.len()) {
+      return Err("[accounts.db/settings] 数据库缺少应用配置或配置不完整".into());
     }
     let cloud_account: CloudAccountSession = if state.len() == 3 {
       serde_json::from_value(state.remove(2))?
@@ -361,7 +371,9 @@ impl Reader<'_> {
       return Err("不支持此账号数据版本".into());
     }
     let mut store = AccountsStoreFile {
-      version, last_committed, pending_cleanup, settings: serde_json::from_value(state.remove(0))?,
+      version, last_committed, pending_cleanup,
+      settings: serde_json::from_value(state.remove(0))
+        .map_err(|_| "[accounts.db/settings] 应用配置的字段格式有误")?,
       accounts: reader.collection("accounts", "")?,
       group_chats: reader.collection("groups", "")?,
       cue_direct_chats: reader.collection("conversations", "")?,
@@ -844,6 +856,25 @@ mod tests {
       relay_templates: Vec::new(),
       automation: Default::default(),
       relay_run: None,
+    }
+  }
+
+  #[test]
+  fn missing_or_invalid_settings_report_the_location_without_echoing_values() {
+    for sql in [
+      "DELETE FROM state WHERE id='settings'",
+      "DELETE FROM state WHERE id='session'",
+      "UPDATE state SET payload='invalid-private-value' WHERE id='settings'",
+      "UPDATE state SET payload='\"private-value\"' WHERE id='settings'",
+    ] {
+      let dir = TempDir::new("invalid-settings");
+      let legacy = dir.0.join("accounts.json");
+      drop(AccountStorage::open(&legacy));
+      Connection::open(dir.0.join("accounts.db")).unwrap().execute(sql, []).unwrap();
+      let (storage, _, _) = AccountStorage::open(&legacy);
+      let error = storage.error().unwrap();
+      assert!(error.contains("[accounts.db/settings]"));
+      assert!(!error.contains("private-value"));
     }
   }
 
