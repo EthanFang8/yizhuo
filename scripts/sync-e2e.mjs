@@ -129,6 +129,7 @@ try {
   await until(() => has(ui, ".lite-sync-qr-img svg"), "二维码");
   await until(async () => !(await state()).chatSync.lan, "换成了中转");
   check(await lan.hello().then(() => false, () => true), "原来那条直连停了");
+  await until(async () => (await state()).chatSync.pair?.state === "waiting", "换成中转后，还是同一张窗口出码");
   await ui.shot("sync-2-qr");
   const [code] = await ui.invoke("chat_sync_code");
 
@@ -149,6 +150,8 @@ try {
   await ui.click("#modal-cancel-btn");
 
   // 3. 手机上聊的，电脑马上有，而且电脑不会拿去再问一遍
+  await ui.invoke("select_group_chat", { groupId });
+  await until(() => has(ui, INPUT), "回到群里");
   const before = asked;
   await phone.live([{ groupId, name: "手机上的号" }]);
   await until(() => has(ui, ".lite-live-bar"), "电脑上看到手机那边正在答");

@@ -2586,4 +2586,5 @@ export const english = {
   "要连的设备不在同一个 WiFi": "The other device isn't on this Wi-Fi",
   "走的是同一个 WiFi：电脑开着一桌、手机连着家里 WiFi 时同步，在外面发的回家后自动补上。": "Syncing over the same Wi-Fi: it works while Yizhuo is open on the computer and the phone is on your home Wi-Fi. What you send while out catches up when you're back.",
   "停止和手机同步": "Stop syncing with phone",
+  "二维码没出来": "Couldn't make a QR code",
 } as const;

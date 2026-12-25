@@ -5012,16 +5012,13 @@ function liteSyncStatus(view: ChatSyncView): { text: string; tone: "ok" | "warn"
 async function openLiteSync(): Promise<void> {
   mobileQuickMenuOpen = false;
   await setModal({ kind: "lite-sync", urlDraft: "", codeDraft: "", logins: true });
-  const view = snapshot?.chatSync;
-  // 电脑上一打开就有二维码；已经连着手机的，要再连一台才出
-  if (!isMobilePlatform(snapshot?.platform) && (!view?.linked || view.devices.length < 2)) await offerLitePair();
   await loadLiteSyncCode();
 }
 
 /** 电脑：换一张新的二维码 */
 async function offerLitePair(): Promise<void> {
   const cur = modal;
-  if (cur.kind !== "lite-sync" || cur.offering) return;
+  if (cur.kind !== "lite-sync" || cur.offering || isMobilePlatform(snapshot?.platform)) return;
   if (snapshot?.chatSync?.pair?.state === "moving") return;
   cur.offering = true;
   cur.error = undefined;
@@ -5032,7 +5029,10 @@ async function offerLitePair(): Promise<void> {
     cur.error = String(err);
   }
   cur.offering = false;
-  if (modal === cur) rerenderPreservingScroll();
+  if (modal === cur) return rerenderPreservingScroll();
+  // 还没出来窗口就关了
+  cur.offer = undefined;
+  if (snapshot?.chatSync?.pair?.state !== "moving") void invoke("chat_pair_close").catch(() => {});
 }
 
 async function loadLiteSyncCode(): Promise<void> {
@@ -5207,8 +5207,10 @@ function renderLitePair(state: ManagerSnapshot, pair: PairView): string {
 /** 电脑上的二维码，带没带登录写清楚 */
 function renderLiteOffer(state: ManagerSnapshot, m: Extract<ModalMode, { kind: "lite-sync" }>): string {
   const pair = state.chatSync?.pair;
-  const stale = pair?.host && (pair.state === "expired" || pair.state === "failed");
-  const why = pair?.state === "failed" && pair.error ? tBackend(pair.error) : t("二维码过期了");
+  const stale = (pair?.host && (pair.state === "expired" || pair.state === "failed")) || Boolean(m.error && !m.offer);
+  // 要用二维码时自己出一张，不用再点一下
+  if (!stale && !m.offer && !m.offering) setTimeout(() => void offerLitePair());
+  const why = pair?.state === "failed" && pair.error ? tBackend(pair.error) : m.error ? t("二维码没出来") : t("二维码过期了");
   const box = stale
     ? `<div class="lite-sync-qr-img stale"><button class="btn primary" data-lite-do="sync-offer" type="button">${tHtml("换一张")}</button></div>`
     : `<div class="lite-sync-qr-img" role="img" aria-label="${tHtml("连接二维码")}">${m.offer?.svg ?? ""}</div>`;
@@ -5298,7 +5300,7 @@ function renderLiteSyncModal(state: ManagerSnapshot, m: Extract<ModalMode, { kin
     })
     .join("");
   const alone = view.devices.length < 2;
-  const offering = !mobile && (alone || Boolean(m.offer));
+  const offering = !mobile && (alone || Boolean(m.offer) || Boolean(m.offering));
   const more = mobile ? "" : `
     ${!offering ? `<button class="btn" data-lite-do="sync-offer" type="button">${tHtml("再连一台设备")}</button>` : ""}
     ${view.lan ? (view.host ? liteMoreHtml("sync-relay", t("不在同一个 WiFi 也要同步"), `${relay}<div class="modal-hint">${tHtml("换成中转以后，手机要再扫一次码。")}</div>`) : "") : liteMoreHtml("sync-qr", t("要连的设备不在同一个 WiFi"), qr)}`;
@@ -12690,8 +12692,9 @@ async function setModal(
     }
   }
   // 关了窗口，没扫的二维码马上作废
-  if (modal.kind === "lite-sync" && next.kind !== "lite-sync" && snapshot?.chatSync?.pair) {
-    void invoke("chat_pair_close").catch(() => {});
+  if (modal.kind === "lite-sync" && next.kind !== "lite-sync") {
+    modal.offer = undefined;
+    if (snapshot?.chatSync?.pair) void invoke("chat_pair_close").catch(() => {});
   }
   const prevKind = modal.kind;
   const wasActive = prevKind !== "none";
