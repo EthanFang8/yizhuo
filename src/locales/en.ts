@@ -1,6 +1,5 @@
 export const english = {
-  "还没加账号。点右上角「+」选平台，再点「创建并打开」登录。": "No accounts yet. Tap + at the top right, choose a service, then tap Create and open to sign in.",
-  "还没加账号。点左上角「+」选平台，再点「创建并打开」登录。": "No accounts yet. Click + at the top left, choose a service, then click Create and open to sign in.",
+  "还没加账号。点搜索框旁边的「+」选平台，再点「创建并打开」登录。": "No accounts yet. Click + next to the search box, choose a service, then click Create and open to sign in.",
   "账号页面加载失败。检查网络，再点列表里的账号查看提示并重试。": "The account page failed to load. Check your connection and open the account in the list for details, then try again.",
   "还没有登录好的账号。点列表里的账号完成登录，登录过期了就重新登录。": "No accounts are signed in. Open an account in the list to sign in or renew an expired session.",
   "快捷键格式有误或被占用。到「设置 → 常规 → 更多」换一组快捷键，或选「禁用」，再保存。": "The shortcut is invalid or in use. In Settings → General → More, choose another shortcut or Disable, then save.",

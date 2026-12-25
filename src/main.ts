@@ -9633,9 +9633,8 @@ function renderStartupChecks(state: ManagerSnapshot): string {
   );
   if ((mobile || !liteCliAgents(state).length) && !accounts.some((a) => isAccountGroupEligible(state, a))) {
     if (!accounts.length) {
-      hints.push(mobile
-        ? t("还没加账号。点右上角「+」选平台，再点「创建并打开」登录。")
-        : t("还没加账号。点左上角「+」选平台，再点「创建并打开」登录。"));
+      // 手机首页下面就有「先加账号」和三个平台，不用说两遍
+      if (!mobile) hints.push(t("还没加账号。点搜索框旁边的「+」选平台，再点「创建并打开」登录。"));
     } else if (accounts.some((a) => findAccountPageError(state, a))) {
       hints.push(t("账号页面加载失败。检查网络，再点列表里的账号查看提示并重试。"));
     } else {
