@@ -4,7 +4,7 @@ name: Mobile apps
 on:
   workflow_dispatch:
   push:
-    branches: [main, claude/mobile-0r7vg0, claude/chat-sync-83ih66]
+    branches: [main, claude/mobile-0r7vg0]
     tags: ["v*"]
     paths-ignore: ["**.md", "NOTICE", "scripts/mobile-screens.mjs", "scripts/mobile-mock.js", ".github/workflows/mobile-screens.yml", "scripts/mobile-android-e2e.mjs"]
 

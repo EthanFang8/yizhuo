@@ -5221,10 +5221,10 @@ function renderLiteOffer(state: ManagerSnapshot, m: Extract<ModalMode, { kind: "
         ${!stale && m.offer ? `<button class="mini-link-btn" data-lite-do="sync-copy-offer" type="button">${tHtml("复制连接码")}</button>` : ""}
       </div>
     </div>
-    <label class="lite-pair-pick">
+    ${carry ? `<label class="lite-pair-pick">
       <input id="lite-sync-logins" type="checkbox" ${m.logins ? "checked" : ""} />
       <span>${tHtml("登录也带过去（{0} 个号）", carry)}<small>${tHtml("Muse、小豆、ChatGPT 不用再一个个登录，个别号可能还会要你在手机上登一次。只在这个 WiFi 里加密传，不上网。")}</small></span>
-    </label>
+    </label>` : ""}
     <div class="modal-hint">${tHtml("群聊和私聊会带过去，以后在同一个 WiFi 里自动同步。Claude、Grok 只能在电脑上用，手机上看得到它们说的话。")}</div>
     ${state.platform === "windows" ? `<div class="modal-hint">${tHtml("电脑弹窗问要不要允许一桌联网时，点「允许」。")}</div>` : ""}`;
 }
