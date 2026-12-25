@@ -9467,6 +9467,31 @@ function renderDesktopPaneToggleGroup(): string {
   return "";
 }
 
+// 首屏和后续刷新共用当前状态，登录或修正设置后提示随之消失。
+function renderStartupChecks(state: ManagerSnapshot): string {
+  const mobile = isMobilePlatform(state.platform);
+  const hints: string[] = [];
+  const accounts = state.accounts.filter((account) =>
+    isLiteProviderId(account.providerId) &&
+    state.providers.some((p) => p.id === account.providerId && p.enabled)
+  );
+  if ((mobile || !liteCliAgents(state).length) && !accounts.some((a) => isAccountGroupEligible(state, a))) {
+    if (!accounts.length) {
+      hints.push(mobile
+        ? t("还没加账号。点右上角「+」选平台，再点「创建并打开」登录。")
+        : t("还没加账号。点左上角「+」选平台，再点「创建并打开」登录。"));
+    } else if (accounts.some((a) => findAccountPageError(state, a))) {
+      hints.push(t("账号页面加载失败。检查网络，再点列表里的账号查看提示并重试。"));
+    } else {
+      hints.push(t("还没有登录好的账号。点列表里的账号完成登录，登录过期了就重新登录。"));
+    }
+  }
+  if (!mobile && state.globalShortcutError) {
+    hints.push(t("快捷键格式有误或被占用。到「设置 → 常规 → 更多」换一组快捷键，或选「禁用」，再保存。"));
+  }
+  return hints.map((hint) => `<div class="startup-hint" role="status">${escapeHtml(hint)}</div>`).join("");
+}
+
 function renderDesktopQuickMenu(state: ManagerSnapshot): string {
   if (!desktopQuickMenuOpen) return "";
   const providers = state.providers.filter((p) => p.enabled && isLiteProviderId(p.id));
@@ -9800,11 +9825,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
         </div>
       `;
     }
-    return `
-      <div class="wx-empty-col">
-        <div class="wx-empty-text">${tHtml("加了账号，就会列在这里")}</div>
-      </div>
-    `;
+    return "";
   }
 
   return `<div class="wx-chat-list">${entries.map((e) => e.html).join("")}${hitsHtml}</div>`;
@@ -10339,6 +10360,7 @@ function renderDesktopMiddleColumn(state: ManagerSnapshot, provider: ProviderInf
       ${renderDesktopQuickMenu(state)}
       ${renderConflictsHtml(state)}
       <div class="wx-list-scroll account-list" data-lite-tab-body="${liteTab}">
+        ${desktopTab === "chats" && liteTab === "chats" && !desktopSearchQuery.trim() ? renderStartupChecks(state) : ""}
         ${bodyHtml}
       </div>
       <div id="wx-list-resizer" class="wx-col-resizer wx-list-resizer" title="${tHtml("拖拽缩放账号列表宽度（双击恢复默认，拖至最左收起）")}"></div>
@@ -17865,7 +17887,10 @@ function renderLiteMobileHome(state: ManagerSnapshot): string {
           </label>`
         : ""
     }
-    <div class="mobile-im-scroll lm-scroll" data-lite-tab-body="${liteTab}">${body}</div>
+    <div class="mobile-im-scroll lm-scroll" data-lite-tab-body="${liteTab}">
+      ${members || q ? "" : renderStartupChecks(state)}
+      ${body}
+    </div>
     ${renderLiteTabbar()}
   `;
 }
@@ -34317,6 +34342,9 @@ function renderFatalBootstrapError(error: unknown): void {
   (window as unknown as { __maamAppMounted?: boolean }).__maamAppMounted = true;
   const root = document.getElementById("app");
   const errText = String(error);
+  const guidance = errText.includes("[accounts.db/settings]")
+    ? t("accounts.db 里的应用配置缺失或格式有误。已停止写入。请先退出一桌，备份数据文件夹，再用正常的备份恢复。没有备份时，请保留原文件，到 GitHub 的 Issues 求助。")
+    : t("为防止数据被覆盖，应用已停止写入并保留原有 accounts.db / accounts.json.bak 文件。请确认没有其他进程占用或检查磁盘权限后重试。");
   logClientDiagnostic("ERROR", "bootstrap", errText);
   if (!root) return;
   root.innerHTML = `
@@ -34324,7 +34352,7 @@ function renderFatalBootstrapError(error: unknown): void {
       <div style="max-width:520px;width:100%;background:var(--wx-panel-bg,#fff);border:1px solid var(--wx-border,rgba(0,0,0,0.12));border-radius:14px;padding:22px 24px;box-shadow:0 12px 32px rgba(0,0,0,0.08);">
         <div style="font-size:16px;font-weight:700;margin-bottom:8px;">${tHtml("本地账号数据加载失败")}</div>
         <div style="font-size:12.5px;color:var(--wx-text-sub,#666);line-height:1.55;margin-bottom:12px;">
-          ${tHtml("为防止数据被覆盖，应用已停止写入并保留原有 accounts.db / accounts.json.bak 文件。请确认没有其他进程占用或检查磁盘权限后重试。")}
+          ${escapeHtml(guidance)}
         </div>
         <pre style="margin:0 0 14px;padding:10px 12px;border-radius:8px;background:rgba(220,38,38,0.08);color:#b91c1c;font-size:12px;white-space:pre-wrap;word-break:break-word;">${escapeHtml(errText)}</pre>
         <div style="display:flex;gap:8px;justify-content:flex-end;">
