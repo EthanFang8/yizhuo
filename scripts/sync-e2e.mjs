@@ -150,7 +150,7 @@ try {
   await ui.click("#modal-cancel-btn");
 
   // 3. 手机上聊的，电脑马上有，而且电脑不会拿去再问一遍
-  await ui.invoke("select_group_chat", { groupId });
+  await ui.click(`[data-select-group-id="${groupId}"]`);
   await until(() => has(ui, INPUT), "回到群里");
   const before = asked;
   await phone.live([{ groupId, name: "手机上的号" }]);
