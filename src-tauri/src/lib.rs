@@ -4807,6 +4807,14 @@ pub fn run() {
         }
         extensions::on_app_exit();
         singbox_sidecar::shutdown_all();
+        // 安卓收走窗口后框架会走正常退出，收尾时别的线程还在用锁，系统就当成闪退。该存的都存了，直接结束
+        #[cfg(target_os = "android")]
+        {
+          extern "C" {
+            fn _exit(code: i32) -> !;
+          }
+          unsafe { _exit(0) }
+        }
       }
       #[cfg(target_os = "macos")]
       if let tauri::RunEvent::Reopen {

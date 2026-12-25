@@ -62,7 +62,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $rel = gh api "repos/$env:GITHUB_REPOSITORY/releases" | ConvertFrom-Json | Where-Object { $_.assets.name -like "*-setup.exe" -and $_.tag_name -ne $env:GITHUB_REF_NAME } | Select-Object -First 1
+          # 刚发完版时 main 和公开版同号，那就跟再上一版比
+          $now = (Get-Content package.json | ConvertFrom-Json).version
+          $rel = gh api "repos/$env:GITHUB_REPOSITORY/releases" | ConvertFrom-Json | Where-Object { $_.assets.name -like "*-setup.exe" -and $_.tag_name -ne $env:GITHUB_REF_NAME -and $_.tag_name -ne "v$now" } | Select-Object -First 1
           if (-not $rel) { Write-Output "::notice title=upgrade::no earlier release"; exit 0 }
           gh release download $rel.tag_name --pattern "*-setup.exe" --dir old
           $old = Get-ChildItem old/*-setup.exe | Select-Object -First 1

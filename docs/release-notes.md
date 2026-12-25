@@ -6,6 +6,8 @@
 - 登录一起带过去：Muse、小豆、ChatGPT 的号不用在手机上一个个重新登录。只在这个 WiFi 里加密传给那台手机，不上网，也不放进中转。带了哪些号会列出来，不想带就去掉那个勾。
 - 连上以后，电脑开着一桌、手机连着家里的 WiFi 就自动同步，在外面发的回家后补上。
 - 在外面也要同步的，照旧用自己的中转，在「连手机」窗口的「不在同一个 WiFi 也要同步」里。走中转只同步聊天，不带登录。
+- 刚装好时，聊天列表会写明下一步做什么：还没加号、号没登录、快捷键被占用，都直接告诉你去哪里弄。
+- 安卓：换壁纸颜色之类的情况下，系统会把一桌的窗口重开，以前这时按返回会闪退，修好了。
 
 Claude 和 Grok 只能在电脑上用，手机上看得到它们说的话。个别号可能会要你在手机上再登录一次，ChatGPT 过几天也会，在手机上登录就好。电脑弹窗问要不要允许一桌联网、手机问要不要允许访问本地网络，都点「允许」。
 
@@ -17,6 +19,8 @@ Link your phone with one scan. No relay needed.
 - Sign-ins come along: no need to sign in to Muse, Xiaodou and ChatGPT one by one on the phone. They are sent encrypted over this Wi-Fi only, never over the internet and never to a relay. You see which accounts moved, and you can untick the box to leave them out.
 - Once linked, chats sync by themselves while Yizhuo is open on the computer and the phone is on your home Wi-Fi. What you send while out catches up when you're back.
 - To sync away from home, use your own relay as before, under "Sync away from this Wi-Fi too" in the "Link phone" window. A relay carries chats only, never sign-ins.
+- First-run hints: the chat list now tells you what to do next when there are no accounts, nobody is signed in, or a shortcut is taken.
+- Android: pressing Back no longer crashes the app after the system rebuilds its window, for example when the wallpaper colors change.
 
 Claude and Grok only work on the computer, but you can read what they said on the phone. An account may ask you to sign in once more on the phone, and ChatGPT will after a few days. If the computer asks to allow Yizhuo on the network, or the phone asks for local network access, choose "Allow".
 

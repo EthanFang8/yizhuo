@@ -1,15 +1,17 @@
 # 一桌的中转
 
-想让电脑和手机上的聊天同步，要有一个小地方替你存消息：你在外面用手机时，电脑可能关着。这个小地方就叫中转，放在你自己的 Cloudflare 上，免费额度够一个人用。
+**电脑和手机连着同一个 WiFi，就不用看这一页**：电脑上点「连手机」，手机扫一下就同步了，登录也能一起带过去。
+
+在外面也想随时同步，才要搭中转：你用手机时电脑可能关着，得有一个小地方替你存消息。它放在你自己的 Cloudflare 上，免费额度够一个人用。
 
 - **只给你自己用**：第一台连上的设备把它占下来，别人拿到地址也进不去。一桌里没有内置任何人的地址，每个人用自己的。
 - **它看不到内容**：聊天和文件在你的设备上先加密再放上去，钥匙只在二维码里，不经过中转。
-- **登录信息不放上去**：账号、Cookie、代理设置都不同步，每台设备上的号还是各自登录。
-- **不搭也能用一桌**，只是两边不同步。
+- **登录信息不放上去**：账号、Cookie、代理设置都不经过中转。想把登录带到手机，要在同一个 WiFi 里扫码。
+- **不搭也能用一桌**，只是要等两台回到同一个 WiFi 才同步。
 
 ## 搭一个，照着点就行
 
-先把电脑和手机上的一桌都更新到 0.1.13 或更新。再要有一个 GitHub 账号和一个 [Cloudflare](https://dash.cloudflare.com/sign-up) 账号，都是免费的。
+先把电脑和手机上的一桌都更新到 0.1.14 或更新。再要有一个 GitHub 账号和一个 [Cloudflare](https://dash.cloudflare.com/sign-up) 账号，都是免费的。
 
 1. 登录 GitHub，打开 [EthanFang8/yizhuo](https://github.com/EthanFang8/yizhuo)，点右上角的「Fork」，再点「Create fork」。你的账号下会多一份 `yizhuo`。这一步不能省，Cloudflare 只能连你自己管得了的仓库。
 2. 登录 [Cloudflare](https://dash.cloudflare.com)，点左边的「Workers & Pages」，再点「Create application」，选「GitHub」。第一次用要连 GitHub：只勾选刚才那份 `yizhuo`，不用给全部仓库。
@@ -20,8 +22,13 @@
    - Deploy command：`npx wrangler deploy`
 4. 点「Save and Deploy」，等几分钟，看到成功就行。
 5. 找网址：点「Workers & Pages」→「yizhuo-relay」→「Settings」→「Domains & Routes」，`workers.dev` 那一行就是，像 `yizhuo-relay.你的名字.workers.dev`。复制下来，用浏览器打开，看到 `{"yizhuoRelay":1,"taken":false}` 就是搭好了。刚搭好时可能要等一两分钟才打得开。
-6. 打开电脑上的一桌，点左下角的「连手机」，把网址贴进去，点「开始」，会出来一个二维码。这时中转就归你了，手机可以晚点再连。
-7. 手机上的一桌点右上角加号，选「连电脑」，扫这个码。扫不了就在电脑上点「复制连接码」发给自己，贴到手机的「扫不了？贴连接码」里。两边都显示「两边都有了，新消息自动同步」就连好了。
+6. 打开电脑上的一桌，点左下角的「连手机」，再点开下面的「不在同一个 WiFi 也要同步」，把网址贴进去，点「开始」。这时中转就归你了，手机可以晚点再连。
+7. 手机上的一桌点右上角加号，选「连电脑」，扫电脑上的码：
+   - 手机就在旁边、连着同一个 WiFi：扫「连手机」窗口里的那个码，电脑上核对设备名字和四位数，点「连接」。登录会一起带过去。
+   - 手机不在同一个 WiFi：在电脑上点开「要连的设备不在同一个 WiFi」，扫那里的码。这个码只带聊天，不带登录。
+   - 扫不了：在电脑上点「复制连接码」发给自己，贴到手机的「扫不了？贴连接码」里。
+
+两边都显示「两边都有了，新消息自动同步」就连好了。原来已经用同一个 WiFi 连过的，换成中转以后手机要再扫一次。
 
 搭好后尽快连上，先连的人占下它。
 
@@ -54,13 +61,13 @@ node server.mjs 8787 relay.db
 
 ## English
 
-To sync chats between your computer and phone, Yizhuo needs a small relay that holds messages while the other device is off. It runs on your own Cloudflare account, and the free plan is enough for one person. The first device to connect owns it and nobody else can use it. Everything is encrypted on your device first, so the relay can't read it. Sign-ins are never uploaded.
+If your computer and phone share a Wi-Fi network, you don't need this page: choose "Link phone" on the computer and scan the code. To sync away from home too, Yizhuo needs a small relay that holds messages while the other device is off. It runs on your own Cloudflare account, and the free plan is enough for one person. The first device to connect owns it and nobody else can use it. Everything is encrypted on your device first, so the relay can't read it. Sign-ins are never uploaded.
 
 1. You need free GitHub and Cloudflare accounts. Open [EthanFang8/yizhuo](https://github.com/EthanFang8/yizhuo) on GitHub and choose Fork, then Create fork.
 2. In Cloudflare, go to Workers & Pages, choose Create application, then GitHub. Give it access to your `yizhuo` fork only.
 3. Pick `yizhuo` and fill in: name `yizhuo-relay` (it must match exactly), root directory `relay`, build command empty, deploy command `npx wrangler deploy`. Choose Save and Deploy.
 4. Find the address under Workers & Pages, yizhuo-relay, Settings, Domains & Routes. It looks like `yizhuo-relay.your-name.workers.dev`. Opening it should show `{"yizhuoRelay":1,"taken":false}`.
-5. In Yizhuo on your computer, choose "Link phone" at the bottom left, paste the address and press Start. The relay is now yours. On your phone, tap +, choose "Link computer" and scan the QR code.
+5. In Yizhuo on your computer, choose "Link phone" at the bottom left, open "Sync away from this Wi-Fi too", paste the address and press Start. The relay is now yours. On your phone, tap +, choose "Link computer" and scan the code in that window. If the phone is on another network, open "The other device isn't on this Wi-Fi" and scan the code there. That one carries chats only, not sign-ins.
 
 If Cloudflare says it can't fetch the repository contents, or `yizhuo` isn't in the list, it probably has no access to your fork. On GitHub, open Settings, Applications, Cloudflare, Configure and add `yizhuo` only. After reconnecting, check every field in step 3 again, because they may have been reset.
 

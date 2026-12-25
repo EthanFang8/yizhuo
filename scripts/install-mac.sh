@@ -8,7 +8,7 @@ install_yizhuo() {
   fi
   local destination=/Applications
   if [[ -e "$destination/一桌.app" || -e "$HOME/Applications/一桌.app" ]]; then
-    echo '应用程序里已有一桌。请打开它，点右上角的更新按钮查看新版。'
+    echo '应用程序里已有一桌。请打开它，点左边窄栏下面的更新按钮看有没有新版。'
     return
   fi
   if [[ ! -w "$destination" ]]; then

@@ -47,6 +47,7 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSArray
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+import java.lang.ref.WeakReference
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
@@ -219,25 +220,69 @@ class DownloadApkArgs {
     var userAgent: String = ""
 }
 
-@TauriPlugin
-class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
-    init {
-        AccountSessionLanguage.init(activity)
-    }
-
+/** 主窗口：返回键和网页进程没了的处理都跟着窗口走，窗口重建一次就重新装一次。 */
+object MainWindow {
     @Volatile
-    private var lastDownloadedUrl: String? = null
-
-    @Volatile
-    private var lastDownloadedPath: String? = null
-
-    @Volatile
+    private var host: WeakReference<Activity>? = null
     private var lastBackPressMs: Long = 0L
 
-    @Volatile
-    private var backCallbackInstalled: Boolean = false
+    val current: Activity?
+        get() = host?.get()?.takeUnless { it.isFinishing || it.isDestroyed }
 
-    private val localNetPermSeq = AtomicInteger(0)
+    /** 重建出来的窗口由 MainActivity 来报。第一次由插件自己装，早了会被框架自带的返回键盖住。 */
+    fun reattach(activity: Activity, webView: WebView) {
+        if (host != null) attach(activity, webView)
+    }
+
+    internal fun attach(activity: Activity, webView: WebView) {
+        val compActivity = activity as? ComponentActivity ?: return
+        if (host?.get() === activity) return
+        host = WeakReference(activity)
+        lastBackPressMs = 0L
+        activity.runOnUiThread {
+            if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                runCatching {
+                    webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+                }
+            }
+            runCatching {
+                val existing = WebViewCompat.getWebViewClient(webView)
+                if (existing !is CrashSafeWebViewClient) {
+                    webView.webViewClient = CrashSafeWebViewClient(existing, activity)
+                }
+            }
+            runCatching {
+                compActivity.onBackPressedDispatcher.addCallback(
+                    compActivity,
+                    object : OnBackPressedCallback(true) {
+                        override fun handleOnBackPressed() {
+                            runCatching {
+                                webView.evaluateJavascript(
+                                    "(function(){ try { return typeof window.__maamHandleAndroidBack === 'function' ? Boolean(window.__maamHandleAndroidBack()) : false; } catch (_) { return false; } })()"
+                                ) { result ->
+                                    if (result != "true") {
+                                        val now = SystemClock.elapsedRealtime()
+                                        if (lastBackPressMs > 0L && now - lastBackPressMs <= 2000L) {
+                                            lastBackPressMs = 0L
+                                            activity.moveTaskToBack(true)
+                                        } else {
+                                            lastBackPressMs = now
+                                            Toast.makeText(
+                                                activity,
+                                                AccountSessionLanguage.text("再按一次返回退出应用", "Press back again to exit"),
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                )
+            }
+        }
+    }
 
     private class CrashSafeWebViewClient(
         private val delegate: WebViewClient,
@@ -362,54 +407,29 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
             return true
         }
     }
+}
+
+@TauriPlugin
+class AccountSessionPlugin(private val firstActivity: Activity) : Plugin(firstActivity) {
+    // 系统会把主窗口拆掉重建（换壁纸颜色、网页进程没了），插件只建一次，所以每次都问现在是哪个窗口
+    private val activity: Activity
+        get() = MainWindow.current ?: firstActivity
+
+    init {
+        AccountSessionLanguage.init(firstActivity)
+    }
+
+    @Volatile
+    private var lastDownloadedUrl: String? = null
+
+    @Volatile
+    private var lastDownloadedPath: String? = null
+
+    private val localNetPermSeq = AtomicInteger(0)
 
     override fun load(webView: WebView) {
-        if (backCallbackInstalled) return
-        val compActivity = activity as? ComponentActivity ?: return
-        backCallbackInstalled = true
-        activity.runOnUiThread {
-            if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                runCatching {
-                    webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
-                }
-            }
-            runCatching {
-                val existing = WebViewCompat.getWebViewClient(webView)
-                if (existing !is CrashSafeWebViewClient) {
-                    webView.webViewClient = CrashSafeWebViewClient(existing, activity)
-                }
-            }
-            runCatching {
-                compActivity.onBackPressedDispatcher.addCallback(
-                    compActivity,
-                    object : OnBackPressedCallback(true) {
-                        override fun handleOnBackPressed() {
-                            runCatching {
-                                webView.evaluateJavascript(
-                                    "(function(){ try { return typeof window.__maamHandleAndroidBack === 'function' ? Boolean(window.__maamHandleAndroidBack()) : false; } catch (_) { return false; } })()"
-                                ) { result ->
-                                    if (result != "true") {
-                                        val now = SystemClock.elapsedRealtime()
-                                        if (lastBackPressMs > 0L && now - lastBackPressMs <= 2000L) {
-                                            lastBackPressMs = 0L
-                                            activity.moveTaskToBack(true)
-                                        } else {
-                                            lastBackPressMs = now
-                                            Toast.makeText(
-                                                activity,
-                                                AccountSessionLanguage.text("再按一次返回退出应用", "Press back again to exit"),
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                )
-            }
-        }
+        // 刚打开就被重建过的话，网页已经在新窗口里了
+        MainWindow.attach(webView.context as? Activity ?: firstActivity, webView)
     }
 
     @Command

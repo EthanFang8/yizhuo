@@ -38,6 +38,7 @@ import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import com.ldjx.accountmanager.MainWindow
 
 class MainActivity : TauriActivity() {
   @Volatile private var topDp = 0f
@@ -66,6 +67,15 @@ class MainActivity : TauriActivity() {
     super.onWebViewCreate(webView)
     page = webView
     webView.addJavascriptInterface(Insets(), "YizhuoInsets")
+    // 系统把窗口拆掉重建时，返回键要在新窗口上重新装。等框架把这个网页配好了再装
+    webView.post { if (!isDestroyed) MainWindow.reattach(this, webView) }
+  }
+
+  // 旧窗口的网页不关，会在后台一直跑
+  override fun onDestroy() {
+    super.onDestroy()
+    page?.destroy()
+    page = null
   }
 
   override fun onConfigurationChanged(newConfig: Configuration) {

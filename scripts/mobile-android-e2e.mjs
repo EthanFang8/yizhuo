@@ -187,6 +187,7 @@ try {
   if (!(await js("document.querySelector('.lite-sync-card')?.innerText")).includes("去登录")) fail("假登录应该被认出来，提示去登录");
   if (home.seen.thanks?.accounts?.length !== 1) fail("电脑不知道带过去了几个号");
   if (Buffer.concat(home.seen.wire).includes("FAKE-LOGIN")) fail("路上看得到登录");
+  if (sh("logcat -d | grep -c FAKE-LOGIN") !== "0") fail("手机的系统日志里有登录");
   await click("#modal-cancel-btn");
   await wait("家里的群到了手机", async () => (await text()).includes("家里的群"));
   await click("#mobile-quick-menu-btn"); await click('.mobile-quick-menu [data-lite-do="sync-open"]');
@@ -282,6 +283,42 @@ try {
   crashes("改字体大小");
   sh("settings put system font_scale 1.0; wm density reset"); await sleep(3000);
   shot("e2-font-back");
+  // 系统把窗口拆掉重建以后（换壁纸颜色、网页进程没了），返回键还要管用。以前第一次按返回就闪退
+  sh("logcat -c");
+  const raw = (method) => ws.send(JSON.stringify({ id: ++id, method, params: {} }));
+  for (const [what, rebuild] of [
+    ["换壁纸颜色", () => sh(`settings put secure theme_customization_overlay_packages '{"android.theme.customization.system_palette":"FF5722","android.theme.customization.accent_color":"FF5722","android.theme.customization.color_source":"preset","_applied_timestamp":${Date.now()}}'`)],
+    ["网页进程没了", () => raw("Page.crash")],
+    ["网页进程又没了", () => raw("Page.crash")],
+  ]) {
+    await connect(isApp);
+    const before = pid();
+    await js("window.__sameWindow = 1");
+    rebuild();
+    await sleep(12000);
+    if (!pid()) { fail(`${what}以后，软件退出了`); start(); await sleep(15000); continue; }
+    const open = await fetch("http://127.0.0.1:9444/json").then((r) => r.json()).then((l) => l.filter((x) => isApp(x.url)).length).catch(() => 0);
+    await connect(isApp);
+    const rebuilt = !(await js("window.__sameWindow"));
+    console.log(`::notice title=android window::${what}：窗口重建了 ${rebuilt}，页面 ${open} 个`);
+    if (what !== "换壁纸颜色" && !rebuilt) fail(`${what}，窗口没重建，这一条没测到`);
+    if (open !== 1) fail(`${what}以后有 ${open} 个页面，应该只有一个`);
+    await click("#settings-btn");
+    await back();
+    if (await js("Boolean(document.querySelector('.modal-card'))")) fail(`${what}以后，按返回没关掉设置`);
+    await back();
+    if (pid() !== before) fail(`${what}以后按返回，软件退出了`);
+    if (!/MainActivity/.test(sh("dumpsys activity activities | grep -m1 topResumedActivity"))) fail(`${what}以后按一次返回就离开了一桌`);
+    crashes(what);
+  }
+  shot("e3-rebuilt");
+  // 开发者选项里「不保留活动」：离开时窗口被收走，不能算闪退，回来还能用
+  sh("settings put global always_finish_activities 1; logcat -c");
+  sh("input keyevent 3"); await sleep(6000);
+  crashes("窗口被系统收走");
+  start(); await sleep(15000); await connect(isApp);
+  if (!(await js("document.querySelectorAll('.lm-member').length"))) fail("窗口被系统收走再回来，成员没了");
+  sh("settings put global always_finish_activities 0");
 } catch (e) {
   fail(String(e?.message ?? e));
   shot("z-error");

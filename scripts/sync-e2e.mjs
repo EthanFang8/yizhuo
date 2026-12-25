@@ -1,7 +1,7 @@
 // 在装好的软件里真试电脑和手机同步：真的一桌连本机起的中转，另一头是按同样办法收发的「手机」。
 // 不登录任何账号，不耗额度，也不碰谁的 Cloudflare。用法：node scripts/sync-e2e.mjs <yizhuo.exe>
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -118,6 +118,12 @@ try {
   console.log("电脑上替手机存的", saved.length, "字节");
   check(!saved.includes("FAKE-LOGIN") && !saved.includes(Buffer.from("明天出门").toString("latin1")), "替手机存的都是密文，更没有登录");
 
+  const logs = () => readdirSync(appDir, { recursive: true }).map(String).filter((f) => /\.log(\.\d+)?$/.test(f) && !/leveldb|Local Storage|IndexedDB|EBWebView/i.test(f));
+  const inLogs = (what) => logs().filter((f) => { try { return readFileSync(join(appDir, f)).includes(what); } catch { return false; } });
+  console.log("日志", q(logs()));
+  check(logs().some((f) => f.includes("diagnostics.log")), "找得到日志");
+  check(inLogs("FAKE-LOGIN").length === 0, "带过去的登录没写进日志");
+
   // 换成自己的中转：原来的手机知道断开了
   await ui.click('.lite-rail [data-lite-do="sync-open"]');
   await until(() => has(ui, '[data-lite-more="sync-relay"]'), "换成中转的入口");
@@ -143,6 +149,7 @@ try {
   await ui.shot("sync-3-linked");
   const sent = JSON.stringify(await phone.pull());
   check(!sent.includes("sk-do-not-leak") && !sent.includes(`127.0.0.1:${API}`), "密钥和接口地址没有传出去");
+  check(sent.length > 100 && !sent.includes("FAKE-LOGIN") && !sent.includes("yizhuo_e2e"), "解开中转上的东西看，里面没有登录");
   const stored = readFileSync(db).toString("latin1") + readFileSync(`${db}-wal`, { flag: "a+" }).toString("latin1");
   check(!["出门清单", "明天出门", "小助手"].some((x) => stored.includes(Buffer.from(x).toString("latin1"))), "中转存的都是密文，搜不到群名和聊天");
   const stranger = new SyncPeer(`http://127.0.0.1:${RELAY}`);
