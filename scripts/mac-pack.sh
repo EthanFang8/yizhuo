@@ -11,8 +11,11 @@ stage=$(mktemp -d)
 ditto "$app" "$stage/一桌.app"
 ln -s /Applications "$stage/Applications"
 cp "$(dirname "$0")/../docs/mac-first-open.txt" "$stage/第一次打开看这里.txt"
+# 系统自己估的大小有时差一点点，会报「No space left on device」，所以留出余量。压缩后不占地方
+mb=$(( $(du -sk "$stage" | cut -f1) / 1024 + 80 ))
+df -h "$out" "$stage"
 for n in 1 2 3 4 5; do
-  if hdiutil create -volname "一桌" -srcfolder "$stage" -ov -format UDZO "$out/yizhuo_${version}_mac.dmg"; then
+  if hdiutil create -volname "一桌" -srcfolder "$stage" -size "${mb}m" -ov -format UDZO "$out/yizhuo_${version}_mac.dmg"; then
     rm -rf "$stage"; exit 0
   fi
   sleep 5
