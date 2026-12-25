@@ -162,6 +162,11 @@ impl SessionManager {
     }
   }
 
+  async fn not_moving(&self) -> Result<(), String> {
+    let moving = self.inner.lock().await.chat_sync.pair.as_ref().is_some_and(|p| p.state == "moving");
+    if moving { Err("正在搬聊天和登录，等它完成再连别的设备".to_string()) } else { Ok(()) }
+  }
+
   fn arm_pair(&self) -> oneshot::Receiver<()> {
     let (stop, stopped) = oneshot::channel();
     // 换掉旧的，旧的那次自己就停了
@@ -175,6 +180,7 @@ impl SessionManager {
     if cfg!(mobile) {
       return Err("请在电脑上点「连手机」，再用这台手机扫".to_string());
     }
+    self.not_moving().await?;
     let ip = self.pair_ip().ok_or("这台电脑还没连上网络。先连 WiFi 或插网线，再点「连手机」")?;
     let stopped = self.arm_pair();
     let (ticket, seen) = self.chat_sync.host.offer(ip)?;
@@ -190,11 +196,13 @@ impl SessionManager {
         mgr.pair_as_host(app.as_ref(), channel, ip, with_logins).await.unwrap_or_else(|why| PairView::failed(true, why))
       };
       tokio::select! {
+        // 换了新的二维码时两边会同时到，先认「停」，不然会把新的那张也撤掉
+        biased;
+        _ = stopped => {}
         view = work => {
           mgr.chat_sync.host.drop_offer();
           mgr.say_pair(app.as_ref(), Some(view)).await;
         }
-        _ = stopped => {}
       }
     });
     Ok(PairOffer { code, svg, secs: OFFER_SECS })
@@ -353,6 +361,7 @@ impl SessionManager {
   /// 手机：扫到了电脑上的码
   pub(super) async fn chat_pair_join(self: &Arc<Self>, app: Option<AppHandle>, code: &str) -> Result<ManagerSnapshot, String> {
     let ticket = Ticket::parse(code)?;
+    self.not_moving().await?;
     #[cfg(mobile)]
     if let Some(app) = app.as_ref() {
       if !platform::mobile::ensure_local_network_permission(app).await? {
@@ -364,11 +373,12 @@ impl SessionManager {
     let mgr = Arc::clone(self);
     tauri::async_runtime::spawn(async move {
       tokio::select! {
+        biased;
+        _ = stopped => {}
         done = mgr.pair_as_guest(&app, ticket) => {
           let view = done.unwrap_or_else(|why| PairView::failed(false, why));
           mgr.say_pair(app.as_ref(), Some(view)).await;
         }
-        _ = stopped => {}
       }
     });
     Ok(self.get_snapshot().await)
@@ -599,8 +609,14 @@ mod tests {
     *pc.chat_sync.pairing.fake.lock().unwrap() =
       vec![login(1, "小缪", Some("a@example.com")), login(2, "阿二", Some("b@example.com")), login(3, "老三", None)];
 
+    // 连着换几张，只有最后一张有用，而且一直等着
+    for _ in 0..20 {
+      pc.chat_pair_open(None, true).await.unwrap();
+    }
     let offer = pc.chat_pair_open(None, true).await.unwrap();
     assert!(offer.svg.contains("<svg"));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(pair(&pc).await.state, "waiting");
     phone.chat_sync_join(None, &offer.code).await.unwrap();
     let asking = until(&pc, "asking").await;
     assert_eq!(asking.digits, until(&phone, "asking").await.digits);

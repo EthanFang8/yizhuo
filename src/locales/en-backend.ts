@@ -340,4 +340,5 @@ export const backendEnglish: Readonly<Record<string, string>> = {
   "和电脑的连接断了，请在电脑上换一张新的二维码再扫": "The connection to the computer dropped. Get a new QR code there and scan again",
   "连不上电脑。看看手机和电脑是不是同一个 WiFi、二维码有没有过期；电脑弹窗问要不要允许一桌联网时，点「允许」": "Can't reach the computer. Check that both are on the same Wi-Fi and the QR code hasn't expired. If the computer asks whether to allow Yizhuo on the network, click “Allow”",
   "电脑给的内容读不懂，请把两边都更新到最新版": "Couldn't read what the computer sent. Update Yizhuo on both devices",
+  "正在搬聊天和登录，等它完成再连别的设备": "Moving chats and sign-ins. Wait for it to finish before connecting another device",
 };

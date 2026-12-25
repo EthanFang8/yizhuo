@@ -2574,7 +2574,7 @@ export const english = {
   "手机连上同一个 WiFi，打开一桌，点右上角加号里的「连电脑」，扫这个码": "Put your phone on the same Wi-Fi, open Yizhuo, tap + at the top right, choose “Connect computer”, and scan this",
   "只能用一次，3 分钟过期。扫了以后还要你在这里点「连接」。": "Works once and expires in 3 minutes. After scanning, you still have to click “Connect” here.",
   "登录也带过去（{0} 个号）": "Bring sign-ins too ({0} accounts)",
-  "Muse、小豆、ChatGPT 不用在手机上再登录。只在这个 WiFi 里加密传一次，不上网。": "No need to sign in to Muse, Xiaodou or ChatGPT again on the phone. Sent once, encrypted, over this Wi-Fi only, never over the internet.",
+  "Muse、小豆、ChatGPT 不用再一个个登录，个别号可能还会要你在手机上登一次。只在这个 WiFi 里加密传，不上网。": "No need to sign in to Muse, Xiaodou and ChatGPT one by one, though an account or two may still ask you to on the phone. Sent encrypted over this Wi-Fi only, never over the internet.",
   "群聊和私聊会带过去，以后在同一个 WiFi 里自动同步。Claude、Grok 只能在电脑上用，手机上看得到它们说的话。": "Group and direct chats come along, then sync by themselves on the same Wi-Fi. Claude and Grok only work on the computer, but you can read what they said on the phone.",
   "电脑弹窗问要不要允许一桌联网时，点「允许」。": "If Windows asks whether to allow Yizhuo on the network, click “Allow”.",
   "同一个 WiFi 以外也要同步，需要一个中转：你自己的一个小网址，电脑关着时替你存消息。内容先加密再放上去，它看不到；登录信息不会放上去。": "To sync away from this Wi-Fi you need a relay: a small web address of your own that holds messages while the computer is off. Everything is encrypted first, so it can't read them, and sign-ins are never put there.",
