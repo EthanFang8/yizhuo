@@ -174,7 +174,9 @@ try {
   await ui.shot("4-bad-checksum");
   await sleep(3000);
   check(pids().join() === pidBefore, "校验不对时没有安装，一桌照常开着");
-  check(!existsSync(updatesDir) || readdirSync(updatesDir).length === 0, "校验不对的文件已经删掉");
+  // 上一次更新用过的安装包会留到下次更新，不算
+  const left = existsSync(updatesDir) ? readdirSync(updatesDir) : [];
+  check(!left.some((name) => name.includes(manifest.version)), `校验不对的文件已经删掉（文件夹里：${left.join() || "空"}）`);
 
   // 3. 正常更新
   mode = "good";

@@ -1,5 +1,5 @@
 use super::*;
-use crate::turn_failure::{classify, reply_says_quota_out, FailKind};
+use crate::turn_failure::{asks_for_video, classify, reply_says_quota_out, says_video_limit, talks_about_limits, FailKind};
 
 /// 一桌：群里某个号额度用完，换群里同类、还有额度、这一轮没在答的号接着答。
 ///
@@ -7,6 +7,8 @@ use crate::turn_failure::{classify, reply_says_quota_out, FailKind};
 /// 被平台限制的号不在这里换：那是平台的决定，只标出来。
 const QUOTA_OUT_MS: u64 = 30 * 60_000;
 const HANDOVER_CHARS: usize = 6_000;
+/// 做视频的上限是按周算的，平台没说哪天恢复：一天再试一次，被退回来不耗额度
+const VIDEO_OUT_MS: u64 = 24 * 3_600_000;
 
 impl SessionManager {
   pub(super) fn quota_out_locked(locked: &InnerState, key: &AccountKey) -> bool {
@@ -32,6 +34,36 @@ impl SessionManager {
     self.inner.lock().await.quota_out_until_ms.insert(base_account_key(key), now_ms() + QUOTA_OUT_MS);
   }
 
+  /// 这个号做视频到上限了没有。用量接口看不出这个，只认它自己说过的
+  pub(super) fn video_out_locked(locked: &InnerState, key: &AccountKey) -> bool {
+    let base = base_account_key(key);
+    locked.store.settings.video_out.iter().any(|v| v.account == base && v.until_ms > now_ms())
+  }
+
+  /// 记下（或清掉）做视频到上限，跟设置一起存，重开软件也记得
+  pub(super) fn set_video_out_locked(locked: &mut InnerState, key: &AccountKey, out: bool) {
+    let (base, now) = (base_account_key(key), now_ms());
+    let list = &mut locked.store.settings.video_out;
+    list.retain(|v| v.account != base && v.until_ms > now);
+    if out {
+      list.push(crate::storage::VideoOut { account: base, until_ms: now + VIDEO_OUT_MS });
+    }
+  }
+
+  pub(super) async fn note_video_out(&self, app: &AppHandle, key: &AccountKey, out: bool) {
+    let snap = {
+      let mut locked = self.inner.lock().await;
+      if !out && !locked.store.settings.video_out.iter().any(|v| v.account == base_account_key(key)) {
+        return;
+      }
+      Self::set_video_out_locked(&mut locked, key, out);
+      locked.persist_or_notify(MessageWrites::Unchanged);
+      self.mark_store_dirty();
+      Self::snapshot_from_locked(&locked)
+    };
+    self.emit_snapshot(app, &snap);
+  }
+
   /// 能接手的号，剩得最多的排前面
   pub(super) fn pick_stand_in_locked(
     locked: &InnerState,
@@ -45,6 +77,9 @@ impl SessionManager {
     }
     let g_idx = locked.store.group_chats.iter().position(|g| g.id == group_id)?;
     let messages = &locked.store.group_chats[g_idx].messages;
+    let for_video = messages.iter().find(|m| m.id == msg_id).and_then(|m| m.task.as_deref()).is_some_and(|t| {
+      t.fail_kind == Some(FailKind::VideoQuota) || asks_for_video(&t.prompt)
+    });
     // 这一轮已经在答的，再答一遍没有意义
     let answering: HashSet<AccountKey> = messages
       .iter()
@@ -62,6 +97,7 @@ impl SessionManager {
           && !answering.contains(&base)
           && !locked.link_issues.contains_key(&base)
           && !Self::quota_out_locked(locked, k)
+          && !(for_video && Self::video_out_locked(locked, k))
       })
       .filter_map(|(k, alias)| {
         let acc = Self::find_group_member_account_locked(locked, &k)?;
@@ -94,7 +130,8 @@ impl SessionManager {
       return false;
     }
     let old = group.messages[at].clone();
-    let has_half = !old.content.trim().is_empty() && !reply_says_quota_out(&old.content) || !old.media.is_empty();
+    let only_says_out = reply_says_quota_out(&old.content) || says_video_limit(&old.content);
+    let has_half = !old.content.trim().is_empty() && !only_says_out || !old.media.is_empty();
     let from_name = old.sender_name.clone();
     let mut handover = None;
     if has_half {
@@ -181,21 +218,23 @@ impl SessionManager {
         locked.persist_or_notify(MessageWrites::All);
         Self::snapshot_from_locked(&locked)
       };
+      // 前一个号还在后台等的东西不要了，免得写到接手的人头上
+      self.cancel_group_muse_watcher(&from.uuid, group_id);
       self.emit_snapshot(app, &snap);
       return Some(next);
     }
     None
   }
 
-  /// 这一次没答成（或只回了一句「额度用完了」），是不是因为额度
+  /// 这一次没答成（或只回了一句「额度用完了」），是不是因为额度，是哪一种
   pub(super) async fn failed_for_quota(
     self: &Arc<Self>,
     app: &AppHandle,
     group_id: &str,
     key: &AccountKey,
     msg_id: &str,
-  ) -> bool {
-    let (status, error, content, no_media, unconfirmed) = {
+  ) -> Option<FailKind> {
+    let (status, error, content, no_media, unconfirmed, in_relay, prompt) = {
       let locked = self.inner.lock().await;
       let Some(m) = locked
         .store
@@ -204,7 +243,7 @@ impl SessionManager {
         .find(|g| g.id == group_id)
         .and_then(|g| g.messages.iter().find(|m| m.id == msg_id))
       else {
-        return false;
+        return None;
       };
       (
         m.status,
@@ -212,17 +251,30 @@ impl SessionManager {
         m.content.clone(),
         m.media.is_empty(),
         m.task.as_deref().is_some_and(|t| t.submission_unconfirmed),
+        m.task.as_deref().is_some_and(|t| t.relay_step.is_some()),
+        m.task.as_deref().map(|t| t.prompt.clone()).unwrap_or_default(),
       )
     };
+    // 做视频到上限另外记：这个号照样能聊天、做图，用量接口说「还有额度」也不能推翻它
+    let video = match status {
+      GroupReplyStatus::Error => classify(&error) == Some(FailKind::VideoQuota),
+      GroupReplyStatus::Done => no_media && says_video_limit(&content) && (in_relay || !talks_about_limits(&prompt)),
+      _ => false,
+    };
+    if video {
+      self.note_video_out(app, key, true).await;
+      self.set_fail_kind(group_id, msg_id, FailKind::VideoQuota).await;
+      return Some(FailKind::VideoQuota);
+    }
     let says_so = match status {
-      GroupReplyStatus::Error if error == "已手动停止接力" => return false,
+      GroupReplyStatus::Error if error == "已手动停止接力" => return None,
       GroupReplyStatus::Error => match classify(&error) {
         Some(FailKind::Quota) => true,
-        Some(_) => return false,
+        Some(_) => return None,
         None => false,
       },
       GroupReplyStatus::Done if no_media && reply_says_quota_out(&content) => true,
-      _ => return false,
+      _ => return None,
     };
     let out = self.check_quota_out(app, key).await;
     // 正常答完的一句话里提到「额度用完」，也许只是在聊这个：查得到用量的，以用量为准
@@ -236,22 +288,26 @@ impl SessionManager {
       self.mark_quota_out(key).await;
     }
     // 没明说、又可能已经问出去的，不能只凭用量就让别人再答一遍
-    let quota = says_so || (out && !unconfirmed);
-    if quota {
-      let mut locked = self.inner.lock().await;
-      if let Some(task) = locked
-        .store
-        .group_chats
-        .iter_mut()
-        .find(|g| g.id == group_id)
-        .and_then(|g| g.messages.iter_mut().find(|m| m.id == msg_id))
-        .and_then(|m| m.task.as_mut())
-      {
-        task.fail_kind = Some(FailKind::Quota);
-      }
-      locked.persist_or_notify(MessageWrites::Only(msg_id));
+    if !(says_so || (out && !unconfirmed)) {
+      return None;
     }
-    quota
+    self.set_fail_kind(group_id, msg_id, FailKind::Quota).await;
+    Some(FailKind::Quota)
+  }
+
+  async fn set_fail_kind(&self, group_id: &str, msg_id: &str, kind: FailKind) {
+    let mut locked = self.inner.lock().await;
+    if let Some(task) = locked
+      .store
+      .group_chats
+      .iter_mut()
+      .find(|g| g.id == group_id)
+      .and_then(|g| g.messages.iter_mut().find(|m| m.id == msg_id))
+      .and_then(|m| m.task.as_mut())
+    {
+      task.fail_kind = Some(kind);
+    }
+    locked.persist_or_notify(MessageWrites::Only(msg_id));
   }
 
   /// 群里的一个人答一次；额度用完了就换同类的号接着答。返回真正答的人
@@ -275,7 +331,11 @@ impl SessionManager {
       let locked = self.inner.lock().await;
       locked.store.settings.quota_stand_in && !key.provider_id.is_external() && Self::quota_out_locked(&locked, &key)
     };
-    if known_out && self.check_quota_out(app, &key).await {
+    let no_video = asks_for_video(raw_user_content) && {
+      let locked = self.inner.lock().await;
+      locked.store.settings.quota_stand_in && Self::video_out_locked(&locked, &key)
+    };
+    if no_video || known_out && self.check_quota_out(app, &key).await {
       if let Some(next) = self.try_hand_over(app, group_id, &key, msg_id, user_msg_id).await {
         key = next;
       }
@@ -295,11 +355,14 @@ impl SessionManager {
       ))
       .await;
       if let Some(text) = &reply {
-        if !reply_says_quota_out(text) {
+        if !reply_says_quota_out(text) && !says_video_limit(text) {
+          if asks_for_video(raw_user_content) && self.made_video(group_id, msg_id).await {
+            self.note_video_out(app, &key, false).await;
+          }
           return Ok((key, reply.unwrap_or_default()));
         }
       }
-      if !self.failed_for_quota(app, group_id, &key, msg_id).await {
+      if self.failed_for_quota(app, group_id, &key, msg_id).await.is_none() {
         return reply.map(|text| (key.clone(), text)).ok_or(key);
       }
       match self.try_hand_over(app, group_id, &key, msg_id, user_msg_id).await {
@@ -308,6 +371,14 @@ impl SessionManager {
       }
     }
     Err(key)
+  }
+
+  async fn made_video(&self, group_id: &str, msg_id: &str) -> bool {
+    let locked = self.inner.lock().await;
+    let group = locked.store.group_chats.iter().find(|g| g.id == group_id);
+    group
+      .and_then(|g| g.messages.iter().find(|m| m.id == msg_id))
+      .is_some_and(|m| m.media.iter().any(|x| x.kind.eq_ignore_ascii_case("video")))
   }
 
   pub async fn set_quota_stand_in(&self, app: &AppHandle, enabled: bool) -> Result<ManagerSnapshot, String> {
@@ -389,6 +460,46 @@ mod tests {
       third.sender = Some(muse(3));
       locked.store.group_chats[0].messages.push(third);
       assert_eq!(pick(&locked), None);
+    }
+    let _ = std::fs::remove_dir_all(dir);
+  }
+
+  #[tokio::test]
+  async fn a_video_limit_only_counts_for_videos_and_survives_a_restart() {
+    let (mgr, dir) = table().await;
+    {
+      let mut locked = mgr.inner.lock().await;
+      SessionManager::set_video_out_locked(&mut locked, &muse(4), true);
+      SessionManager::set_video_out_locked(&mut locked, &muse(4), true);
+      assert_eq!(locked.store.settings.video_out.len(), 1);
+      let pick = |locked: &InnerState| {
+        SessionManager::pick_stand_in_locked(locked, "g", &muse(1), "a", "u").map(|(key, _)| key)
+      };
+      assert_eq!(pick(&locked), Some(muse(4)), "写一段文字，照样找它");
+      let task = |locked: &mut InnerState, prompt: &str, kind| {
+        let task = locked.store.group_chats[0].messages[1].task.as_mut().unwrap();
+        task.prompt = prompt.to_string();
+        task.fail_kind = kind;
+      };
+      task(&mut locked, "生成一段海边日落的视频", None);
+      assert_eq!(pick(&locked), Some(muse(3)), "做视频就跳过它，额度还有也一样");
+      task(&mut locked, "接着来", Some(FailKind::VideoQuota));
+      assert_eq!(pick(&locked), Some(muse(3)));
+      SessionManager::set_video_out_locked(&mut locked, &muse(3), true);
+      assert_eq!(pick(&locked), None, "都到上限就停，不去找没拉进群的");
+      assert!(!SessionManager::quota_out_locked(&locked, &muse(3)), "聊天额度不受影响");
+      locked.persist_metadata().unwrap();
+    }
+    drop(mgr);
+    let again = SessionManager::new(dir.clone());
+    {
+      let mut locked = again.inner.lock().await;
+      assert!(SessionManager::video_out_locked(&locked, &muse(3)) && SessionManager::video_out_locked(&locked, &muse(4)));
+      SessionManager::set_video_out_locked(&mut locked, &muse(3), false);
+      assert!(!SessionManager::video_out_locked(&locked, &muse(3)) && SessionManager::video_out_locked(&locked, &muse(4)));
+      locked.store.settings.video_out[0].until_ms = now_ms() - 1;
+      assert!(!SessionManager::video_out_locked(&locked, &muse(4)), "过了一天就再试一次");
+      assert!(SessionManager::hand_over_locked(&mut locked, "g", "a", "u", (&muse(4), "号04")));
     }
     let _ = std::fs::remove_dir_all(dir);
   }

@@ -216,6 +216,8 @@ jobs:
           (cd out && shasum -a 256 *.ipa && ls -l)
           for f in LICENSE.txt NOTICE.txt; do unzip -l out/*.ipa | grep -q "app/$f"; done
           plutil -p src-tauri/target/iphoneos/Build/*.app/Info.plist
+          # 少了这句说明，一点扫码 iPhone 就会把软件关掉
+          plutil -p src-tauri/target/iphoneos/Build/*.app/Info.plist | grep -q NSCameraUsageDescription
       - uses: actions/upload-artifact@v7
         with:
           name: ios-unsigned
