@@ -53,6 +53,8 @@ adb("uninstall", PKG);
 // 2. 带调试口的包
 sh("logcat -c");
 adb("install", "-r", apk(true));
+// 系统问要不要允许通知的弹窗会盖住后面的截图，先允许
+sh(`pm grant ${PKG} android.permission.POST_NOTIFICATIONS`);
 start();
 await sleep(20000);
 if (!pid()) fail("调试包打不开");
