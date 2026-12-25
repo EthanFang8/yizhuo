@@ -387,6 +387,9 @@ impl SessionManager {
   async fn pair_as_guest(self: &Arc<Self>, app: &Option<AppHandle>, ticket: Ticket) -> Result<PairView, String> {
     let lost = "和电脑的连接断了，请在电脑上换一张新的二维码再扫";
     let mut channel = ticket.open().await.map_err(|_| {
+      if cfg!(target_os = "ios") {
+        return "连不上电脑。看看手机和电脑是不是同一个 WiFi、二维码有没有过期；再到 iPhone 的「设置」里找到一桌，打开「本地网络」".to_string();
+      }
       "连不上电脑。看看手机和电脑是不是同一个 WiFi、二维码有没有过期；电脑弹窗问要不要允许一桌联网时，点「允许」".to_string()
     })?;
     let hello = PairHello {

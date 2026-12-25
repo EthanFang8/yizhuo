@@ -29,6 +29,8 @@ const SHAKE_SECS: u64 = 10;
 const MAX_CALL: usize = 8 * 1024 * 1024;
 /// 二维码多久过期
 pub const OFFER_SECS: u64 = 180;
+/// 扫码以后，给人多久去点系统的弹窗
+const ASK_SECS: u64 = 25;
 const FAREWELL_SECS: u64 = 20;
 /// 尽量固定在这个端口上，换了网络也好找
 const PORT: u16 = 47_813;
@@ -95,6 +97,10 @@ async fn get_raw(io: &mut TcpStream) -> std::io::Result<Vec<u8>> {
 impl Channel {
   async fn knock(addr: SocketAddr, kind: Kind, psk: &[u8; 32], wait: Duration) -> Result<Self, LinkError> {
     let io = tokio::time::timeout(wait, TcpStream::connect(addr)).await.map_err(broken)?.map_err(broken)?;
+    Self::shake(io, kind, psk).await
+  }
+
+  async fn shake(io: TcpStream, kind: Kind, psk: &[u8; 32]) -> Result<Self, LinkError> {
     tokio::time::timeout(Duration::from_secs(SHAKE_SECS), Self::greet(io, kind, psk)).await.map_err(broken)?
   }
 
@@ -199,7 +205,30 @@ impl Ticket {
   }
 
   pub async fn open(&self) -> Result<Channel, LinkError> {
-    Channel::knock(self.addr, Kind::Pair, &self.secret, Duration::from_secs(6)).await
+    let io = reach(Duration::from_secs(ASK_SECS), || TcpStream::connect(self.addr)).await?;
+    Channel::shake(io, Kind::Pair, &self.secret).await
+  }
+}
+
+/// 第一次连，手机或电脑会弹窗问让不让一桌用本地网络。人还没点的时候系统先拒掉，
+/// 所以隔一会儿再试，等他点完。电脑明说不接（码过期、门关了）就不等了
+async fn reach<F, T>(patience: Duration, dial: F) -> Result<TcpStream, LinkError>
+where
+  F: Fn() -> T,
+  T: std::future::Future<Output = std::io::Result<TcpStream>>,
+{
+  let until = Instant::now() + patience;
+  loop {
+    let why = match tokio::time::timeout(Duration::from_secs(6), dial()).await {
+      Ok(Ok(io)) => return Ok(io),
+      Ok(Err(e)) if e.kind() == std::io::ErrorKind::ConnectionRefused => return Err(broken(e)),
+      Ok(Err(e)) => broken(e),
+      Err(e) => broken(e),
+    };
+    if Instant::now() >= until {
+      return Err(why);
+    }
+    tokio::time::sleep(Duration::from_secs(1)).await;
   }
 }
 
@@ -527,6 +556,35 @@ mod tests {
     assert!(old.open().await.is_err());
     host.state().offer.as_mut().unwrap().until = Instant::now();
     assert!(new.open().await.is_err(), "过期了");
+  }
+
+  #[tokio::test]
+  async fn waits_while_the_system_is_still_asking() {
+    use std::io::{Error, ErrorKind};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let door = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = door.local_addr().unwrap();
+    let tries = AtomicUsize::new(0);
+    // iPhone 弹窗还没点：头两次直接被系统拒掉，点了「允许」才连得上
+    let late = reach(Duration::from_secs(20), || async {
+      match tries.fetch_add(1, Ordering::SeqCst) {
+        0 | 1 => Err(Error::from(ErrorKind::PermissionDenied)),
+        _ => TcpStream::connect(addr).await,
+      }
+    });
+    assert!(late.await.is_ok());
+    assert_eq!(tries.load(Ordering::SeqCst), 3);
+    // 一直不点，到时间就说连不上
+    let never = reach(Duration::from_millis(500), || async { Err(Error::from(ErrorKind::PermissionDenied)) });
+    assert!(never.await.is_err());
+    // 电脑那头明说不接，不用傻等
+    let tries = AtomicUsize::new(0);
+    let refused = reach(Duration::from_secs(20), || async {
+      tries.fetch_add(1, Ordering::SeqCst);
+      Err(Error::from(ErrorKind::ConnectionRefused))
+    });
+    assert!(refused.await.is_err());
+    assert_eq!(tries.load(Ordering::SeqCst), 1);
   }
 
   #[tokio::test]
