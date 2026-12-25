@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-chat-pair-close"
+description = "Enables the chat_pair_close command without any pre-configured scope."
+commands.allow = ["chat_pair_close"]
+
+[[permission]]
+identifier = "deny-chat-pair-close"
+description = "Denies the chat_pair_close command without any pre-configured scope."
+commands.deny = ["chat_pair_close"]

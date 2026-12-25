@@ -856,6 +856,23 @@ export type ChatSyncView = {
   pending: number;
   clockOffSecs: number;
   maxFileBytes: number;
+  /** 走同一个 WiFi，不是中转 */
+  lan: boolean;
+  /** 这台电脑自己替手机存着消息 */
+  host: boolean;
+  pair: PairView | null;
+};
+
+/** 一桌：正在扫码连接 */
+export type PairView = {
+  host: boolean;
+  state: "waiting" | "asking" | "moving" | "done" | "failed" | "expired" | string;
+  device: string;
+  platform: string;
+  digits: string;
+  accounts: { key: AccountKey; name: string; had: boolean }[];
+  left: { name: string; computerOnly: boolean }[];
+  error: string | null;
 };
 
 export interface ManagerSnapshot {

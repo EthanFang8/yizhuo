@@ -127,6 +127,8 @@ const inv=async(c,a={})=>{window.__calls.push(c);
  if(c==="check_links")S.linkIssues=(S.linkIssues??[]).filter(x=>x.kind!=="offline");
  if(c==="set_chat_muted"){const l=(S.settings.mutedChats??[]).filter(x=>x!==a.chatId);S.settings.mutedChats=a.muted?[...l,a.chatId]:l}
  if(c==="update_group_chat")Object.assign(G,{name:a.name??G.name,members:a.members??G.members});
+ if(c==="chat_pair_open"){if(!S.chatSync.pair)S.chatSync.pair={host:true,state:"waiting",device:"",platform:"",digits:"",accounts:[],left:[],error:null};return {code:"yizhuo://wifi?a=192.168.1.8:47813&s=x",svg:FAKEQR,secs:180}}
+ if(c==="chat_pair_close"){S.chatSync.pair=null;return null}
  if(c==="set_quota_stand_in")S.settings.quotaStandIn=a.enabled;
  if(c==="clear_group_messages")G.messages=[];
  if(c==="delete_group_chat"){S.groupChats=S.groupChats.filter(x=>x!==G);if(S.activeGroupId===a.groupId)S.activeGroupId=S.groupChats[0]?.id??null}
@@ -147,12 +149,12 @@ const inv=async(c,a={})=>{window.__calls.push(c);
  if(c==="get_im_channel_statuses"||/_(list|statuses|devices|adapters)$/.test(c))return [];
  if(/status|preview|scan/.test(c)||c.startsWith("get_")&&c!=="get_manager_state")return null;
  return structuredClone(S)};
-// 电脑和手机同步聊天：#sync 两台都连上了，#sync-wait 刚开始、等手机来扫，加在 #rich 的数据上
+// 电脑和手机同步聊天：?sync=on 两台都连上了，wait 刚开始、等手机来扫，off 断了；加 &lan 是同一个 WiFi，&pair=asking 等是扫码走到哪一步
 const FAKEQR=(()=>{let r=7,d="";const n=29,eye=(x,y)=>(x<8&&y<8)||(x>n-9&&y<8)||(x<8&&y>n-9);
  for(let y=0;y<n;y++)for(let x=0;x<n;x++){r=(r*1103515245+12345)%2147483648;if(!eye(x,y)&&r%97<46)d+=`M${x} ${y}h1v1h-1z`}
  for(const [x,y] of [[0,0],[n-7,0],[0,n-7]])d+=`M${x} ${y}h7v7h-7zM${x+1} ${y+1}v5h5v-5zM${x+2} ${y+2}h3v3h-3z`;
  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${n} ${n}"><path fill-rule="evenodd" d="${d}"/></svg>`})();
-const SYNC={linked:true,url:"https://yizhuo-relay.example.workers.dev",state:"ok",error:null,lastOkMs:now,devices:[],others:[],busy:[],pending:0,clockOffSecs:0,maxFileBytes:30*1024*1024};
+const SYNC={linked:true,url:"https://yizhuo-relay.example.workers.dev",state:"ok",error:null,lastOkMs:now,devices:[],others:[],busy:[],pending:0,clockOffSecs:0,maxFileBytes:30*1024*1024,lan:false,host:false,pair:null};
 S.chatSync={...SYNC,linked:false,url:"",state:"",maxFileBytes:0};
 if(new URLSearchParams(location.search).has("sync")){
  const kind=new URLSearchParams(location.search).get("sync"),pc=S.platform==="windows";
@@ -165,6 +167,13 @@ if(new URLSearchParams(location.search).has("sync")){
   S.chatSync.busy=[{device:"书房的电脑",groupId:"g1",name:"Claude",waiting:false}];
   S.groupChats[0].messages.push({...M("k7","user",null,"","@Claude 标题再短一点",{targets:[k("cli","claude")]}),createdAtMs:now-20000})}
  if(kind==="on"&&pc)S.chatSync.others=[{key:k("muse","zz"),name:"手机上的号",device:"Pixel 9"}];
- if(kind==="off"){S.chatSync.state="offline";S.chatSync.error="连不上中转，联网后会自动接着同步"}}
+ if(kind==="off"){S.chatSync.state="offline";S.chatSync.error="连不上中转，联网后会自动接着同步"}
+ if(new URLSearchParams(location.search).has("lan"))Object.assign(S.chatSync,{lan:true,host:pc,url:"lan://192.168.1.8:47813"})}
+const PAIR=new URLSearchParams(location.search).get("pair");
+if(PAIR){const pc=S.platform==="windows",key=u=>({providerId:S.accounts.find(a=>a.uuid===u)?.providerId??"muse",uuid:u});
+ S.chatSync.pair={host:pc,state:PAIR,device:pc?"Ethan 的 iPhone":"",platform:pc?"ios":"",digits:PAIR==="waiting"?"":"4821",
+  accounts:PAIR==="done"?[["t0","工作号"],["t3","文案号"],["d1","ChatGPT 主号"],["x1","小豆"]].map(([u,name],i)=>({key:key(u),name,had:i===0})):[],
+  left:PAIR==="done"?["Claude","Grok"].map(name=>({name,computerOnly:true})):[],error:PAIR==="failed"?"电脑上没有同意这次连接":null};
+ if(PAIR==="done"&&!pc){const a=S.accounts.find(x=>x.uuid==="x1");if(a)a.authState="logged_out"}}
 window.__TAURI_INTERNALS__={invoke:inv,metadata:{currentWindow:{label:"manager"},currentWebview:{label:"manager",windowLabel:"main"}},transformCallback:()=>++cb,unregisterCallback(){},convertFileSrc:x=>x};
 window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener(){}};

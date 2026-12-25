@@ -441,6 +441,7 @@ impl SessionManager {
     replace_login: bool,
   ) -> Result<ImportSyncBundleResponse, String> {
     let include_proxy = include_proxy || include_full_config;
+    let quiet = payload.source_platform == chat_pair::PAIR_SOURCE;
     let mut added_accounts = 0usize;
     let mut updated_accounts = 0usize;
     let mut merged_groups = 0usize;
@@ -1759,7 +1760,9 @@ impl SessionManager {
           skipped_cookie_accounts, reason
         ));
       }
-      locked.notice = Some(notice);
+      if !quiet {
+        locked.notice = Some(notice);
+      }
       Self::snapshot_from_locked(&locked)
     };
 
