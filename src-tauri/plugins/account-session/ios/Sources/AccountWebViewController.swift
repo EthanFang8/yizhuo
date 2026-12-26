@@ -1491,7 +1491,9 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     DispatchQueue.main.async { [weak self, weak webView] in
       guard let self = self, let webView = webView else { return }
       if webView === self.popupWebView {
+        let connecting = self.connectorAuthActive
         self.closePopupWebView()
+        if connecting { self.showConnectorFailure(AccountSessionLanguage.text("网页被系统关掉了", "The page was closed by the system")) }
         return
       }
       guard webView === self.mainWebView else { return }
@@ -1526,7 +1528,9 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
         return
       }
       if !popupCommitted {
+        let connecting = connectorAuthActive
         closePopupWebView()
+        if connecting { showConnectorFailure(nsErr.localizedDescription) }
       }
       return
     }
@@ -1547,6 +1551,14 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
         )
       )
     }
+  }
+
+  /// 授权页没打开就直说，不能闪一下就没了
+  private func showConnectorFailure(_ why: String) {
+    showDownloadMessage(
+      title: AccountSessionLanguage.text("授权页没打开", "Sign-in page didn’t open"),
+      message: AccountSessionLanguage.text("\(why)\n回到 Muse 再点一次试试。", "\(why)\nGo back to Muse and try again.")
+    )
   }
 
   private func showDownloadMessage(title: String, message: String) {

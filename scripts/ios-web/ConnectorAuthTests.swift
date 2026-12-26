@@ -50,12 +50,33 @@ final class ConnectorAuthTests: XCTestCase {
   private func wait(_ what: String, _ s: TimeInterval = 40, line: UInt = #line, _ test: () -> Bool) {
     let end = Date().addingTimeInterval(s)
     while Date() < end { if test() { return }; pause(0.25) }
-    XCTFail("等不到：\(what)", line: line)
+    XCTFail("等不到：\(what)（\(state())）", line: line)
+  }
+  private func state() -> String {
+    let p = vc.popupWebView, told = vc.presentedViewController as? UIAlertController
+    return "弹窗 \(p == nil ? "没有" : vc.popupContainer.isHidden ? "藏着" : "开着")，网址 \(p?.url?.absoluteString ?? "-")，在加载 \(p?.isLoading ?? false)，顶上 \(vc.popupDomainLabel.text ?? "-")，授权中 \(vc.connectorAuthActive)，提示 \(told?.message ?? "-")"
+  }
+  /// 点 Muse 里的「连接」。外面的网站自己没打开、一桌也说了，就像人一样再点一次
+  private func connect(_ code: String, line: UInt = #line) {
+    for turn in 1...3 {
+      js(vc.currentMainWebView, code, line: line)
+      let end = Date().addingTimeInterval(40)
+      while Date() < end, vc.presentedViewController == nil {
+        if popup?.url?.host == "github.com", vc.popupDomainLabel.text == "🔒 github.com" { return }
+        pause(0.25)
+      }
+      print("SLOW 第 \(turn) 次没打开：\(state())")
+      guard let told = vc.presentedViewController as? UIAlertController else { break }
+      XCTAssertEqual(told.title, "授权页没打开", line: line)
+      told.dismiss(animated: false); pause(3)
+    }
+    XCTFail("授权页打不开（\(state())）", line: line)
   }
   @discardableResult private func js(_ view: WKWebView?, _ code: String, line: UInt = #line) -> Any? {
     var out: Any?, done = false
+    guard let view = view else { XCTFail("没有页面可以跑脚本（\(state())）", line: line); return nil }
     let from = Date()
-    view?.evaluateJavaScript(code) { r, _ in out = r; done = true }
+    view.evaluateJavaScript(code) { r, _ in out = r; done = true }
     wait("脚本跑完", 60, line: line) { done }
     let took = Date().timeIntervalSince(from)
     if took > 5 { print("SLOW 第 \(line) 行的脚本用了 \(Int(took)) 秒") }
@@ -70,8 +91,7 @@ final class ConnectorAuthTests: XCTestCase {
 
   func testSamePageSignInThenBack() {
     open("https://muse.ai/")
-    js(vc.currentMainWebView, "location.href='\(signIn)';1")
-    wait("授权页打开") { self.popup?.url?.host == "github.com" && self.vc.popupDomainLabel.text == "🔒 github.com" }
+    connect("location.href='\(signIn)';1")
     pause(3); shot("connector")
     XCTAssertTrue(vc.connectorAuthActive)
     XCTAssertEqual(vc.currentMainWebView?.url?.host, "muse.ai", "主页面不该离开 Muse")
@@ -96,8 +116,8 @@ final class ConnectorAuthTests: XCTestCase {
   /// 有的网站是带着表单（POST）回来的
   func testComesBackWithAForm() {
     open("https://muse.ai/")
-    js(vc.currentMainWebView, "location.href='\(signIn)';1")
-    wait("授权页打开") { self.popup?.url?.host == "github.com" && self.popup?.isLoading == false }
+    connect("location.href='\(signIn)';1")
+    wait("授权页加载完") { self.popup?.isLoading == false }
     js(popup, "location.href='https://example.com/';1")
     wait("换到下一个网站") { self.popup?.url?.host == "example.com" && self.vc.popupDomainLabel.text == "🔒 example.com" }
     js(popup, "(()=>{const f=document.createElement('form');f.method='POST';f.action='https://muse.ai/';document.body.append(f);f.submit()})();1")
@@ -107,8 +127,8 @@ final class ConnectorAuthTests: XCTestCase {
 
   func testNewWindowSignInThenTightAgain() {
     open("https://muse.ai/")
-    js(vc.currentMainWebView, "window.w=window.open('\(signIn)');1")
-    wait("新窗口里的授权页") { self.popup?.url?.host == "github.com" && self.vc.connectorAuthActive }
+    connect("window.w=window.open('\(signIn)');1")
+    XCTAssertTrue(vc.connectorAuthActive)
     // 新窗口和主页面共用接口，别的网站发来的要当没听见
     js(popup, "try{window.webkit.messageHandlers.diehaoDesktop.postMessage(JSON.stringify({requestId:'bad',rawJson:'{\"tool\":\"desktop_screenshot\"}'}))}catch(e){};1")
     js(vc.currentMainWebView, "window.webkit.messageHandlers.diehaoDesktop.postMessage(JSON.stringify({requestId:'good',rawJson:'{\"tool\":\"desktop_screenshot\"}'}));1")
@@ -117,6 +137,17 @@ final class ConnectorAuthTests: XCTestCase {
     XCTAssertEqual(asked, ["good"])
     js(popup, "location.href='https://muse.ai/cb?code=1';1")
     wait("规矩收紧") { !self.vc.connectorAuthActive }
+  }
+
+  /// 授权页打不开：说清楚，回到 Muse，不能闪一下就没了
+  func testSaysSoWhenThePageWontOpen() {
+    open("https://muse.ai/")
+    js(vc.currentMainWebView, "location.href='https://nowhere.invalid/oauth/authorize?client_id=a&state=1';1")
+    wait("说没打开") { (self.vc.presentedViewController as? UIAlertController)?.title == "授权页没打开" }
+    XCTAssertNil(vc.popupWebView)
+    XCTAssertFalse(vc.connectorAuthActive)
+    XCTAssertEqual(vc.currentMainWebView?.url?.host, "muse.ai")
+    vc.presentedViewController?.dismiss(animated: false); pause(1)
   }
 
   func testOtherSitesStayShut() {
