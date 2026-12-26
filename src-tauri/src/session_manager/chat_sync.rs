@@ -305,6 +305,8 @@ pub(crate) struct ChatSync {
   busy_sent: std::sync::Mutex<(String, u64)>,
   /// 哪些头像网址取过了、什么时候取的
   faces_tried: std::sync::Mutex<HashMap<String, u64>>,
+  /// 每个号上次取头像的结果，导出日志时看
+  faces_said: std::sync::Mutex<HashMap<AccountKey, String>>,
   live_version: AtomicU64,
   pub(super) host: Arc<LanHost>,
   pub(super) pairing: super::chat_pair::Pairing,
@@ -336,6 +338,7 @@ impl ChatSync {
       tried: std::sync::Mutex::new(HashSet::new()),
       busy_sent: std::sync::Mutex::new((String::new(), 0)),
       faces_tried: Default::default(),
+      faces_said: Default::default(),
       live_version: AtomicU64::new(0),
       host: Arc::new(LanHost::default()),
       pairing: Default::default(),
@@ -1257,7 +1260,15 @@ impl SessionManager {
     };
     let mut got = false;
     for (key, url) in wanted {
-      let Some(img) = fetch(key.provider_id.clone(), url.clone()).await.and_then(|raw| face_of(&raw)) else { continue };
+      let raw = fetch(key.provider_id.clone(), url.clone()).await;
+      let img = raw.as_deref().and_then(face_of);
+      let said = match (&raw, &img) {
+        (None, _) => "no answer".to_string(),
+        (Some(raw), None) => format!("not a usable picture ({} bytes)", raw.len()),
+        (Some(raw), Some(_)) => format!("ok ({} bytes)", raw.len()),
+      };
+      self.chat_sync.faces_said.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone(), said);
+      let Some(img) = img else { continue };
       let mut locked = self.inner.lock().await;
       // 取的这一会儿，网页可能已经抓到了更好的
       if let Some(acc) = account_of(&mut locked.store, &key).filter(|a| a.avatar_url.as_deref() == Some(url.as_str())) {
@@ -1267,6 +1278,56 @@ impl SessionManager {
       }
     }
     got
+  }
+
+  /// 导出日志用：每个头像走到哪一步了。只写种类、大小和网站名，不写名字、完整网址和图片
+  pub(super) fn faces_report(&self, store: &AccountsStoreFile, view: &ChatSyncView) -> serde_json::Value {
+    let guard = self.chat_sync.book();
+    let Some(book) = guard.as_ref() else { return serde_json::json!({ "linked": false }) };
+    let alias = aliases(store, book);
+    let said = self.chat_sync.faces_said.lock().unwrap_or_else(|e| e.into_inner());
+    let faces: Vec<_> = store
+      .accounts
+      .iter()
+      .filter(|a| !a.provider_id.is_cue())
+      .map(|a| {
+        let key = AccountKey { provider_id: a.provider_id.clone(), uuid: a.uuid.clone() };
+        let img = a.avatar_url.as_deref().unwrap_or_default();
+        let stored = match img {
+          "" => "nothing".to_string(),
+          _ if is_face(img) => format!("picture ({} chars)", img.len()),
+          _ if img.starts_with("data:") => format!("picture we can't send ({}, {} chars)", img.split([';', ',']).next().unwrap_or_default().chars().take(24).collect::<String>(), img.len()),
+          _ => format!("web address ({})", url::Url::parse(img).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default()),
+        };
+        let mark = face_mark(img);
+        let sent = book.entries.get(&face_name(&book.config.dev, &key)).map_or("no", |e| {
+          if e.stamp.split_once('|').is_some_and(|(old, _)| old == mark) { "yes" } else { "an older one" }
+        });
+        // 对方认不认得这个号：编号一样，或者按邮箱、按他说的对上了
+        let known_by = book
+          .devices
+          .values()
+          .filter(|d| d.accounts.iter().any(|o| {
+            let theirs = AccountKey { provider_id: o.p.clone(), uuid: o.u.clone() };
+            theirs == key || alias.get(&theirs) == Some(&key)
+          }))
+          .count();
+        serde_json::json!({
+          "provider": a.provider_id.as_str(), "stored": stored, "fetched": said.get(&key),
+          "sent": sent, "onOtherDevices": known_by,
+        })
+      })
+      .collect();
+    let devices: Vec<_> = book
+      .devices
+      .values()
+      .map(|d| serde_json::json!({ "platform": d.platform, "takesPictures": d.faces, "accounts": d.accounts.len() }))
+      .collect();
+    let got = book.entries.iter().filter(|(n, e)| n.starts_with("face:") && e.base.is_some()).count();
+    serde_json::json!({
+      "linked": true, "state": view.state, "sameWifi": view.lan, "host": view.host, "waiting": view.pending,
+      "hasError": view.error.is_some(), "otherDevices": devices, "receivedPictures": got, "accounts": faces,
+    })
   }
 
   fn fetch_web_faces(self: &Arc<Self>, app: Option<&AppHandle>) {
@@ -2182,6 +2243,14 @@ mod tests {
       let raw = raw.clone();
       async move { (url == good).then_some(raw) }
     };
+    let report = async |mgr: &SessionManager| {
+      let locked = mgr.inner.lock().await;
+      mgr.faces_report(&locked.store, &locked.chat_sync)
+    };
+    let before = report(&pc).await;
+    assert_eq!(before["accounts"][0]["stored"], "web address (cdn.example.com)");
+    assert_eq!(before["accounts"][0]["sent"], "no");
+    assert_eq!(before["accounts"][2]["sent"], "yes");
     assert!(pc.faces_from_web(web).await);
     assert!(!pc.faces_from_web(web).await, "取过的不马上再取");
     assert_eq!(*asked.lock().unwrap(), [good, gone]);
@@ -2192,6 +2261,14 @@ mod tests {
     assert_eq!(face(&pc, 2).await.as_deref(), Some(gone), "取不到的先留着");
     assert_eq!(face(&phone, 2).await, None);
     assert_eq!(face(&phone, 3).await.as_deref(), Some(own.as_str()));
+    let after = report(&pc).await;
+    assert_eq!(after["accounts"][0]["sent"], "yes");
+    assert_eq!(after["accounts"][0]["onOtherDevices"], 1);
+    assert_eq!(after["accounts"][1]["fetched"], "no answer");
+    assert_eq!(after["otherDevices"][0]["takesPictures"], true);
+    assert_eq!(report(&phone).await["receivedPictures"], 2);
+    let text = format!("{before}{after}");
+    assert!(!text.contains("sig=1") && !text.contains("a.png") && !text.contains("小缪") && !text.contains("base64"), "日志里不带网址和名字：{text}");
     settle(&pc, &phone).await;
     assert!(waiting(&pc).await.is_empty() && waiting(&phone).await.is_empty());
     assert!(face_of(b"<html>sign in</html>").is_none() && face_of(b"").is_none());

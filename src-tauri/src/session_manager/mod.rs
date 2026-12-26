@@ -4529,6 +4529,7 @@ impl SessionManager {
       "cloudSyncProvider": format!("{:?}", locked.store.settings.webdav.provider),
       "autoSyncEnabled": locked.store.settings.webdav.auto_sync_enabled,
       "telemetryEnabled": locked.store.settings.telemetry_enabled,
+      "avatars": self.faces_report(&locked.store, &locked.chat_sync),
     });
     (meta, official_url, official_token, locked.app_data_dir.clone())
   }

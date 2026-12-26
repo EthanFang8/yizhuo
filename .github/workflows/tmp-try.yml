@@ -1,0 +1,227 @@
+name: tmp try
+on:
+  push:
+    branches: [claude/project-thread-yse61q]
+    paths: ['.github/workflows/tmp-try.yml', 'src-tauri/src/**']
+permissions: { contents: read }
+concurrency: { group: tmp-try, cancel-in-progress: true }
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # 试用版比 0.1.15 新、比正式的 0.1.16 旧，正式版出来照样能点更新
+      - name: Trial version number
+        shell: bash
+        run: |
+          sed -i 's/"version": "0.1.16"/"version": "0.1.16-1"/' package.json src-tauri/tauri.conf.json
+          sed -i '0,/"version": "0.1.16"/s//"version": "0.1.16-1"/' package-lock.json
+          sed -i '0,/"version": "0.1.16"/s//"version": "0.1.16-1"/' package-lock.json
+          sed -i '0,/^version = "0.1.16"/s//version = "0.1.16-1"/' src-tauri/Cargo.toml
+          sed -i '/^name = "multi-agent-account-manager"$/{n;s/0.1.16/0.1.16-1/}' src-tauri/Cargo.lock
+          git diff --stat
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ./src-tauri -> target
+      - run: npm ci
+      - run: node scripts/check-i18n.mjs
+      - run: npm run tauri -- build --target x86_64-pc-windows-msvc --bundles nsis --ci
+      - name: Collect installer
+        shell: pwsh
+        run: |
+          $v = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          New-Item -ItemType Directory out | Out-Null
+          $src = Get-ChildItem src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          Copy-Item $src.FullName "out/yizhuo_${v}_x64-setup.exe"
+          $hash = (Get-FileHash "out/yizhuo_${v}_x64-setup.exe" -Algorithm SHA256).Hash.ToLower()
+          "$hash  yizhuo_${v}_x64-setup.exe" | Set-Content out/SHA256.txt
+          Write-Output "::notice title=installer::yizhuo_${v}_x64-setup.exe $((Get-Item out/*.exe).Length) bytes sha256 $hash"
+      - name: Write the update feed
+        shell: pwsh
+        run: |
+          $v = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          node scripts/make-latest-json.mjs "out/yizhuo_${v}_x64-setup.exe" $v "v$v" out/latest.json
+          if ($LASTEXITCODE) { exit 1 }
+          Get-Content out/latest.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: yizhuo-windows
+          path: out/*
+          if-no-files-found: error
+      - name: Install the last published version first
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # 刚发完版时 main 和公开版同号，那就跟再上一版比
+          $now = (Get-Content package.json | ConvertFrom-Json).version
+          $rel = gh api "repos/$env:GITHUB_REPOSITORY/releases" | ConvertFrom-Json | Where-Object { $_.assets.name -like "*-setup.exe" -and $_.tag_name -ne $env:GITHUB_REF_NAME -and $_.tag_name -ne "v$now" } | Select-Object -First 1
+          if (-not $rel) { Write-Output "::notice title=upgrade::no earlier release"; exit 0 }
+          gh release download $rel.tag_name --pattern "*-setup.exe" --dir old
+          $old = Get-ChildItem old/*-setup.exe | Select-Object -First 1
+          Start-Process $old.FullName -ArgumentList "/S" -Wait
+          $app = Get-ChildItem "$env:LOCALAPPDATA","$env:ProgramFiles" -Directory | ForEach-Object { Join-Path $_.FullName "yizhuo.exe" } | Where-Object { Test-Path $_ } | Select-Object -First 1
+          $p = Start-Process $app -PassThru
+          Start-Sleep 20
+          Stop-Process -Id $p.Id -Force
+          Start-Sleep 3
+          $data = "$env:APPDATA/com.ethanfang.yizhuo"
+          if (-not (Test-Path $data)) { throw "old version left no data folder" }
+          "keep" | Set-Content "$data/upgrade-check.txt"
+          # 在旧版里建好群、聊几句、排好顺序，装上新版后再看还在不在
+          node scripts/upgrade-e2e.mjs before $app
+          if ($LASTEXITCODE) { exit 1 }
+          Write-Output "::notice title=upgrade from::$($rel.tag_name), data files: $((Get-ChildItem $data -File | ForEach-Object Name) -join ', ')"
+      # 用户就是这么更新的：在上一个公开版里点「有新版」，装上这次要发的安装包
+      - name: Update the last published version from inside the app
+        shell: pwsh
+        timeout-minutes: 8
+        env:
+          SHOT_DIR: shots
+          FROM_OLD: 1
+        run: |
+          if (-not (Test-Path old)) { exit 0 }
+          New-Item -ItemType Directory shots -Force | Out-Null
+          ./scripts/fake-github.ps1 (Get-ChildItem out/*-setup.exe | Select-Object -First 1).FullName out/latest.json
+          exit $LASTEXITCODE
+      - name: Install and start it once
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem out/*-setup.exe | Select-Object -First 1
+          Start-Process $exe.FullName -ArgumentList "/S" -Wait
+          $dir = Get-ChildItem "$env:LOCALAPPDATA","$env:ProgramFiles" -Directory | Where-Object { Test-Path (Join-Path $_.FullName "yizhuo.exe") } | Select-Object -First 1
+          if (-not $dir) { throw "yizhuo.exe was not installed" }
+          Write-Output "::notice title=installed files::$((Get-ChildItem $dir.FullName -Recurse -File | ForEach-Object Name) -join ', ')"
+          foreach ($f in "LICENSE.txt","NOTICE.txt") { if (-not (Test-Path (Join-Path $dir.FullName $f))) { throw "$f missing" } }
+          Clear-DnsClientCache
+          $p = Start-Process (Join-Path $dir.FullName "yizhuo.exe") -PassThru
+          Start-Sleep 45
+          $p.Refresh()
+          if ($p.HasExited) { throw "yizhuo.exe exited with code $($p.ExitCode)" }
+          $names = (Get-DnsClientCache | Select-Object -ExpandProperty Entry -Unique | Sort-Object) -join ', '
+          $conns = (Get-NetTCPConnection -OwningProcess $p.Id -ErrorAction SilentlyContinue | Where-Object { $_.RemoteAddress -notin '0.0.0.0','::','127.0.0.1','::1' } | ForEach-Object { "$($_.RemoteAddress):$($_.RemotePort)" } | Sort-Object -Unique) -join ', '
+          Write-Output "::notice title=running::window '$($p.MainWindowTitle)' after 45s"
+          Write-Output "::notice title=app outbound connections::[$conns]"
+          Write-Output "::notice title=machine-wide DNS names::[$names]"
+          $log = Get-ChildItem "$env:APPDATA/com.ethanfang.yizhuo" -Filter *.log -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($log) { Write-Output "::notice title=log::$((Get-Content $log.FullName -Tail 15) -join ' | ')" }
+          if (Test-Path old) {
+            $data = "$env:APPDATA/com.ethanfang.yizhuo"
+            if (-not (Test-Path "$data/upgrade-check.txt")) { throw "data was lost in the upgrade" }
+            $entries = Get-ItemProperty "HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/*","HKLM:/Software/Microsoft/Windows/CurrentVersion/Uninstall/*" -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like "*一桌*" }
+            Write-Output "::notice title=after upgrade::data kept: $((Get-ChildItem $data -File | ForEach-Object Name) -join ', '); installed: $(($entries | ForEach-Object { "$($_.DisplayName) $($_.DisplayVersion)" }) -join ', ')"
+          }
+          Stop-Process -Id $p.Id -Force
+      # 以前和叠号装在同一个文件夹；确认现在搬走了、没碰叠号
+      - name: Check it has its own folder
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe")) { throw "not in its own folder" }
+          if (Test-Path "$env:LOCALAPPDATA/Diehao/yizhuo.exe") { throw "old copy left behind" }
+      - name: Upgrade keeps members, chats and order
+        shell: pwsh
+        timeout-minutes: 5
+        env:
+          SHOT_DIR: shots
+        run: |
+          New-Item -ItemType Directory shots -Force | Out-Null
+          node scripts/upgrade-e2e.mjs after "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
+      # 装上官方的 Claude Code，在群里 @ 一次；Claude 的服务器由测试冒充，不耗额度
+      - name: Claude in a real group
+        shell: pwsh
+        timeout-minutes: 12
+        env:
+          SHOT_DIR: shots
+        run: |
+          New-Item -ItemType Directory shots -Force | Out-Null
+          $dir = Get-ChildItem "$env:LOCALAPPDATA","$env:ProgramFiles" -Directory | Where-Object { Test-Path (Join-Path $_.FullName "yizhuo.exe") } | Select-Object -First 1
+          node scripts/claude-e2e.mjs (Join-Path $dir.FullName "yizhuo.exe")
+      # 装上官方的命令行 Grok，同样在群里 @ 一次；服务器由测试冒充，不耗额度
+      - name: Grok in a real group
+        shell: pwsh
+        timeout-minutes: 12
+        env:
+          SHOT_DIR: shots
+        run: |
+          New-Item -ItemType Directory shots -Force | Out-Null
+          $dir = Get-ChildItem "$env:LOCALAPPDATA","$env:ProgramFiles" -Directory | Where-Object { Test-Path (Join-Path $_.FullName "yizhuo.exe") } | Select-Object -First 1
+          node scripts/grok-e2e.mjs (Join-Path $dir.FullName "yizhuo.exe")
+      # 总结、常用话、谁收不到文件：成员由测试冒充，不耗额度
+      - name: Summary, saved lines and file notes
+        shell: pwsh
+        timeout-minutes: 10
+        env:
+          SHOT_DIR: shots
+        run: |
+          New-Item -ItemType Directory shots -Force | Out-Null
+          $dir = Get-ChildItem "$env:LOCALAPPDATA","$env:ProgramFiles" -Directory | Where-Object { Test-Path (Join-Path $_.FullName "yizhuo.exe") } | Select-Object -First 1
+          node scripts/useful-e2e.mjs (Join-Path $dir.FullName "yizhuo.exe")
+      # 几种聊法、群公告、搜索、图片文件、导出、笔记、排序、解散群
+      - name: Group chat tools
+        shell: pwsh
+        timeout-minutes: 12
+        env:
+          SHOT_DIR: shots
+        run: node scripts/groups-e2e.mjs "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
+      # 新界面：窄栏、成员页、右键菜单、引用、转发、免打扰、几条新消息、多图合成一张卡
+      - name: New layout
+        shell: pwsh
+        timeout-minutes: 12
+        env:
+          SHOT_DIR: shots
+        run: node scripts/look-e2e.mjs "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
+      # 分段接力、额度用完换人、断线后自动补答
+      - name: Relay and reconnect
+        shell: pwsh
+        timeout-minutes: 12
+        env:
+          SHOT_DIR: shots
+        run: node scripts/relay-e2e.mjs "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
+      # 连上本机起的中转，和一台「手机」互相同步；不碰谁的 Cloudflare
+      - name: Sync with a phone
+        shell: pwsh
+        timeout-minutes: 12
+        env:
+          SHOT_DIR: shots
+        run: |
+          node relay/test.mjs
+          if ($LASTEXITCODE) { exit 1 }
+          node scripts/sync-e2e.mjs "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
+      # 同一个安装包换成 0.1.16 的版本号当「新版」，在软件里点一次更新
+      - name: Pack a pretend newer version
+        shell: pwsh
+        run: |
+          '{"version":"0.1.16"}' | Set-Content next.json
+          npm run tauri -- bundle --target x86_64-pc-windows-msvc --bundles nsis --config next.json --ci
+          if ($LASTEXITCODE) { exit 1 }
+          New-Item -ItemType Directory next,shots -Force | Out-Null
+          $new = Get-ChildItem src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*_0.1.16_*-setup.exe | Select-Object -First 1
+          Copy-Item $new.FullName next/yizhuo_0.1.16_x64-setup.exe
+          node scripts/make-latest-json.mjs next/yizhuo_0.1.16_x64-setup.exe 0.1.16 v0.1.16 next/latest.json
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Update from inside the app
+        shell: pwsh
+        timeout-minutes: 10
+        env:
+          SHOT_DIR: shots
+        run: |
+          ./scripts/fake-github.ps1 next/yizhuo_0.1.16_x64-setup.exe next/latest.json
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: update-test-screenshots
+          path: shots/*
+          retention-days: 7
+          if-no-files-found: ignore
+
