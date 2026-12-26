@@ -127,7 +127,7 @@ try {
   accounts.prepare("UPDATE accounts SET payload=json_set(payload,'$.avatarUrl',?) WHERE id=?").run(face, `muse:${byUrl}`);
   // 额度也由电脑告诉手机
   const used = { planLabel: "Muse Pro", planValue: "已用 36%", planSubtext: "将在 1月2日重置", planUsedPercent: 36 };
-  accounts.prepare("UPDATE accounts SET payload=json_set(payload,'$.quotaDetail',json(?),'$.quotaAtMs',?) WHERE id=?").run(JSON.stringify(used), Date.now(), `muse:${byUrl}`);
+  accounts.prepare("UPDATE accounts SET payload=json_set(payload,'$.quotaDetail',json(?),'$.quotaAtMs',json(?)) WHERE id=?").run(JSON.stringify(used), String(Date.now()), `muse:${byUrl}`);
   check(accounts.prepare("SELECT payload FROM accounts WHERE id=?").get(`muse:${byUrl}`).payload.includes("githubusercontent"), "电脑上存的是一个网址");
   accounts.close();
   ui = await open(appExe);
