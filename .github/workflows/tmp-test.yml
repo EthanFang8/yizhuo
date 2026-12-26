@@ -2,6 +2,7 @@ name: tmp unit tests
 on:
   push:
     branches: [claude/project-thread-yse61q]
+    paths: ['src-tauri/src/**']
 permissions: { contents: read }
 concurrency: { group: tmp-test, cancel-in-progress: true }
 jobs:

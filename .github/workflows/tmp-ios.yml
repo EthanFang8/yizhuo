@@ -1,0 +1,41 @@
+name: tmp ios
+on:
+  push:
+    branches: [claude/project-thread-yse61q]
+    paths: ['.github/workflows/tmp-ios.yml', 'scripts/ios-ui/**', 'scripts/ios-face-host.mjs', 'scripts/mobile-ios-try.sh']
+permissions: { contents: read }
+concurrency: { group: tmp-ios, cancel-in-progress: true }
+env:
+  NDK_VERSION: 28.2.13676358
+  BUILD_TOOLS: 36.0.0
+
+jobs:
+  ios:
+    name: iOS
+    runs-on: macos-15
+    timeout-minutes: 80
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ./src-tauri -> target
+          cache-on-failure: true
+      - run: for p in xcodegen libimobiledevice cocoapods; do brew list "$p" >/dev/null 2>&1 || brew install -q "$p"; done
+      - run: npm ci
+      - name: Simulator app
+        run: IOS_SIM=1 bash scripts/build-ios-ipa.sh
+      - name: Open it in the simulator
+        run: bash scripts/mobile-ios-try.sh
+      - if: always()
+        run: for f in shots/*.jpg; do echo "IMGSTART:$f"; base64 -i "$f" | fold -w 4000 | sed "s/^/IMG:/"; echo; done
