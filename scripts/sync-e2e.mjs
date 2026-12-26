@@ -132,9 +132,9 @@ try {
   await lan.device([], { faces: true });
   await until(async () => (await lan.pull()).some((x) => x.t === "fc" && x.acct.uuid === byUrl && x.img.startsWith("data:image/")), "只有网址的头像，取成图片发给了手机", 60);
   check((await state()).accounts.find((a) => a.uuid === byUrl).avatarUrl.startsWith("data:image/"), "电脑上也换成了图片");
-  const diag = (await ui.invoke("build_diagnostic_preview")).meta.avatars;
-  console.log("日志里的头像", JSON.stringify(diag));
-  check(diag.accounts.some((x) => x.fetched?.startsWith("ok") && x.sent === "yes") && !JSON.stringify(diag).includes("githubusercontent"), "日志里看得出头像走到哪一步，不带完整网址");
+  const bundle = readFileSync((await ui.invoke("export_diagnostic_bundle", { summary: null })).savedLocalPath, "utf8");
+  console.log("日志里的头像", bundle.slice(bundle.indexOf('"avatars"'), bundle.indexOf('"avatars"') + 1400).replace(/\s+/g, " "));
+  check(/"fetched": "ok/.test(bundle) && /"sent": "yes"/.test(bundle) && !bundle.includes("?s=200") && !bundle.includes("FAKE-LOGIN"), "导出的日志里看得出头像走到哪一步，不带完整网址和登录");
   const appDir = join(process.env.APPDATA ?? "", "com.ethanfang.yizhuo");
   const saved = ["chat_room.db", "chat_room.db-wal"].map((f) => { try { return readFileSync(join(appDir, f)).toString("latin1"); } catch { return ""; } }).join("");
   console.log("电脑上替手机存的", saved.length, "字节");
