@@ -288,6 +288,9 @@ try {
   // 收尾：直接叫后台删的，界面不会自己跟着变，重新载入一次
   await js(`(async()=>{const call=window.__TAURI_INTERNALS__.invoke;await call('chat_sync_leave',{everywhere:true});for(const [p,u] of ${JSON.stringify(crew)})await call('remove_account',{providerId:p,uuid:u});await call('delete_group_chat',{groupId:'g-face'});setTimeout(()=>location.reload(),100);return 1})()`);
   await sleep(6000); await connect(isApp);
+  // 重新载入会回到上次开着的群，先退到列表
+  if (!(await js("Boolean(document.querySelector('.lm-header'))"))) await back();
+  if (!(await js("Boolean(document.querySelector('[data-chat-entry-id=\"group:g-lan\"]'))"))) fail("没回到聊天列表");
   if (await js("Boolean(document.querySelector('[data-chat-entry-id=\"group:g-face\"]'))")) fail("头像那一段没收拾干净");
   den.close();
   crashes("头像");
