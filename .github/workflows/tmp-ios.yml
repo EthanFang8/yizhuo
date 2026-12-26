@@ -12,7 +12,8 @@ env:
 jobs:
   ios:
     name: iOS
-    runs-on: macos-15
+    strategy: { fail-fast: false, matrix: { os: [macos-15, macos-26, macos-14] } }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 80
     env:
       HOMEBREW_NO_AUTO_UPDATE: 1
