@@ -41,7 +41,8 @@ final class ConnectorAuthTests: XCTestCase {
     root.dismiss(animated: false)
     vc.modalPresentationStyle = .fullScreen
     root.present(vc, animated: false)
-    pause(2)
+    // 账号页面要先读完登录才载入首页，冷机器上能拖好几秒。不等它载完，下面放的页面会被它盖掉
+    wait("首页载完", 90) { self.vc.currentMainWebView?.url?.absoluteString == "about:blank" && self.vc.currentMainWebView?.isLoading == false }
     vc.currentMainWebView!.loadHTMLString(html, baseURL: URL(string: base))
     wait("页面打开 \(base)") { self.vc.currentMainWebView?.url?.absoluteString == base }
     pause(1)
