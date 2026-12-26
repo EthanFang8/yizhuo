@@ -495,7 +495,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   private var popupOpenerIsMuse = false
   private var popupPageUrl: URL?
   private var popupMoving = false // 这一跳还没落地，后面来的是服务器让它转的，不是人点的
-  private var mainPageUrl: URL?
+  private(set) var mainPageUrl: URL?
   private var pendingDismiss = false
   private var activeDownloads: [ObjectIdentifier: (download: AnyObject, file: URL?, hintName: String?, mimeType: String?)] = [:]
   private var jsDownloadSessions: [String: (fileUrl: URL, handle: FileHandle, filename: String, mimeType: String, totalBytes: Int64)] = [:]

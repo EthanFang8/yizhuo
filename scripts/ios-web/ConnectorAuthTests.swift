@@ -44,8 +44,15 @@ final class ConnectorAuthTests: XCTestCase {
     // 账号页面要先读完登录才载入首页，冷机器上能拖好几秒。不等它载完，下面放的页面会被它盖掉
     wait("首页载完", 90) { self.vc.currentMainWebView?.url?.absoluteString == "about:blank" && self.vc.currentMainWebView?.isLoading == false }
     vc.currentMainWebView!.loadHTMLString(html, baseURL: URL(string: base))
-    wait("页面打开 \(base)") { self.vc.currentMainWebView?.url?.absoluteString == base }
-    pause(1)
+    // 网址会先变，内容后到。要页面自己说「我就是它，载完了」才算
+    var says = "", asking = false
+    wait("页面打开 \(base)", 90) {
+      if !asking {
+        asking = true
+        self.vc.currentMainWebView?.evaluateJavaScript("location.href+' '+document.readyState") { r, _ in says = r as? String ?? ""; asking = false }
+      }
+      return says == base + " complete" && self.vc.mainPageUrl?.absoluteString == base
+    }
   }
   private func pause(_ s: TimeInterval) { RunLoop.current.run(until: Date().addingTimeInterval(s)) }
   private func wait(_ what: String, _ s: TimeInterval = 40, line: UInt = #line, _ test: () -> Bool) {
@@ -55,7 +62,7 @@ final class ConnectorAuthTests: XCTestCase {
   }
   private func state() -> String {
     let p = vc.popupWebView, told = vc.presentedViewController as? UIAlertController
-    return "弹窗 \(p == nil ? "没有" : vc.popupContainer.isHidden ? "藏着" : "开着")，网址 \(p?.url?.absoluteString ?? "-")，在加载 \(p?.isLoading ?? false)，顶上 \(vc.popupDomainLabel.text ?? "-")，授权中 \(vc.connectorAuthActive)，提示 \(told?.message ?? "-")"
+    return "主页面 \(vc.currentMainWebView?.url?.absoluteString ?? "-")，已落地的是 \(vc.mainPageUrl?.absoluteString ?? "-")，弹窗 \(p == nil ? "没有" : vc.popupContainer.isHidden ? "藏着" : "开着")，网址 \(p?.url?.absoluteString ?? "-")，在加载 \(p?.isLoading ?? false)，顶上 \(vc.popupDomainLabel.text ?? "-")，授权中 \(vc.connectorAuthActive)，提示 \(told?.message ?? "-")"
   }
   /// 点 Muse 里的「连接」。外面的网站自己没打开、一桌也说了，就像人一样再点一次
   private func connect(_ code: String, line: UInt = #line) {
