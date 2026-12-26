@@ -11,7 +11,7 @@
 
 ## 搭一个，照着点就行
 
-先把电脑和手机上的一桌都更新到 0.1.14 或更新。再要有一个 GitHub 账号和一个 [Cloudflare](https://dash.cloudflare.com/sign-up) 账号，都是免费的。
+先把电脑和手机上的一桌都更新到最新版。再要有一个 GitHub 账号和一个 [Cloudflare](https://dash.cloudflare.com/sign-up) 账号，都是免费的。
 
 1. 登录 GitHub，打开 [EthanFang8/yizhuo](https://github.com/EthanFang8/yizhuo)，点右上角的「Fork」，再点「Create fork」。你的账号下会多一份 `yizhuo`。这一步不能省，Cloudflare 只能连你自己管得了的仓库。
 2. 登录 [Cloudflare](https://dash.cloudflare.com)，点左边的「Workers & Pages」，再点「Create application」，选「GitHub」。第一次用要连 GitHub：只勾选刚才那份 `yizhuo`，不用给全部仓库。
