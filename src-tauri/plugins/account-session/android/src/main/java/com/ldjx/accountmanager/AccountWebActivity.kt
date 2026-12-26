@@ -2094,6 +2094,16 @@ class AccountWebActivity : AppCompatActivity() {
                     return
                 }
                 popupPageUri = uri
+                if (connectorFromMain && ConnectorAuth.isMuse(uri)) {
+                    // 带着表单（POST）回到 Muse 的：在弹窗里落地了，关掉，主页面刷新
+                    uiHandler.post {
+                        if (view === popupWebView) {
+                            destroyPopupWebView()
+                            mainWebView?.reload()
+                        }
+                    }
+                    return
+                }
                 val host = uri.host ?: ""
                 popupDomainLabel.text = AccountSessionLanguage.text("认证域名 · $host", "Sign-in domain · $host")
                 popupOverlayRoot.visibility = View.VISIBLE

@@ -90,6 +90,18 @@ final class ConnectorAuthTests: XCTestCase {
     XCTAssertFalse(vc.connectorAuthActive)
   }
 
+  /// 有的网站是带着表单（POST）回来的
+  func testComesBackWithAForm() {
+    open("https://muse.ai/")
+    js(vc.currentMainWebView, "location.href='\(signIn)';1")
+    wait("授权页打开") { self.popup?.url?.host == "github.com" && self.popup?.isLoading == false }
+    js(popup, "location.href='https://example.com/';1")
+    wait("换到下一个网站") { self.popup?.url?.host == "example.com" && self.vc.popupDomainLabel.text == "🔒 example.com" }
+    js(popup, "(()=>{const f=document.createElement('form');f.method='POST';f.action='https://muse.ai/';document.body.append(f);f.submit()})();1")
+    wait("回到 Muse 并关掉") { self.vc.popupWebView == nil }
+    XCTAssertFalse(vc.connectorAuthActive)
+  }
+
   func testNewWindowSignInThenTightAgain() {
     open("https://muse.ai/")
     js(vc.currentMainWebView, "window.w=window.open('\(signIn)');1")

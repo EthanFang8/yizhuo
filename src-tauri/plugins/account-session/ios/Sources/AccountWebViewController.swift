@@ -1230,7 +1230,8 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
         if ConnectorAuth.isMuse(url) {
           // 走完了，回到 Muse：马上收紧
           connectorAuthActive = false
-          guard connectorFromMain else { return nil }
+          // 带着表单回来的（POST）内容转交不了，让它在弹窗里落地，落地后再关
+          guard connectorFromMain, (action.request.httpMethod ?? "GET").uppercased() == "GET" else { return nil }
           closePopupWebView()
           mainWebView?.load(URLRequest(url: url))
           return .cancel
@@ -1437,6 +1438,14 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       popupCommitted = true
       popupPageUrl = webView.url
       popupMoving = false
+      if connectorFromMain && ConnectorAuth.isMuse(webView.url) {
+        DispatchQueue.main.async { [weak self, weak webView] in
+          guard let self = self, webView != nil, webView === self.popupWebView else { return }
+          self.closePopupWebView()
+          self.mainWebView?.reload()
+        }
+        return
+      }
       // 写的是真打开了的那个网站，不是它说要去的
       if let host = webView.url?.host { popupDomainLabel.text = "🔒 \(host)" }
       popupContainer.isHidden = false
