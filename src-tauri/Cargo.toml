@@ -43,6 +43,7 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls-no-p
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 webpki-roots = "1"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri = { version = "=2.12.6", features = ["unstable", "tray-icon", "image-png"] }
@@ -52,7 +53,6 @@ tauri-plugin-single-instance = "2"
 open = "5"
 xcap = "0.8"
 enigo = "0.6"
-image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 rustls-native-certs = "0.8"
 tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots", "rustls-tls-native-roots"] }
 arboard = { version = "3.6.1", default-features = false, features = ["image-data"] }
