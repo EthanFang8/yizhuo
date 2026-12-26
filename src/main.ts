@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { newBlast, requeue, runBlast, type BlastJob, type BlastTarget } from "./blast";
 import { splitRelayScript } from "./relay";
 import { escapeHtml, getLanguage, isAppLanguage, localizeReleaseNotes, setLanguage, t, tBackend, tHtml } from "./i18n";
 
@@ -550,6 +551,7 @@ type ModalMode =
     }
   | { kind: "delete-group"; group: GroupChatRecord }
   | { kind: "lite-info"; id: string }
+  | { kind: "lite-blast" }
   | { kind: "lite-forward"; from: string; who: string; text: string; media: NonNullable<GroupChatMessage["media"]> }
   | { kind: "lite-confirm"; title: string; desc: string; ok: string; run: () => Promise<void> }
   | { kind: "lite-notice"; groupId: string; draft: string; saving?: boolean; error?: string }
@@ -3340,6 +3342,7 @@ function getEffectiveRailWidth(): number {
 const liteSvg = (d: string, w = 1.8): string =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const LITE_ICON = {
+  horn: liteSvg('<path d="M3.5 10.5v3.2a1 1 0 0 0 1 1h3.2l8 4V6l-8 3.5H4.5a1 1 0 0 0-1 1z"/><path d="M18.6 9.4a4.2 4.2 0 0 1 0 6"/>'),
   chat: liteSvg('<path d="M4.5 5.5h15a1.8 1.8 0 0 1 1.8 1.8v8.4a1.8 1.8 0 0 1-1.8 1.8H12l-4.6 3.4v-3.4H4.5a1.8 1.8 0 0 1-1.8-1.8V7.3a1.8 1.8 0 0 1 1.8-1.8z"/><path d="M8 11.5h.01M12 11.5h.01M16 11.5h.01" stroke-width="2.4"/>'),
   people: liteSvg('<circle cx="9.2" cy="8" r="3.6"/><path d="M2.8 19.6c.5-3.6 3-5.6 6.4-5.6s5.9 2 6.4 5.6"/><path d="M15.8 4.9a3.3 3.3 0 0 1 0 6.2M18.2 14.7c1.7.8 2.7 2.4 3 4.9"/>'),
   gear: liteSvg('<path d="M4 7.5h8.5M17.5 7.5H20M4 16.5h2.5M11.5 16.5H20"/><circle cx="15" cy="7.5" r="2.4"/><circle cx="9" cy="16.5" r="2.4"/>'),
@@ -4707,6 +4710,7 @@ async function liteDo(action: string, id: string, el: HTMLElement): Promise<void
   if (action === "check-links") return liteCheckLinks();
   if (action.startsWith("relay-") && liteRelayFormDo(action, el)) return;
   if (action.startsWith("sync-")) return liteSyncDo(action, el);
+  if (action.startsWith("blast-")) return liteBlastDo(action, el);
   if (action === "notes") return setModal({ kind: "notes-mobile", query: "" });
   if (action === "files-more" && modal.kind === "lite-files") {
     modal.shown += LITE_FILES_PAGE;
@@ -5317,6 +5321,272 @@ function renderLiteSyncModal(state: ManagerSnapshot, m: Extract<ModalMode, { kin
     </div>`);
 }
 
+// ---------- 一桌：群发 ----------
+
+let liteBlast: BlastJob | null = null;
+let liteBlastDraft = "";
+const liteBlastPicks = new Set<string>();
+
+function liteBlastAccounts(state: ManagerSnapshot): AccountRecord[] {
+  const order = state.providers.filter((p) => p.enabled && ["muse", "dot", "xiaodou"].includes(p.id)).map((p) => p.id);
+  return order.flatMap((pid) => state.accounts.filter((a) => a.providerId === pid));
+}
+
+/** 现在不能发给它的原因，能发就是空的 */
+function liteBlastBlocked(state: ManagerSnapshot, acc: AccountRecord | undefined): string {
+  if (!acc) return t("这个号已经移除了");
+  const presence = resolveAccountPresence(state, acc);
+  if (presence.state === "offline" || acc.authState !== "authenticated") return t("要登录");
+  if (presence.state === "limited") return t("额度用完");
+  const link = liteLinkKind(state, acc);
+  if (link === "blocked") return t("被限制");
+  if (link === "offline") return t("连不上");
+  const last = liteDirectChat(state, acc)?.messages.slice(-1)[0]?.status;
+  if (last === "waiting_approval") return t("等审批");
+  if (last === "sending" || last === "streaming" || last === "queued") return t("还在回答");
+  return "";
+}
+
+function liteBlastPicked(state: ManagerSnapshot): AccountRecord[] {
+  return liteBlastAccounts(state).filter((a) => liteBlastPicks.has(`${a.providerId}:${a.uuid}`) && !liteBlastBlocked(state, a));
+}
+
+function liteBlastReady(state: ManagerSnapshot): boolean {
+  return Boolean(liteBlastDraft.trim()) && liteBlastPicked(state).length > 0;
+}
+
+function liteBlastAccount(state: ManagerSnapshot, target: BlastTarget): AccountRecord | undefined {
+  return state.accounts.find((a) => a.providerId === target.providerId && a.uuid === target.uuid);
+}
+
+function liteBlastReply(state: ManagerSnapshot, target: BlastTarget): GroupChatMessage | undefined {
+  const acc = liteBlastAccount(state, target);
+  if (!acc || !target.msgId) return undefined;
+  const chat = liteDirectChat(state, acc);
+  return [chat?.messages ?? [], ...(chat?.archivedTopics ?? []).map((x) => x.messages)].flat().find((m) => m.id === target.msgId);
+}
+
+/** 发出去以后才出错的，也算没发成 */
+function liteBlastFailed(state: ManagerSnapshot, target: BlastTarget): boolean {
+  if (target.state === "failed") return true;
+  const status = target.state === "sent" ? liteBlastReply(state, target)?.status : undefined;
+  return status === "error" || status === "needs_auth";
+}
+
+async function sendLiteBlast(target: BlastTarget, text: string): Promise<string> {
+  const { providerId, uuid } = target;
+  const old = snapshot ? liteBlastReply(snapshot, target) : undefined;
+  const again = old?.status === "error" || old?.status === "needs_auth";
+  const next = again && old
+    ? await invoke<ManagerSnapshot>("retry_direct_message", { providerId, uuid, msgId: old.id })
+    : await invoke<ManagerSnapshot>("send_direct_message", { providerId, uuid, content: text });
+  acceptSnapshot(next);
+  const acc = liteBlastAccount(next, target);
+  const messages = (acc && liteDirectChat(next, acc)?.messages) ?? [];
+  if (again && old && messages.some((m) => m.id === old.id)) return old.id;
+  return messages.filter((m) => m.role === "assistant").slice(-1)[0]?.id ?? "";
+}
+
+function startLiteBlast(job: BlastJob): void {
+  liteBlast = job;
+  void runBlast(job, {
+    blocked: (target) => (snapshot ? liteBlastBlocked(snapshot, liteBlastAccount(snapshot, target)) : ""),
+    send: sendLiteBlast,
+    look: (target) => {
+      const msg = snapshot ? liteBlastReply(snapshot, target) : undefined;
+      if (!msg || msg.status === "sending" || msg.status === "queued") return { state: "pending" };
+      if (msg.status === "error" || msg.status === "needs_auth") return { state: "failed", error: msg.error || t("登录过期了") };
+      return { state: "going" };
+    },
+    busy: (error) => /429|频繁/.test(error),
+    changed: () => rerenderPreservingScroll(),
+    sleep: (ms) => new Promise((ok) => window.setTimeout(ok, ms)),
+    now: () => Date.now(),
+  });
+}
+
+function liteBlastRow(state: ManagerSnapshot, acc: AccountRecord | undefined, note: string, tone: string, attrs = "", head = ""): string {
+  const name = acc ? localizeAccountAlias(acc.alias) : t("移除了的号");
+  const tag = attrs ? "button" : "div";
+  return `<${tag} class="lite-blast-row" ${attrs ? `${attrs} type="button"` : ""}>${head}${renderMemberAvatarNode(state, acc, name, "mini")}<b>${escapeHtml(name)}</b><em class="${tone}">${escapeHtml(note)}</em></${tag}>`;
+}
+
+function renderLiteBlastPick(state: ManagerSnapshot): string {
+  const accounts = liteBlastAccounts(state);
+  const open = accounts.filter((a) => !liteBlastBlocked(state, a));
+  const all = (list: AccountRecord[]) => list.length > 0 && list.every((a) => liteBlastPicks.has(`${a.providerId}:${a.uuid}`));
+  const chip = (kind: string, label: string, list: AccountRecord[]) =>
+    list.length ? `<button class="lite-blast-chip ${all(list) ? "on" : ""}" data-lite-do="blast-all" data-kind="${escapeHtml(kind)}" aria-pressed="${all(list)}" type="button">${escapeHtml(label)}</button>` : "";
+  const kinds = state.providers.filter((p) => open.some((a) => a.providerId === p.id));
+  const chips = chip("", t("全选 {0}", open.length), open) +
+    (kinds.length > 1 ? kinds.map((p) => { const mine = open.filter((a) => a.providerId === p.id); return chip(p.id, `${liteProviderName(p)} ${mine.length}`, mine); }).join("") : "");
+  const rows = accounts.map((a) => {
+    const why = liteBlastBlocked(state, a);
+    const id = `${a.providerId}:${a.uuid}`;
+    const on = !why && liteBlastPicks.has(id);
+    if (why === t("要登录")) {
+      return liteBlastRow(state, a, t("去登录"), "warn", `data-lite-do="blast-login" data-key="${escapeHtml(id)}"`, `<i class="lite-blast-box none"></i>`).replace("lite-blast-row", "lite-blast-row off");
+    }
+    if (why) return liteBlastRow(state, a, why, "warn", "", `<i class="lite-blast-box none"></i>`).replace("lite-blast-row", "lite-blast-row off");
+    const st = liteAccountStatus(state, a);
+    return liteBlastRow(
+      state, a, [st.text, st.sub].filter(Boolean).join(" · "), "",
+      `data-lite-do="blast-pick" data-key="${escapeHtml(id)}" role="checkbox" aria-checked="${on}"`, `<i class="lite-blast-box ${on ? "on" : ""}">${on ? "✓" : ""}</i>`
+    );
+  }).join("");
+  if (!accounts.length) {
+    return `<div class="modal-hint">${tHtml("还没有能发的号，先点加号加一个。")}</div>
+      <div class="modal-footer"><button id="modal-cancel-btn" class="btn" type="button">${tHtml("关闭")}</button></div>`;
+  }
+  const count = liteBlastPicked(state).length;
+  return `
+    <div class="lite-blast-chips">${chips}</div>
+    <div class="lite-blast-list">${rows}</div>
+    <textarea id="lite-blast-text" class="modal-textarea" rows="2" placeholder="${tHtml("写一句话，发给勾选的号")}" aria-label="${tHtml("要发的话")}">${escapeHtml(liteBlastDraft)}</textarea>
+    <div class="modal-hint">${tHtml("每个号在自己的私聊里回答，会各自用掉一点额度。")}</div>
+    <div class="modal-footer">
+      <button id="modal-cancel-btn" class="btn" type="button">${tHtml("取消")}</button>
+      <button id="lite-blast-go" class="btn primary" data-lite-do="blast-go" type="button" ${liteBlastReady(state) ? "" : "disabled"}>${count ? tHtml("发给 {0} 个号", count) : tHtml("先勾选号")}</button>
+    </div>`;
+}
+
+function liteBlastProgress(job: BlastJob): { at: number; total: number; text: string } {
+  const total = job.targets.length;
+  const over = job.targets.filter((x) => x.state === "sent" || x.state === "failed").length;
+  const at = Math.min(total, over + 1);
+  return { at: over, total, text: job.waitUntil ? t("Muse 说太频繁了，歇一会儿接着发") : t("发到第 {0} 个，共 {1} 个", at, total) };
+}
+
+function renderLiteBlastRun(state: ManagerSnapshot, job: BlastJob): string {
+  const { at, total, text } = liteBlastProgress(job);
+  const rows = job.targets.map((x) => {
+    const failed = liteBlastFailed(state, x);
+    const [note, tone] = failed ? [t("没发成"), "warn"] : x.state === "sent" ? [t("发出去了"), "ok"] : x.state === "sending" ? [t("正在发…"), "now"] : [t("排队"), ""];
+    return liteBlastRow(state, liteBlastAccount(state, x), note, tone);
+  }).join("");
+  return `
+    <div class="lite-blast-top" role="status"><strong>${escapeHtml(text)}</strong><small>${job.waitUntil ? tHtml("{0} / {1}", at, total) : tHtml("隔几秒发一个")}</small></div>
+    <div class="lite-relay-track"><i style="width:${Math.round(((at + 0.5) / total) * 100)}%"></i></div>
+    <div class="lite-blast-list">${rows}</div>
+    <div class="modal-hint">${tHtml("可以关掉这个窗口，后面的会接着发。进度在聊天列表上面。")}</div>
+    <div class="modal-footer">
+      <button class="btn" data-lite-do="blast-stop" type="button" ${job.stop ? "disabled" : ""}>${job.stop ? tHtml("正在停…") : tHtml("停下")}</button>
+      <button id="modal-cancel-btn" class="btn primary" type="button">${tHtml("关掉窗口")}</button>
+    </div>`;
+}
+
+function renderLiteBlastDone(state: ManagerSnapshot, job: BlastJob): string {
+  const failed = job.targets.filter((x) => liteBlastFailed(state, x));
+  const left = job.targets.filter((x) => x.state === "wait");
+  const good = job.targets.filter((x) => !failed.includes(x) && !left.includes(x));
+  const chat = (x: BlastTarget) => `data-lite-do="blast-chat" data-key="${escapeHtml(`${x.providerId}:${x.uuid}`)}"`;
+  const block = (title: string, rows: string) => (rows ? `<div class="lite-blast-sec">${title}</div><div class="lite-blast-card">${rows}</div>` : "");
+  const why = (x: BlastTarget) => {
+    const acc = liteBlastAccount(state, x);
+    const now = liteBlastBlocked(state, acc);
+    return liteErrorText(liteBlastReply(state, x)?.error || x.error || now || t("没发成"));
+  };
+  const again = failed.length + left.length;
+  const bad = failed.map((x) => {
+    const login = liteBlastBlocked(state, liteBlastAccount(state, x)) === t("要登录");
+    return login
+      ? liteBlastRow(state, liteBlastAccount(state, x), t("去登录"), "warn", `data-lite-do="blast-login" data-key="${escapeHtml(`${x.providerId}:${x.uuid}`)}"`)
+      : liteBlastRow(state, liteBlastAccount(state, x), why(x), "warn", chat(x));
+  }).join("") + left.map((x) => liteBlastRow(state, liteBlastAccount(state, x), t("没轮到"), "")).join("");
+  const ok = good.map((x) => {
+    const status = liteBlastReply(state, x)?.status;
+    const [note, tone] = status === "waiting_approval" ? [t("等审批"), "warn"] : status === "done" || !status ? [t("答好了"), "ok"] : [t("正在答…"), "now"];
+    return liteBlastRow(state, liteBlastAccount(state, x), `${note} ›`, tone, chat(x));
+  }).join("");
+  return `
+    <div class="lite-blast-top" role="status"><strong>${again ? tHtml("发成了 {0} 个，还差 {1} 个", good.length, again) : tHtml("{0} 个都发出去了", good.length)}</strong></div>
+    <div class="lite-blast-list plain">${block(tHtml("没发成"), bad)}${block(tHtml("发出去了，点开看回答"), ok)}</div>
+    ${again ? `<div class="modal-hint">${tHtml("只补没发成的，已经发出去的不会重发。")}</div>` : ""}
+    <div class="modal-footer">
+      <button class="btn" data-lite-do="blast-new" type="button">${tHtml("再发一句")}</button>
+      ${again
+        ? `<button class="btn primary" data-lite-do="blast-retry" type="button">${tHtml("补发这 {0} 个", again)}</button>`
+        : `<button class="btn primary" data-lite-do="blast-over" type="button">${tHtml("好")}</button>`}
+    </div>`;
+}
+
+function renderLiteBlastModal(state: ManagerSnapshot): string {
+  const job = liteBlast;
+  const body = !job ? renderLiteBlastPick(state) : job.running ? renderLiteBlastRun(state, job) : renderLiteBlastDone(state, job);
+  return `
+    <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
+      <div class="modal-card lite-blast-card">
+        <div class="modal-title lite-blast-title"><span>${tHtml("群发")}</span>${job && !job.running ? `<button id="modal-cancel-btn" class="wx-drawer-close" type="button" aria-label="${tHtml("关闭")}">×</button>` : ""}</div>
+        ${job ? `<div class="lite-blast-said">${escapeHtml(job.text)}</div>` : ""}
+        ${body}
+      </div>
+    </div>`;
+}
+
+/** 窗口关了以后，聊天列表上面留一条，点开接着看 */
+function renderLiteBlastBar(state: ManagerSnapshot): string {
+  const job = liteBlast;
+  if (!job || modal.kind === "lite-blast") return "";
+  const again = job.targets.filter((x) => x.state === "wait" || liteBlastFailed(state, x)).length;
+  const text = job.running ? liteBlastProgress(job).text : again ? t("{0} 个没发成", again) : t("都发出去了");
+  return `<div class="lite-live-bar lite-blast-bar" role="status">
+    <button class="lite-relay-head" data-lite-do="blast-open" type="button">${LITE_ICON.horn}<span>${escapeHtml(t("群发：{0}", text))}</span></button>
+    ${job.running
+      ? `<button class="mini-btn" data-lite-do="blast-stop" type="button" ${job.stop ? "disabled" : ""}>${tHtml("停下")}</button>`
+      : `<button class="mini-btn" data-lite-do="blast-over" type="button">${tHtml("知道了")}</button>`}
+  </div>`;
+}
+
+async function liteBlastDo(action: string, el: HTMLElement): Promise<void> {
+  const state = snapshot;
+  if (!state) return;
+  const key = el.dataset.key ?? "";
+  const acc = state.accounts.find((a) => `${a.providerId}:${a.uuid}` === key);
+  if (action === "blast-open") {
+    mobileQuickMenuOpen = false;
+    desktopQuickMenuOpen = false;
+    return setModal({ kind: "lite-blast" });
+  }
+  if (action === "blast-pick" && key) {
+    if (!liteBlastPicks.delete(key)) liteBlastPicks.add(key);
+    return rerenderPreservingScroll();
+  }
+  if (action === "blast-all") {
+    const kind = el.dataset.kind ?? "";
+    const list = liteBlastAccounts(state).filter((a) => (!kind || a.providerId === kind) && !liteBlastBlocked(state, a)).map((a) => `${a.providerId}:${a.uuid}`);
+    const on = list.every((id) => liteBlastPicks.has(id));
+    for (const id of list) {
+      if (on) liteBlastPicks.delete(id);
+      else liteBlastPicks.add(id);
+    }
+    return rerenderPreservingScroll();
+  }
+  if (action === "blast-go") {
+    if (liteBlast || !liteBlastReady(state)) return;
+    const job = newBlast(liteBlastDraft.trim(), liteBlastPicked(state));
+    liteBlastDraft = "";
+    return startLiteBlast(job);
+  }
+  if (action === "blast-stop" && liteBlast?.running) {
+    liteBlast.stop = true;
+    return rerenderPreservingScroll();
+  }
+  if (action === "blast-retry" && liteBlast && !liteBlast.running) {
+    if (requeue(liteBlast, (x) => liteBlastFailed(state, x))) return startLiteBlast(liteBlast);
+    return;
+  }
+  if (action === "blast-new" || action === "blast-over") {
+    if (liteBlast?.running) return;
+    liteBlast = null;
+    if (action === "blast-over" && modal.kind === "lite-blast") return closeCurrentModal();
+    return rerenderPreservingScroll();
+  }
+  if ((action === "blast-login" || action === "blast-chat") && acc) {
+    await setModal({ kind: "none" });
+    return openLiteMember(acc);
+  }
+}
+
 /** 别的设备上谁在回答。答完整段传过来 */
 function renderLiteSyncBusyBar(state: ManagerSnapshot, group: GroupChatRecord): string {
   const busyThere = (state.chatSync?.busy ?? []).filter((b) => b.groupId === group.id);
@@ -5333,6 +5603,7 @@ function renderLiteSyncBusyBar(state: ManagerSnapshot, group: GroupChatRecord): 
 function renderLiteModal(state: ManagerSnapshot): string | null {
   const cur = modal;
   if (cur.kind === "lite-sync") return renderLiteSyncModal(state, cur);
+  if (cur.kind === "lite-blast") return renderLiteBlastModal(state);
   if (cur.kind === "lite-forward") return renderLiteForwardModal(state, cur);
   if (cur.kind === "lite-info") {
     const target = liteTarget(cur.id);
@@ -6175,6 +6446,12 @@ function initLiteSorting(): void {
       if (!phone && modal.kind === "none") openLiteRowMenu(id, ...at(ev, el));
       return;
     }
+    const face = el?.closest<HTMLElement>(".group-msg.assistant .group-msg-avatar-btn");
+    if (face) {
+      ev.preventDefault();
+      if (!phone) mentionLiteFace(face);
+      return;
+    }
     const msgId = liteMsgAt(el);
     if (!msgId) return;
     ev.preventDefault();
@@ -6255,6 +6532,34 @@ function initLiteSwipe(): void {
   }, true);
 }
 
+/** 长按（电脑上右键）群里的头像：输入框里 @ 它。点一下还是去它的私聊 */
+function mentionLiteFace(face: HTMLElement): boolean {
+  const group = snapshot && resolveEffectiveActiveGroup(snapshot);
+  const input = document.querySelector<HTMLTextAreaElement>("#group-chat-input");
+  if (!snapshot || !group || !input || input.disabled) return false;
+  const state = snapshot;
+  const uuid = face.dataset.openExtAgentId ?? face.dataset.jumpUuid ?? "";
+  const key = group.members.find((m) => m.uuid === uuid || m.uuid.split("#")[0] === uuid);
+  if (!key) {
+    showInlineNotice(t("它已经不在这个群里了"));
+    return true;
+  }
+  const members = group.members.map((m) => ({ key: m, alias: resolveMemberMeta(state, m).alias }));
+  const name = formatDisambiguatedMentionLabel(resolveMemberMeta(state, key).alias, memberProviderTag(key.providerId), key.uuid, members);
+  const text = input.value;
+  // 已经 @ 过就不再加一遍
+  if (!extractComposerAtMentions(text, members).targets.some((k) => sameAccountKey(k, key))) {
+    const at = document.activeElement === input ? input.selectionStart ?? text.length : text.length;
+    const before = text.slice(0, at);
+    const add = `${before && !/\s$/.test(before) ? " " : ""}@${name} `;
+    input.value = before + add + text.slice(at);
+    input.setSelectionRange(at + add.length, at + add.length);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  input.focus();
+  return true;
+}
+
 /** 点在哪条消息的气泡上。输入框、正在选字的那条不算 */
 function liteMsgAt(el: HTMLElement | null): string {
   if (!el?.closest(".group-bubble") || el.closest("input, textarea, video, audio")) return "";
@@ -6276,11 +6581,12 @@ function initLiteLongPress(): void {
     if (ev.pointerType === "mouse" || !isMobilePlatform(snapshot?.platform) || liteMsgMenu) return;
     const el = ev.target as HTMLElement | null;
     if (liteSelectingMsg && !el?.closest(`[data-msg-id="${CSS.escape(liteSelectingMsg)}"]`)) liteSelectingMsg = "";
-    const id = liteMsgAt(el);
+    const face = el?.closest<HTMLElement>(".group-msg.assistant .group-msg-avatar-btn");
+    const id = face ? "face" : liteMsgAt(el);
     if (!id) return;
     const timer = window.setTimeout(() => {
       press = null;
-      if (!openLiteMsgMenu(id, 0, 0)) return;
+      if (face ? !mentionLiteFace(face) : !openLiteMsgMenu(id, 0, 0)) return;
       suppressLiteTapUntil = Date.now() + 700;
       navigator.vibrate?.(12);
     }, 420);
@@ -6490,6 +6796,11 @@ function initLiteActions(): void {
   document.addEventListener("input", (ev) => {
     const el = ev.target;
     if (el instanceof HTMLTextAreaElement && el.id === "lite-notice-input" && modal.kind === "lite-notice") modal.draft = el.value;
+    if (el instanceof HTMLTextAreaElement && el.id === "lite-blast-text") {
+      liteBlastDraft = el.value;
+      const go = document.querySelector<HTMLButtonElement>("#lite-blast-go");
+      if (go && snapshot) go.disabled = !liteBlastReady(snapshot);
+    }
     if (el instanceof HTMLInputElement && el.id === "lite-member-search" && !(ev as InputEvent).isComposing) {
       liteMemberQuery = el.value;
       rerenderPreservingScroll();
@@ -7478,6 +7789,7 @@ let modalCardScrollTop = 0;
 let lastRenderedModalKind: ModalMode["kind"] = "none";
 let modalInnerScrollTops: Record<string, number> = {};
 const MODAL_INNER_SCROLL_SELECTORS = [
+  ".lite-blast-list",
   ".group-member-picker",
   ".tpl-list",
   ".ext-list",
@@ -9756,6 +10068,10 @@ function renderDesktopQuickMenu(state: ManagerSnapshot): string {
         <span class="wx-plus-icon">${ICON_GROUP}</span>
         <span>${tHtml("建一个群")}</span>
       </button>
+      <button class="wx-plus-item" data-lite-do="blast-open" type="button">
+        <span class="wx-plus-icon">${LITE_ICON.horn}</span>
+        <span>${tHtml("群发")}</span>
+      </button>
     </div>
   `;
 }
@@ -10608,6 +10924,7 @@ function renderDesktopMiddleColumn(state: ManagerSnapshot, provider: ProviderInf
       </div>
       ${renderDesktopQuickMenu(state)}
       ${renderConflictsHtml(state)}
+      ${renderLiteBlastBar(state)}
       <div class="wx-list-scroll account-list" data-lite-tab-body="${liteTab}">
         ${desktopTab === "chats" && liteTab === "chats" && !desktopSearchQuery.trim() ? renderStartupChecks(state) : ""}
         ${bodyHtml}
@@ -18035,6 +18352,7 @@ function renderMobileQuickMenu(state: ManagerSnapshot): string {
     <div id="mobile-quick-backdrop" class="mobile-quick-backdrop"></div>
     <div class="mobile-quick-menu" role="menu">
       <button class="mobile-quick-item" data-quick-action="create-group" type="button">${ICON_GROUP}<span>${tHtml("建一个群")}</span></button>
+      <button class="mobile-quick-item" data-lite-do="blast-open" type="button">${LITE_ICON.horn}<span>${tHtml("群发")}</span></button>
       ${providers
         .map(
           (p) =>
@@ -18141,6 +18459,7 @@ function renderLiteMobileHome(state: ManagerSnapshot): string {
           </label>`
         : ""
     }
+    ${renderLiteBlastBar(state)}
     <div class="mobile-im-scroll lm-scroll" data-lite-tab-body="${liteTab}">
       ${members || q ? "" : renderStartupChecks(state)}
       ${body}
@@ -19591,7 +19910,7 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
       ? `
       <div class="group-chat-header cue-direct-header wx-direct-header" data-wx-drag="1">
         <div class="cue-direct-identity wx-direct-ident" data-wx-drag="1">
-          ${cfg.presenceDotHtml ?? ""}
+          <span class="lite-direct-face">${cfg.avatarHtml}${cfg.presenceDotHtml ?? ""}</span>
           <span class="cue-direct-name">${escapeHtml(cfg.displayName)}</span>
           ${liteMuted(`acc:${cfg.providerId}:${cfg.uuid}`) ? `<i class="lite-title-bell" title="${tHtml("消息免打扰")}">${LITE_ICON.bellOff}</i>` : ""}
           ${cfg.modeSegHtml === undefined ? cfg.badgeHtml : ""}
@@ -19610,7 +19929,7 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
       <div class="group-chat-header cue-direct-header wx-mob-chat-header">
         <div class="cue-direct-identity wx-mob-direct-ident">
           ${isMobile && cfg.isModal ? `<button id="modal-cancel-btn" class="lite-back" type="button" aria-label="${tHtml("返回")}">${LITE_ICON.back}</button>` : ""}
-          ${cfg.presenceDotHtml ?? ""}
+          ${isMobile ? `<span class="lite-direct-face">${cfg.avatarHtml}${cfg.presenceDotHtml ?? ""}</span>` : cfg.presenceDotHtml ?? ""}
           <div class="cue-direct-title-col">
             <div class="cue-direct-title-row">
               <span class="cue-direct-name">${escapeHtml(cfg.displayName)}</span>
@@ -22213,6 +22532,7 @@ function render(): void {
     "group-chat-input",
     "lite-phrase-input",
     "lite-notice-input",
+    "lite-blast-text",
     "lite-member-search",
     "lite-relay-script",
     "lite-relay-brief",
