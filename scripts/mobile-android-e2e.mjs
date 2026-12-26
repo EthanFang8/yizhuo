@@ -257,7 +257,7 @@ try {
     return `data:image/png;base64,${readFileSync("/tmp/face.png").toString("base64")}`;
   };
   const den = hostLan(8939, {
-    gift: { logins: crew.map(([p, u, name]) => ({ p, u, name, at: Date.now(), born: Date.now(), light: true, cookies: [cookie(p === "muse" ? ".meta.ai" : ".doubao.com", "yizhuo_e2e")] })), left: [] },
+    gift: { logins: crew.map(([p, u, name]) => ({ p, u, name, at: Date.now(), born: Date.now(), light: true, cookies: [p === "muse" ? cookie(".muse.ai", "yizhuo_e2e") : cookie(".doubao.com", "sessionid")] })), left: [] },
     onScan: () => Promise.resolve(),
   });
   await den.pc.hello(true);
