@@ -837,7 +837,7 @@ fn relink(
 fn apply(locked: &mut InnerState, book: &mut Book, wires: Vec<(u64, Wire)>, cursor: u64) -> Result<Applied, String> {
   let mut out = Applied::default();
   let mut entries: Vec<(String, Option<Entry>)> = Vec::new();
-  let mut people = false;
+  let (mut people, mut tell_again) = (false, false);
   for (seq, wire) in &wires {
     if let Wire::Device(device) = wire {
       if device.id == book.config.dev {
@@ -847,9 +847,17 @@ fn apply(locked: &mut InnerState, book: &mut Book, wires: Vec<(u64, Wire)>, curs
       if device.gone {
         book.devices.remove(&device.id);
       } else {
+        // 那台刚更新：它还是旧版时看不懂这台说的「收得了头像」，丢掉了，要再说一遍
+        tell_again |= device.faces && book.devices.get(&device.id).is_some_and(|before| !before.faces);
         book.devices.insert(device.id.clone(), device.clone());
       }
       entries.push((wire.name(), Some(Entry { stamp: wire.stamp(), seq: *seq, base: None })));
+    }
+  }
+  if tell_again {
+    let name = format!("dev:{}", book.config.dev);
+    if let Some(mine) = book.entries.get(&name) {
+      entries.push((name, Some(Entry { stamp: String::new(), seq: mine.seq, base: None })));
     }
   }
   let alias = aliases(&locked.store, book);
@@ -2111,6 +2119,35 @@ mod tests {
     // 旧版本发来的设备信息里没有这一项，读得懂，当它收不了
     let old: Wire = serde_json::from_str(r#"{"t":"dev","id":"x","name":"n","platform":"ios","accounts":[]}"#).unwrap();
     assert!(matches!(old, Wire::Device(d) if !d.faces));
+  }
+
+  /// 手机先更新、电脑后更新：电脑还是旧版时没记下手机收得了头像
+  #[tokio::test]
+  async fn avatars_come_when_the_computer_updates_last() {
+    let relay = Relay::start().await;
+    let pc = device(&[(1, "小缪", None)]).await;
+    let phone = device(&[(1, "小缪", None)]).await;
+    link(&relay, &pc, &phone).await;
+    settle(&pc, &phone).await;
+    let img = picture(1, 24);
+    wear(&pc, 1, Some(&img)).await;
+    // 两边都当对方是旧版；电脑刚更新，会把自己的情况重新发一次，手机不会
+    for mgr in [&pc, &phone] {
+      let mut guard = mgr.chat_sync.book();
+      guard.as_mut().unwrap().devices.values_mut().for_each(|d| d.faces = false);
+    }
+    {
+      let mut guard = pc.chat_sync.book();
+      let book = guard.as_mut().unwrap();
+      let mine = format!("dev:{}", book.config.dev);
+      book.entries.get_mut(&mine).unwrap().stamp.clear();
+    }
+    settle(&pc, &phone).await;
+    settle(&pc, &phone).await;
+    assert_eq!(face(&phone, 1).await.as_deref(), Some(img.as_str()));
+    // 说过一遍就够，不会两台来回说个没完
+    settle(&pc, &phone).await;
+    assert!(waiting(&pc).await.is_empty() && waiting(&phone).await.is_empty());
   }
 
   #[test]

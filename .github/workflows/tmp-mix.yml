@@ -17,6 +17,7 @@ jobs:
       - run: sudo apt-get update -q && sudo apt-get install -yq libwebkit2gtk-4.1-dev librsvg2-dev libpipewire-0.3-dev libclang-dev libgbm-dev libegl-dev libxdo-dev >/dev/null
       - uses: dtolnay/rust-toolchain@stable
       - run: npm ci && npx vite build
+      - run: cd src-tauri && cargo test --lib
       - name: Build both versions
         run: |
           git worktree add /tmp/old v0.1.14 && cp -r dist /tmp/old/dist
@@ -32,12 +33,3 @@ jobs:
           build "$PWD" new
           ls -l /tmp/bin-*
       - run: bash .github/mix/run.sh /tmp/bin-old /tmp/bin-new
-  web:
-    runs-on: macos-15
-    timeout-minutes: 30
-    env: { HOMEBREW_NO_AUTO_UPDATE: 1 }
-    steps:
-      - uses: actions/checkout@v7
-        with: { persist-credentials: false }
-      - run: command -v xcodegen >/dev/null || brew install -q xcodegen
-      - run: bash scripts/ios-web/run.sh
