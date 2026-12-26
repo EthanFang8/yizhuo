@@ -33,3 +33,4 @@ src-tauri/tauri.desktop.pro.conf.json
 src/extensions/local/
 scripts/ios-ui/*.xcodeproj
 scripts/ios-web/*.xcodeproj
+shots/
