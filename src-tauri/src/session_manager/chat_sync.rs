@@ -500,7 +500,7 @@ fn account_of<'a>(store: &'a mut AccountsStoreFile, key: &AccountKey) -> Option<
 /// 头像先到、号后来才登录的，这时补上
 fn fill_faces(store: &mut AccountsStoreFile, book: &Book, alias: &HashMap<AccountKey, AccountKey>) -> bool {
   let mut filled = false;
-  for acc in store.accounts.iter_mut().filter(|a| a.avatar_url.as_deref().is_none_or(|u| u.trim().is_empty())) {
+  for acc in store.accounts.iter_mut().filter(|a| !a.avatar_url.as_deref().is_some_and(|u| u.starts_with("data:image/"))) {
     let key = AccountKey { provider_id: acc.provider_id.clone(), uuid: acc.uuid.clone() };
     let theirs = alias.iter().filter(|(_, mine)| **mine == key).map(|(theirs, _)| theirs).chain([&key]);
     let found = theirs
@@ -880,8 +880,8 @@ fn apply(locked: &mut InnerState, book: &mut Book, wires: Vec<(u64, Wire)>, curs
         let before = book.entries.get(&name).and_then(|e| e.base.clone());
         let mine = alias.get(&face.acct).unwrap_or(&face.acct);
         if let (Some(img), Some(acc)) = (&img, account_of(&mut locked.store, mine)) {
-          // 这台自己抓到的头像不动，只换上次从那台来的
-          let old = acc.avatar_url.as_deref().filter(|a| !a.trim().is_empty());
+          // 这台自己抓到的头像不动，只换上次从那台来的。只有一个网址的不算：官网的图常常打不开
+          let old = acc.avatar_url.as_deref().filter(|a| a.starts_with("data:image/"));
           if old != Some(img.as_str()) && (old.is_none() || old == before.as_deref()) {
             acc.avatar_url = Some(img.clone());
             out.changed = true;
@@ -2051,6 +2051,7 @@ mod tests {
     wear(&pc, 3, Some(&three)).await;
     wear(&pc, 4, Some(&four)).await;
     wear(&phone, 12, Some(&own)).await;
+    wear(&phone, 11, Some("https://example.com/gone.png")).await;
     link(&relay, &pc, &phone).await;
     settle(&pc, &phone).await;
     assert_eq!(face(&phone, 11).await.as_deref(), Some(one.as_str()));
