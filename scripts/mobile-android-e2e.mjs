@@ -17,8 +17,9 @@ const shot = (name) => {
   spawnSync("convert", ["/tmp/s.png", "-resize", "50%", "-quality", "62", `shots/${name}.jpg`]);
 };
 const pid = () => sh(`pidof ${PKG}`);
+// 读界面用的 uiautomator 自己偶尔会崩，跟一桌无关，不算
 const crashes = (when) => {
-  const log = sh(`logcat -d -v brief 2>/dev/null | grep -E "FATAL EXCEPTION|Fatal signal|RustPanic|panicked at|ANR in ${PKG}" | head -20`);
+  const log = sh(`logcat -d -v brief 2>/dev/null | grep -E "FATAL EXCEPTION|Fatal signal|RustPanic|panicked at|ANR in ${PKG}" | grep -v "FATAL EXCEPTION: UiAutomation" | head -20`);
   if (log.includes(PKG) || /panicked at|FATAL EXCEPTION|Fatal signal/.test(log)) {
     fail(`${when}: ${log.replace(/\n/g, " / ").slice(0, 600)}`);
     console.log(sh(`logcat -d -v brief | grep -A30 -E "FATAL EXCEPTION|Fatal signal|panicked at" | head -80`));
@@ -284,8 +285,10 @@ try {
   await all("群里三条回答", ".group-msg.assistant .group-msg-avatar img, .group-msg.assistant .avatar img", 3);
   await sleep(1000); shot("f3-group");
   await back();
-  // 收尾
-  await js(`(async()=>{for(const [p,u] of ${JSON.stringify(crew)})await window.__TAURI_INTERNALS__.invoke('remove_account',{providerId:p,uuid:u});await window.__TAURI_INTERNALS__.invoke('chat_sync_leave',{everywhere:true});await window.__TAURI_INTERNALS__.invoke('delete_group_chat',{groupId:'g-face'}).catch(()=>1);return 1})()`);
+  // 收尾：直接叫后台删的，界面不会自己跟着变，重新载入一次
+  await js(`(async()=>{const call=window.__TAURI_INTERNALS__.invoke;await call('chat_sync_leave',{everywhere:true});for(const [p,u] of ${JSON.stringify(crew)})await call('remove_account',{providerId:p,uuid:u});await call('delete_group_chat',{groupId:'g-face'});setTimeout(()=>location.reload(),100);return 1})()`);
+  await sleep(6000); await connect(isApp);
+  if (await js("Boolean(document.querySelector('[data-chat-entry-id=\"group:g-face\"]'))")) fail("头像那一段没收拾干净");
   den.close();
   crashes("头像");
   // 2. 走自己的中转
