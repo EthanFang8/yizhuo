@@ -5258,7 +5258,7 @@ function renderLiteSyncModal(state: ManagerSnapshot, m: Extract<ModalMode, { kin
   const step = pair ? renderLitePair(state, pair) : "";
   if (step) return shell(step);
   const paste = `
-    <textarea id="lite-sync-code" class="modal-textarea" rows="3" placeholder="yizhuo://…" aria-label="${tHtml("连接码")}" ${off}>${escapeHtml(m.codeDraft)}</textarea>
+    <textarea id="lite-sync-code" class="modal-textarea" rows="3" placeholder="yizhuo://…" aria-label="${tHtml("连接码")}" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" ${off}>${escapeHtml(m.codeDraft)}</textarea>
     <button class="btn" data-lite-do="sync-join" type="button" ${off}>${m.saving ? tHtml("正在连接…") : tHtml("用连接码连上")}</button>`;
   const relay = `
     <div class="modal-hint">${tHtml("同一个 WiFi 以外也要同步，需要一个中转：你自己的一个小网址，电脑关着时替你存消息。内容先加密再放上去，它看不到；登录信息不会放上去。")} <button class="mini-link-btn" data-lite-do="sync-guide" type="button">${tHtml("还没有？照着点几下就能搭一个，免费")}</button></div>

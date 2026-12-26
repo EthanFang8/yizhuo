@@ -26,6 +26,21 @@ const crashes = (when) => {
   }
 };
 const start = () => sh(`am start -n ${PKG}/.MainActivity`);
+const lastExit = () => sh(`dumpsys activity exit-info ${PKG}`).match(/process=com\.ethanfang\.yizhuo reason=.*/)?.[0] ?? "";
+const launch = async (what, ms) => {
+  start();
+  await sleep(ms);
+  // 模拟器里的谷歌服务偶尔会自己重启，正在用它字体的软件都会被系统一起关掉。只有这一种才再开一次
+  if (!pid() && lastExit().includes("DEPENDENCY DIED")) {
+    console.log(`::notice title=android::谷歌服务重启，把一桌一起关了，再开一次（${what}）`);
+    start();
+    await sleep(ms);
+  }
+  if (pid()) return;
+  fail(`${what}打不开`);
+  console.log("上次怎么退出的", lastExit());
+  console.log(sh(`logcat -d -v brief | grep -iE "yizhuo|ndk_translation|AndroidRuntime|DEBUG|libc |tombstone|SIG" | grep -v "^[VD]/" | cut -c1-240 | tail -90`));
+};
 const apk = (debug) => `apk/${readdirSync("apk").find((f) => f.includes("x86_64") === debug)}`;
 
 sh("settings put secure show_ime_with_hard_keyboard 1; settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0");
@@ -34,18 +49,7 @@ console.log("abis", sh("getprop ro.product.cpu.abilist"), "webview", sh("dumpsys
 // 1. 给人装的包
 sh("logcat -c");
 adb("install", "-r", apk(false));
-start();
-await sleep(45000);
-// 模拟器里的谷歌服务偶尔会自己重启，正在用它字体的软件都会被系统一起关掉。只有这一种才再开一次
-if (!pid() && sh(`dumpsys activity exit-info ${PKG}`).match(/process=com\.ethanfang\.yizhuo reason=.*/)?.[0].includes("DEPENDENCY DIED")) {
-  console.log("::notice title=android::谷歌服务重启，把一桌一起关了，再开一次");
-  start();
-  await sleep(45000);
-}
-if (!pid()) {
-  fail("给人装的包打不开");
-  console.log(sh(`logcat -d -v brief | grep -iE "yizhuo|ndk_translation|AndroidRuntime|DEBUG|libc |tombstone|SIG" | grep -v "^[VD]/" | cut -c1-240 | tail -90`));
-}
+await launch("给人装的包", 45000);
 shot("a1-phone-build");
 crashes("给人装的包");
 console.log("focus", sh("dumpsys window | grep -m1 mCurrentFocus"));
@@ -56,9 +60,7 @@ sh("logcat -c");
 adb("install", "-r", apk(true));
 // 系统问要不要允许通知的弹窗会盖住后面的截图，先允许
 sh(`pm grant ${PKG} android.permission.POST_NOTIFICATIONS`);
-start();
-await sleep(20000);
-if (!pid()) fail("调试包打不开");
+await launch("调试包", 20000);
 let ws, id = 0;
 const waiting = new Map();
 const connect = async (match) => {

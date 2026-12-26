@@ -68,9 +68,12 @@ final class Tap: XCTestCase {
   func test7Faces() throws {
     guard let code = try? String(contentsOfFile: "/tmp/yizhuo-ios/code.txt", encoding: .utf8) else { throw XCTSkip("没有电脑可连") }
     tap("加账号或建群"); tap("连电脑")
-    app.webViews.staticTexts["扫不了？贴连接码"].firstMatch.tap(); sleep(1)
+    // 折叠的那一行在系统眼里是什么控件说不准，按字找
+    let more = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "贴连接码")).firstMatch
+    if !more.waitForExistence(timeout: 10) { print(app.webViews.firstMatch.debugDescription); shot("9-missing"); XCTFail("没有「贴连接码」"); return }
+    more.tap(); sleep(1); shot("9-paste")
     let field = app.webViews.textViews.firstMatch
-    XCTAssertTrue(field.waitForExistence(timeout: 5), "没有贴连接码的框")
+    if !field.waitForExistence(timeout: 5) { print(app.webViews.firstMatch.debugDescription); XCTFail("没有贴连接码的框"); return }
     field.tap(); sleep(1); field.typeText(code); sleep(1)
     tap("用连接码连上"); sleep(12); shot("9-linked")
     let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
