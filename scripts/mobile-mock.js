@@ -109,15 +109,15 @@ if(location.hash.startsWith("#quota")){
  const sm="M28 52q12 10 24 0",fl="M30 54h20",o="M34 53q6 6 12 0";
  const mu=(i,n,used,sub,x={},c)=>A("muse","q"+i,n,{quotaPercent:100-used,quotaText:used>=100?"额度已用尽":"已用 "+used+"%",quotaDetail:Q("5小时限额",used+"%",sub,used),avatarUrl:face(...c),...x});
  S.accounts=[
-  mu(1,"01 工作号",42,"将在 今天 18:30 重置",{},["#5b8cff","#7ad1ff",sm]),
-  mu(2,"02 备用号",91,"将在 今天 16:05 重置",{},["#ff9a5a","#ffcf6b",o]),
+  mu(1,"01 工作号",42,"将在 今天 18:30 重置",{quotaBorrowed:true,quotaAtMs:now-60000},["#5b8cff","#7ad1ff",sm]),
+  mu(2,"02 备用号",91,"将在 今天 16:05 重置",{quotaBorrowed:true,quotaAtMs:now-3*3600000-1000},["#ff9a5a","#ffcf6b",o]),
   mu(3,"03 视频号",18,"将在 今天 20:10 重置",{quotaDetail:Q("5小时限额","18%","将在 今天 20:10 重置",18,"额外额度","已用 10%","有效期至 2027-01-31",10)},["#a374ff","#ff8fd0",sm]),
   mu(4,"04 老号",100,"将在 今天 15:20 重置",{quotaDetail:Q("5小时限额","100%","将在 今天 15:20 重置",100,"额外额度","已用 30%","有效期至 2027-01-31",30)},["#31c9a5","#8be36a",fl]),
   mu(5,"05 图片号",100,"将在 12月29日 09:00 重置",{},["#ff6f91","#ff9671",fl]),
-  mu(6,"06 专门写小红书和朋友圈长文案的号",64,"将在 今天 22:45 重置",{quotaDetail:Q("5小时限额","64%","将在 今天 22:45 重置",64,"额外额度","已用 45%","有效期至 2027-01-31",45)},["#4aa8ff","#5fe0c8",o]),
+  mu(6,"06 专门写小红书和朋友圈长文案的号",64,"将在 今天 22:45 重置",{quotaBorrowed:true,quotaAtMs:now-26*3600000,quotaDetail:Q("5小时限额","64%","将在 今天 22:45 重置",64,"额外额度","已用 45%","有效期至 2027-01-31",45)},["#4aa8ff","#5fe0c8",o]),
   A("muse","q7","07 新号",{authState:"logged_out"}),
   A("muse","q8","08 刚加的号",{quotaText:null}),
-  mu(9,"09 翻译号",5,"将在 今天 23:00 重置",{},["#ffb03a","#ff7d7d",sm]),
+  mu(9,"09 翻译号",5,"将在 今天 23:00 重置",{quotaBorrowed:true,quotaAtMs:0},["#ffb03a","#ff7d7d",sm]),
   A("dot","d1","家里的 GPT",{lightweightChat:true}),
   A("xiaodou","x1","小豆",{lightweightChat:true,quotaText:"剩余 80%",quotaPercent:80,avatarUrl:face("#4f7bff","#9ab8ff",sm)})];
  const mk=(id,n,l)=>g(id,n,[],l.map(i=>k("muse","q"+i)));

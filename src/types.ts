@@ -460,6 +460,10 @@ export interface AccountRecord {
   quotaText: string | null;
   quotaPercent: number | null;
   quotaDetail: QuotaDetail | null;
+  /** 额度是什么时候问到的，0 是不知道 */
+  quotaAtMs?: number;
+  /** 是电脑告诉的，不是这台问到的 */
+  quotaBorrowed?: boolean;
   authState: AuthState;
   cookieExpiresAtMs: number | null;
   cookieSessionOnly: boolean;

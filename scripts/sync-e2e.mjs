@@ -125,13 +125,17 @@ try {
   const accounts = new DatabaseSync(join(process.env.APPDATA ?? "", "com.ethanfang.yizhuo", "accounts.db"));
   const face = "https://avatars.githubusercontent.com/u/9919?s=200&v=4";
   accounts.prepare("UPDATE accounts SET payload=json_set(payload,'$.avatarUrl',?) WHERE id=?").run(face, `muse:${byUrl}`);
+  // 额度也由电脑告诉手机
+  const used = { planLabel: "Muse Pro", planValue: "已用 36%", planSubtext: "将在 1月2日重置", planUsedPercent: 36 };
+  accounts.prepare("UPDATE accounts SET payload=json_set(payload,'$.quotaDetail',json(?),'$.quotaAtMs',?) WHERE id=?").run(JSON.stringify(used), Date.now(), `muse:${byUrl}`);
   check(accounts.prepare("SELECT payload FROM accounts WHERE id=?").get(`muse:${byUrl}`).payload.includes("githubusercontent"), "电脑上存的是一个网址");
   accounts.close();
   ui = await open(appExe);
   await until(async () => (await lan.hello().then(() => true, () => false)), "电脑重开后，手机自己连得上", 60);
-  await lan.device([], { faces: true });
+  await lan.device([], { faces: true, quotas: true });
   await until(async () => (await lan.pull()).some((x) => x.t === "fc" && x.acct.uuid === byUrl && x.img.startsWith("data:image/")), "只有网址的头像，取成图片发给了手机", 60);
   check((await state()).accounts.find((a) => a.uuid === byUrl).avatarUrl.startsWith("data:image/"), "电脑上也换成了图片");
+  await until(async () => (await lan.pull()).some((x) => x.t === "qa" && x.acct.uuid === byUrl && x.detail?.planUsedPercent === 36 && x.at > 0), "这个号用了多少，也告诉了手机", 30);
   const bundle = readFileSync((await ui.invoke("export_diagnostic_bundle", { summary: null })).savedLocalPath, "utf8");
   console.log("日志里的头像", bundle.slice(bundle.indexOf('"avatars"'), bundle.indexOf('"avatars"') + 1400).replace(/\s+/g, " "));
   check(/"fetched": "ok/.test(bundle) && /"sent": "yes"/.test(bundle) && !bundle.includes("?s=200") && !bundle.includes("FAKE-LOGIN"), "导出的日志里看得出头像走到哪一步，不带完整网址和登录");

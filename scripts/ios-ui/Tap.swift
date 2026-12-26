@@ -80,6 +80,11 @@ final class Tap: XCTestCase {
     if allow.exists { allow.buttons.element(boundBy: allow.buttons.count - 1).tap(); sleep(8) }
     app.terminate(); app.launch(); sleep(12); shot("9-faces-list")
     tap("成员"); shot("9-faces-members")
+    // 额度跟着过来了：iPhone 自己问不到，是电脑说的
+    for used in ["已用 36%", "已用 88%", "已用 52%"] {
+      let bar = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", used)).firstMatch
+      XCTAssertTrue(bar.waitForExistence(timeout: 5), "成员页没有「\(used)」")
+    }
     tap("聊天"); tap("选题会"); sleep(2); shot("9-faces-group")
   }
   func test5Members() { sleep(3); shot("7-members") }

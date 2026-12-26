@@ -96,6 +96,7 @@ mod auth_providers;
 mod bridges_im;
 mod chat_mute;
 mod chat_pair;
+mod chat_quota;
 pub use chat_pair::PairOffer;
 mod chat_sync;
 mod chat_wire;

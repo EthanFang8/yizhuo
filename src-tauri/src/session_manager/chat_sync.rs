@@ -9,6 +9,7 @@
 use super::chat_wire::*;
 use super::*;
 use super::chat_pair::PairView;
+use super::chat_quota::{drop_worn_out, has_quota, quota_to_say, take_quota};
 use crate::chat_link::{ChatLink, Door, LinkError, PullResult, PulledItem, PushItem, PushResult, RelayClient, MAX_FILE_BYTES};
 use crate::lan_link::LanHost;
 use crate::lan_room::Room;
@@ -523,6 +524,43 @@ fn fill_faces(store: &mut AccountsStoreFile, book: &Book, alias: &HashMap<Accoun
   filled
 }
 
+/// 额度先到、号后来才登录的，这时补上；听来的太旧了就不留
+fn fill_quotas(store: &mut AccountsStoreFile, book: &Book, alias: &HashMap<AccountKey, AccountKey>) -> bool {
+  let mut filled = false;
+  for acc in &mut store.accounts {
+    filled |= drop_worn_out(acc);
+    if has_quota(acc) || acc.auth_state != AuthState::Authenticated {
+      continue;
+    }
+    let key = AccountKey { provider_id: acc.provider_id.clone(), uuid: acc.uuid.clone() };
+    let newest = alias
+      .iter()
+      .filter(|(_, mine)| **mine == key)
+      .map(|(theirs, _)| theirs)
+      .chain([&key])
+      .flat_map(|k| book.devices.keys().map(move |dev| quota_name(dev, k)))
+      .filter_map(|name| serde_json::from_str::<WireQuota>(book.entries.get(&name)?.base.as_deref()?).ok())
+      .max_by_key(|said| said.at);
+    filled |= newest.is_some_and(|said| take_quota(acc, &said));
+  }
+  filled
+}
+
+/// 这台问到的额度里，有哪些还没告诉别的设备
+fn quotas_to_send(store: &AccountsStoreFile, book: &Book) -> Vec<Outgoing> {
+  let able: Vec<&str> = book.devices.values().filter(|d| d.quotas).map(|d| d.id.as_str()).collect();
+  if able.is_empty() {
+    return Vec::new();
+  }
+  let one = |acc: &AccountRecord| {
+    let name = quota_name(&book.config.dev, &AccountKey { provider_id: acc.provider_id.clone(), uuid: acc.uuid.clone() });
+    let known = book.entries.get(&name);
+    let (wire, stamp) = quota_to_say(acc, &book.config.dev, &able, known.map(|k| k.stamp.as_str()))?;
+    Some(Outgoing { seq: known.map_or(0, |k| k.seq), name, wire: Some(wire), stamp })
+  };
+  store.accounts.iter().filter(|a| !a.provider_id.is_cue()).filter_map(one).collect()
+}
+
 /// 这台抓到的头像里，有哪些别的设备还没有
 fn faces_to_send(store: &AccountsStoreFile, book: &Book) -> Vec<Outgoing> {
   let able: Vec<&str> = book.devices.values().filter(|d| d.faces).map(|d| d.id.as_str()).collect();
@@ -856,8 +894,11 @@ fn apply(locked: &mut InnerState, book: &mut Book, wires: Vec<(u64, Wire)>, curs
       if device.gone {
         book.devices.remove(&device.id);
       } else {
-        // 那台刚更新：它还是旧版时看不懂这台说的「收得了头像」，丢掉了，要再说一遍
-        tell_again |= device.faces && book.devices.get(&device.id).is_some_and(|before| !before.faces);
+        // 那台刚更新：它还是旧版时看不懂这台说的「收得了头像」「听得懂额度」，丢掉了，要再说一遍
+        tell_again |= book
+          .devices
+          .get(&device.id)
+          .is_some_and(|before| (device.faces && !before.faces) || (device.quotas && !before.quotas));
         book.devices.insert(device.id.clone(), device.clone());
       }
       entries.push((wire.name(), Some(Entry { stamp: wire.stamp(), seq: *seq, base: None })));
@@ -905,6 +946,18 @@ fn apply(locked: &mut InnerState, book: &mut Book, wires: Vec<(u64, Wire)>, curs
           }
         }
         entries.push((name, Some(Entry { stamp, seq, base: img })));
+      }
+      Wire::Quota(said) => {
+        let name = quota_name(&said.dev, &said.acct);
+        if said.dev == book.config.dev {
+          entries.push((name, Some(Entry { stamp: String::new(), seq, base: None })));
+          continue;
+        }
+        let mine = alias.get(&said.acct).unwrap_or(&said.acct);
+        if let Some(acc) = account_of(&mut locked.store, mine) {
+          out.changed |= take_quota(acc, &said);
+        }
+        entries.push((name, Some(Entry { stamp: String::new(), seq, base: serde_json::to_string(&said).ok() })));
       }
     }
   }
@@ -1173,7 +1226,7 @@ impl SessionManager {
       Ok(false) => {}
       Err(error) => eprintln!("同步：{error}"),
     }
-    let filled = fill_faces(&mut locked.store, book, &alias);
+    let filled = fill_faces(&mut locked.store, book, &alias) | fill_quotas(&mut locked.store, book, &alias);
     if filled {
       locked.persist_or_notify(MessageWrites::Unchanged);
     }
@@ -1209,6 +1262,7 @@ impl SessionManager {
       out.push(Outgoing { seq: known.map_or(0, |k| k.seq), name, wire: Some(wire), stamp });
     }
     out.extend(faces_to_send(&locked.store, book));
+    out.extend(quotas_to_send(&locked.store, book));
     drop(guard);
     let busy = busy_of(&locked.store);
     self.refresh_sync_view(&mut locked);
@@ -1315,13 +1369,16 @@ impl SessionManager {
         serde_json::json!({
           "provider": a.provider_id.as_str(), "stored": stored, "fetched": said.get(&key),
           "sent": sent, "onOtherDevices": known_by,
+          "quota": match (has_quota(a), a.quota_borrowed) { (false, _) => "nothing", (_, true) => "from another device", _ => "asked here" },
+          "quotaMinutesOld": (a.quota_at_ms > 0).then(|| now_ms().saturating_sub(a.quota_at_ms) / 60_000),
+          "quotaSent": book.entries.contains_key(&quota_name(&book.config.dev, &key)),
         })
       })
       .collect();
     let devices: Vec<_> = book
       .devices
       .values()
-      .map(|d| serde_json::json!({ "platform": d.platform, "takesPictures": d.faces, "accounts": d.accounts.len() }))
+      .map(|d| serde_json::json!({ "platform": d.platform, "takesPictures": d.faces, "takesQuota": d.quotas, "accounts": d.accounts.len() }))
       .collect();
     let got = book.entries.iter().filter(|(n, e)| n.starts_with("face:") && e.base.is_some()).count();
     serde_json::json!({
@@ -1892,7 +1949,7 @@ impl SessionManager {
       } else {
         // 告诉别的设备一声；连不上也照样断开
         let dev = self.chat_sync.book().as_ref().map(|b| b.config.dev.clone()).unwrap_or_default();
-        let bye = Wire::Device(WireDevice { id: dev, name: String::new(), platform: String::new(), accounts: Vec::new(), gone: true, faces: false });
+        let bye = Wire::Device(WireDevice { id: dev, name: String::new(), platform: String::new(), accounts: Vec::new(), gone: true, faces: false, quotas: false });
         let id = link.opaque_id(&bye.name());
         if let Ok(body) = link.seal(&id, &bye) {
           let _ = client.push(&[PushItem { id, body: Some(body), base: 0, del: false }]).await;
@@ -2329,6 +2386,132 @@ mod tests {
     // 说过一遍就够，不会两台来回说个没完
     settle(&pc, &phone).await;
     assert!(waiting(&pc).await.is_empty() && waiting(&phone).await.is_empty());
+  }
+
+  fn used(percent: u8) -> QuotaDetail {
+    QuotaDetail {
+      plan_label: "Muse Pro".to_string(),
+      plan_value: format!("已用 {percent}%"),
+      plan_subtext: Some("将在 1月2日重置".to_string()),
+      plan_used_percent: Some(percent),
+      ..Default::default()
+    }
+  }
+
+  /// 就像网页里问到了一样
+  async fn ask(mgr: &SessionManager, n: u32, percent: u8, at: u64) {
+    let mut locked = mgr.inner.lock().await;
+    let acc = account_of(&mut locked.store, &key(n)).unwrap();
+    (acc.quota_detail, acc.quota_at_ms, acc.quota_borrowed) = (Some(used(percent)), at, false);
+    locked.persist().unwrap();
+  }
+
+  async fn quota(mgr: &SessionManager, n: u32) -> Option<(u8, bool)> {
+    let mut locked = mgr.inner.lock().await;
+    let acc = account_of(&mut locked.store, &key(n))?;
+    Some((acc.quota_detail.as_ref()?.plan_used_percent?, acc.quota_borrowed))
+  }
+
+  async fn sign_in(mgr: &SessionManager, state: AuthState) {
+    let mut locked = mgr.inner.lock().await;
+    locked.store.accounts.iter_mut().for_each(|a| a.auth_state = state);
+    locked.persist().unwrap();
+  }
+
+  /// 12-26 真 iPhone 上 14 个 Muse 都没有额度：iPhone 自己问不到，扫码也没带
+  #[tokio::test]
+  async fn the_computer_tells_the_phone_how_much_is_used() {
+    let relay = Relay::start().await;
+    let now = now_ms();
+    let pc = device(&[(1, "小缪", Some("a@b.co")), (2, "阿二", None), (3, "老三", None), (4, "小四", None), (5, "小五", None)]).await;
+    let phone = device(&[(11, "小缪", Some("a@b.co")), (2, "阿二", None), (3, "老三", None), (4, "小四", None), (5, "小五", None)]).await;
+    sign_in(&pc, AuthState::Authenticated).await;
+    sign_in(&phone, AuthState::Authenticated).await;
+    ask(&pc, 1, 36, now).await;
+    // 手机刚自己问到的不动；手机上很久以前的换掉；放了两天的「用完了」不当真
+    ask(&pc, 2, 50, now).await;
+    ask(&phone, 2, 51, now).await;
+    ask(&pc, 3, 70, now).await;
+    ask(&phone, 3, 10, now - 5 * 3_600_000).await;
+    ask(&pc, 4, 100, now - 48 * 3_600_000).await;
+    ask(&pc, 5, 20, 0).await;
+    link(&relay, &pc, &phone).await;
+    settle(&pc, &phone).await;
+    assert_eq!(quota(&phone, 11).await, Some((36, true)));
+    assert_eq!(quota(&phone, 2).await, Some((51, false)));
+    assert_eq!(quota(&phone, 3).await, Some((70, true)));
+    assert_eq!(quota(&phone, 4).await, None);
+    assert_eq!(quota(&phone, 5).await, Some((20, true)), "不知道什么时候问的也先给看");
+    assert_eq!(quota(&pc, 1).await, Some((36, false)), "电脑上的不动");
+    settle(&pc, &phone).await;
+    assert!(waiting(&pc).await.is_empty() && waiting(&phone).await.is_empty(), "听来的不往回说，同步完就安静");
+
+    // 又用掉一些，手机跟着变；数字没变就不一直发，过半小时说一声
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    ask(&pc, 1, 81, now_ms()).await;
+    settle(&pc, &phone).await;
+    assert_eq!(quota(&phone, 11).await, Some((81, true)));
+    ask(&pc, 1, 81, now_ms() + 60_000).await;
+    assert!(waiting(&pc).await.is_empty());
+    ask(&pc, 1, 81, now_ms() + 31 * 60_000).await;
+    assert_eq!(waiting(&pc).await.len(), 1);
+    settle(&pc, &phone).await;
+
+    // 手机上退出登录再登回来，不用等电脑再说一遍
+    {
+      let mut locked = phone.inner.lock().await;
+      let acc = account_of(&mut locked.store, &key(11)).unwrap();
+      crate::session_manager::chat_quota::clear_quota(acc);
+      acc.auth_state = AuthState::LoggedOut;
+    }
+    settle(&phone, &pc).await;
+    assert_eq!(quota(&phone, 11).await, None);
+    sign_in(&phone, AuthState::Authenticated).await;
+    settle(&phone, &pc).await;
+    assert_eq!(quota(&phone, 11).await, Some((81, true)));
+    // 存了再读，还在
+    let dir = {
+      let mut locked = phone.inner.lock().await;
+      locked.persist().unwrap();
+      locked.app_data_dir.clone()
+    };
+    let saved = crate::storage::load_or_migrate_store(&dir.join("accounts.json")).store;
+    let acc = saved.accounts.iter().find(|a| a.uuid == uuid(11)).unwrap();
+    assert!(acc.quota_borrowed && acc.quota_at_ms > 0 && acc.quota_detail == Some(used(81)));
+    let raw = String::from_utf8_lossy(&relay.raw()).to_string();
+    assert!(!raw.contains("Muse Pro") && !raw.contains("planValue"), "中转看不到额度");
+  }
+
+  /// 手机先更新、电脑后更新，和电脑先更新，都要能补上；旧版听不懂就不说
+  #[tokio::test]
+  async fn quotas_come_whichever_side_updates_last() {
+    for computer_last in [true, false] {
+      let relay = Relay::start().await;
+      let pc = device(&[(1, "小缪", None)]).await;
+      let phone = device(&[(1, "小缪", None)]).await;
+      sign_in(&pc, AuthState::Authenticated).await;
+      sign_in(&phone, AuthState::Authenticated).await;
+      link(&relay, &pc, &phone).await;
+      settle(&pc, &phone).await;
+      for mgr in [&pc, &phone] {
+        let mut guard = mgr.chat_sync.book();
+        guard.as_mut().unwrap().devices.values_mut().for_each(|d| d.quotas = false);
+      }
+      ask(&pc, 1, 36, now_ms()).await;
+      assert!(waiting(&pc).await.is_empty(), "对方听不懂就不说");
+      {
+        let last = if computer_last { &pc } else { &phone };
+        let mut guard = last.chat_sync.book();
+        let book = guard.as_mut().unwrap();
+        let mine = format!("a:{}", book.config.dev);
+        book.entries.get_mut(&mine).unwrap().stamp.clear();
+      }
+      settle(&pc, &phone).await;
+      settle(&pc, &phone).await;
+      assert_eq!(quota(&phone, 1).await, Some((36, true)), "电脑后更新：{computer_last}");
+      settle(&pc, &phone).await;
+      assert!(waiting(&pc).await.is_empty() && waiting(&phone).await.is_empty());
+    }
   }
 
   #[test]

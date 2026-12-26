@@ -5316,9 +5316,7 @@ impl SessionManager {
       if revert_placeholder {
         target.alias = "待登录账号".to_string();
       }
-      target.quota_detail = None;
-      target.quota_text = None;
-      target.quota_percent = None;
+      chat_quota::clear_quota(target);
       target.cookie_expires_at_ms = None;
       target.cookie_session_only = false;
 
@@ -5606,6 +5604,12 @@ impl SessionManager {
           changed = true;
         }
       }
+    }
+
+    let (quota_detail_opt, quota_text_opt) =
+      if chat_quota::trust_page(target) { (quota_detail_opt, quota_text_opt) } else { (None, None) };
+    if quota_detail_opt.is_some() || quota_text_opt.as_deref().is_some_and(chat_quota::says_something) {
+      chat_quota::own_quota(target);
     }
 
     if let Some(detail) = quota_detail_opt {

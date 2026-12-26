@@ -1,8 +1,9 @@
 **这一版改了什么**
 
-修好手机上没有头像，再加一个「群发」。
+修好手机上没有头像和额度，再加一个「群发」。
 
 - 修好：电脑上看得到 Muse 的头像，手机上还是名字的首字。电脑以前有时只记下头像的网址，没有传过去；现在会先取成图片再传。**电脑要更新到 0.1.16**，手机是 0.1.15 或更新的就行，不用重新扫码。
+- 修好：iPhone 上的 Muse 没有额度进度条。现在由电脑把每个号用了多少、哪天重置告诉手机，不会多问 Muse 一次。电脑关着时，手机上写明是多久前的数据。**电脑和手机都要更新到 0.1.16**，不用重新扫码。
 - 群发：点聊天页的加号，勾选几个号，写一句话，每个号在自己的私聊里回答。隔几秒发一个，发到第几个看得到，中途能停。没发成的会写明原因，点一下只补这些，已经发出去的不重发。
 - 在群里长按头像就能 @ 那个号，电脑上点右键。点一下照旧打开它的私聊。
 - 私聊顶上有了那个号的头像。
@@ -13,9 +14,10 @@
 
 **English**
 
-Fixes missing avatars on the phone, and adds Send to many.
+Fixes missing avatars and usage on the phone, and adds Send to many.
 
 - Fixed: Muse avatars showed on the computer but the phone still had the first letter of the name. The computer sometimes kept only the picture's web address and never sent it. It now fetches the picture first. **Update the computer to 0.1.16**. A phone on 0.1.15 or later is fine, and there's no need to scan again.
+- Fixed: Muse accounts on iPhone had no usage bar. The computer now tells the phone how much each account has used and when it resets, without asking Muse again. If the computer is off, the phone shows how old the numbers are. **Update both the computer and the phone to 0.1.16**. No need to scan again.
 - Send to many: tap + on the Chats page, pick accounts and write one message. Each one answers in its own chat. Messages go out a few seconds apart, you can see the progress and stop at any time. Anything that wasn't sent shows why, and one tap sends only those.
 - Press and hold an avatar in a group to @ that account (right-click on a computer). A tap still opens its own chat.
 - Private chats now show the account's avatar at the top.

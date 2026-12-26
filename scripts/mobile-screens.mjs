@@ -181,6 +181,7 @@ await step("swipe", async () => {
   await phone(); await send("Emulation.setTouchEmulationEnabled", { enabled: true });
   for (const theme of ["light", "dark"]) { await open("#quota", theme); await go(`31-phone-quota-${theme}`, '[data-lite-tab="members"]'); }
   same("有额度的才画进度条，长短和文字一样", await js(`[...document.querySelectorAll(".lm-member")].map(r=>{const i=r.querySelector(".lm-quota-bar i");return i?parseInt(i.style.width):"-"}).join()`), "42,91,18,100,100,64,-,-,5,-,20");
+  same("电脑传来的，过了一小时才写是多久前的", await js(`[1,2,6,9].map(n=>document.querySelector('.lm-member[data-switch-uuid="q'+n+'"] .lm-quota-note').textContent.match(/3 小时前更新|1 天前更新|早先的数据/)?.[0]??"-").join()`), "-,3 小时前更新,1 天前更新,早先的数据");
   same("每行还是一样高", await js(`new Set([...document.querySelectorAll(".lm-member")].map(r=>Math.round(r.getBoundingClientRect().height))).size`), 1);
   const swipe = async (x, y, dx, dy, { wait = 0, slow = 15 } = {}) => {
     const touch = (type, touchPoints) => send("Input.dispatchTouchEvent", { type, touchPoints });

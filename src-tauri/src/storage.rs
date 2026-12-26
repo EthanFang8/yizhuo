@@ -1038,6 +1038,12 @@ pub struct AccountRecord {
   pub quota_percent: Option<u8>,
   #[serde(default)]
   pub quota_detail: Option<QuotaDetail>,
+  /// 额度是什么时候问到的
+  #[serde(default)]
+  pub quota_at_ms: u64,
+  /// 是别的设备说的，不是这台问到的
+  #[serde(default)]
+  pub quota_borrowed: bool,
   #[serde(default)]
   pub auth_state: AuthState,
   #[serde(default)]
@@ -2373,6 +2379,12 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
         proxy_session_nonce,
         timezone,
         avatar_url,
+        quota_at_ms: if quota_detail.is_some() || quota_text.is_some() || quota_percent.is_some() {
+          item_obj.get("quotaAtMs").and_then(|v| v.as_u64()).unwrap_or(0)
+        } else {
+          0
+        },
+        quota_borrowed: item_obj.get("quotaBorrowed").and_then(|v| v.as_bool()).unwrap_or(false),
         quota_text,
         quota_percent,
         quota_detail,

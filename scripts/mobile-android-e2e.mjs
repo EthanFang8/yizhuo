@@ -257,12 +257,15 @@ try {
     return `data:image/png;base64,${readFileSync("/tmp/face.png").toString("base64")}`;
   };
   const den = hostLan(8939, {
-    gift: { logins: crew.map(([p, u, name]) => ({ p, u, name, at: Date.now(), born: Date.now(), light: true, cookies: [p === "muse" ? cookie(".muse.ai", "yizhuo_e2e") : cookie(".doubao.com", "sessionid")] })), left: [] },
+    gift: { logins: crew.map(([p, u, name]) => ({ p, u, name, at: Date.now(), born: Date.now(), light: p !== "muse", cookies: [p === "muse" ? cookie(".muse.ai", "yizhuo_e2e") : cookie(".doubao.com", "sessionid")] })), left: [] },
     onScan: () => Promise.resolve(),
   });
   await den.pc.hello(true);
   await den.pc.device(crew.map(([p, u, name]) => ({ p, u, name })));
   for (const [p, u, , colors] of crew) await den.pc.face(p, u, drawFace(colors));
+  // 额度是电脑告诉手机的：一个刚问的，一个三小时前的
+  await den.pc.quota("muse", uid(1), 36);
+  await den.pc.quota("muse", uid(2), 88, Date.now() - 3 * 3600000 - 60000);
   await den.pc.group("g-face", "选题会", crew.map(([p, u]) => ({ providerId: p, uuid: u })));
   const asked = await den.pc.say("g-face", { text: "下周讲哪个工具好？", at: Date.now() - 90000 });
   for (const [i, line] of ["讲**语音转文字**，新手一学就会。", "同意。开头先放一段乱糟糟的录音，对比很明显。", "可以顺便做一张前后对比的封面图。"].entries()) {
@@ -281,6 +284,9 @@ try {
   await all("群的拼图里三个号", '[data-chat-entry-id="group:g-face"] .wx-gg-cell img', 3);
   await sleep(1500); shot("f1-list");
   await click('[data-lite-tab="members"]'); await sleep(1000); shot("f2-members");
+  const bars = await js(`[1,2].map(n=>document.querySelector('.lite-members [data-switch-uuid="00000000-0000-4000-8000-0000000000b'+n+'"]')?.innerText.replace(/\\s+/g,' ')+'｜'+(document.querySelector('.lite-members [data-switch-uuid="00000000-0000-4000-8000-0000000000b'+n+'"] .lm-quota-bar i')?.style.width??'没有进度条')).join('；')`);
+  console.log("成员页的额度", bars);
+  if (!/36%.*｜36%；.*88%.*3 小时前更新｜88%/.test(bars)) fail(`成员页的额度不对：${bars}`);
   await all("成员页三个号", crew.map(([, u]) => `.lite-members [data-switch-uuid="${u}"] img`).join(), 3);
   await click('[data-lite-tab="chats"]');
   await click('[data-select-group-id="g-face"]');
