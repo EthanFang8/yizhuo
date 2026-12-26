@@ -1,6 +1,7 @@
 // 在安卓模拟器里真装真开：先开给人装的包，再用带调试口的包把主要页面点一遍。不登录任何账号。
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { hostLan } from "./lan-peer.mjs";
 import { SyncPeer } from "./sync-peer.mjs";
 
@@ -284,10 +285,29 @@ try {
   await all("群的拼图里三个号", '[data-chat-entry-id="group:g-face"] .wx-gg-cell img', 3);
   await sleep(1500); shot("f1-list");
   await click('[data-lite-tab="members"]'); await sleep(1000); shot("f2-members");
+  await all("成员页三个号", crew.map(([, u]) => `.lite-members [data-switch-uuid="${u}"] img`).join(), 3);
+  // 额度跟着过来了。假号的登录官网不认，是「要登录」，没有额度可看：关掉软件，在存的数据里改成登录好的再开
+  sh(`am force-stop ${PKG}`); await sleep(1500);
+  adb("root"); await sleep(4000); adb("wait-for-device");
+  const own = (c) => sh(`cd /data/data/${PKG} && ${c}`);
+  const boxes = own("find . -name \"accounts.db*\"").split("\n").map((x) => x.trim()).filter(Boolean);
+  console.log("存数据的文件", boxes.join(" "));
+  const box = boxes.find((x) => x.endsWith("accounts.db"));
+  for (const x of ["", "-wal"]) {
+    rmSync(`/tmp/a.db${x}`, { force: true });
+    if (boxes.includes(box + x)) writeFileSync(`/tmp/a.db${x}`, adb("exec-out", `cat /data/data/${PKG}/${box}${x}`));
+  }
+  console.log("取出来", readFileSync("/tmp/a.db").length, readFileSync("/tmp/a.db").subarray(0, 15).toString("latin1"));
+  const kept = new DatabaseSync("/tmp/a.db");
+  const fixed = kept.prepare("UPDATE accounts SET payload=json_set(payload,'$.authState','authenticated') WHERE id IN (?,?)").run(`muse:${uid(1)}`, `muse:${uid(2)}`);
+  kept.exec("PRAGMA wal_checkpoint(TRUNCATE)"); kept.close();
+  adb("push", "/tmp/a.db", "/data/local/tmp/a.db"); sh("chmod 644 /data/local/tmp/a.db"); own(`cat /data/local/tmp/a.db > ${box}; rm -f ${box}-wal ${box}-shm`);
+  console.log("改成登录好的", box, Number(fixed.changes));
+  start(); await sleep(15000); await connect(isApp);
+  await click('[data-lite-tab="members"]'); await sleep(1500); shot("f2-quota");
   const bars = await js(`[1,2].map(n=>document.querySelector('.lite-members [data-switch-uuid="00000000-0000-4000-8000-0000000000b'+n+'"]')?.innerText.replace(/\\s+/g,' ')+'｜'+(document.querySelector('.lite-members [data-switch-uuid="00000000-0000-4000-8000-0000000000b'+n+'"] .lm-quota-bar i')?.style.width??'没有进度条')).join('；')`);
   console.log("成员页的额度", bars);
   if (!/36%.*｜36%；.*88%.*3 小时前更新｜88%/.test(bars)) fail(`成员页的额度不对：${bars}`);
-  await all("成员页三个号", crew.map(([, u]) => `.lite-members [data-switch-uuid="${u}"] img`).join(), 3);
   await click('[data-lite-tab="chats"]');
   await click('[data-select-group-id="g-face"]');
   await all("群里三条回答", ".group-msg.assistant .group-msg-avatar img, .group-msg.assistant .avatar img", 3);

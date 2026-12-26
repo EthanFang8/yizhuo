@@ -125,9 +125,9 @@ try {
   const accounts = new DatabaseSync(join(process.env.APPDATA ?? "", "com.ethanfang.yizhuo", "accounts.db"));
   const face = "https://avatars.githubusercontent.com/u/9919?s=200&v=4";
   accounts.prepare("UPDATE accounts SET payload=json_set(payload,'$.avatarUrl',?) WHERE id=?").run(face, `muse:${byUrl}`);
-  // 额度也由电脑告诉手机
+  // 额度也由电脑告诉手机。假的登录官网不认，已经变成「要登录」了，先改回来
   const used = { planLabel: "Muse Pro", planValue: "已用 36%", planSubtext: "将在 1月2日重置", planUsedPercent: 36 };
-  accounts.prepare("UPDATE accounts SET payload=json_set(payload,'$.quotaDetail',json(?),'$.quotaAtMs',?) WHERE id=?").run(JSON.stringify(used), Date.now(), `muse:${byUrl}`);
+  accounts.prepare("UPDATE accounts SET payload=json_set(payload,'$.authState','authenticated','$.quotaDetail',json(?),'$.quotaAtMs',json(?)) WHERE id=?").run(JSON.stringify(used), String(Date.now()), `muse:${byUrl}`);
   check(accounts.prepare("SELECT payload FROM accounts WHERE id=?").get(`muse:${byUrl}`).payload.includes("githubusercontent"), "电脑上存的是一个网址");
   accounts.close();
   ui = await open(appExe);
