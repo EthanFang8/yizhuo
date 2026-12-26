@@ -1,0 +1,19 @@
+name: tmp webkit
+on:
+  push:
+    branches: [claude/project-thread-yse61q]
+    paths: ['.github/tmp/**', '.github/workflows/tmp-webkit.yml']
+permissions: { contents: read }
+jobs:
+  webkit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: 22, cache: npm }
+      - run: npm ci && npx vite build
+      - run: npm i --no-save playwright && npx playwright install --with-deps webkit >/dev/null && cp .github/tmp/webkit.mjs ./webkit-tmp.mjs && node webkit-tmp.mjs
+      - if: always()
+        run: for f in shots/*.jpg; do echo "IMGSTART:$f"; base64 -w 4000 "$f" | sed "s/^/IMG:/"; done
