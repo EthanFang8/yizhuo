@@ -289,8 +289,14 @@ try {
   // 额度跟着过来了。假号的登录官网不认，是「要登录」，没有额度可看：关掉软件，在存的数据里改成登录好的再开
   sh(`am force-stop ${PKG}`); await sleep(1500);
   const own = (c) => sh(`run-as ${PKG} sh -c '${c}'`);
-  const box = own("find . -name accounts.db").split("\n")[0].trim();
-  for (const x of ["", "-wal"]) { rmSync(`/tmp/a.db${x}`, { force: true }); if (own(`ls ${box}${x} 2>/dev/null`).includes("accounts.db")) writeFileSync(`/tmp/a.db${x}`, execFileSync("adb", ["exec-out", "run-as", PKG, "cat", `${box}${x}`], { maxBuffer: 1 << 28 })); }
+  const boxes = own("find . -name \"accounts.db*\"").split("\n").map((x) => x.trim()).filter(Boolean);
+  console.log("存数据的文件", boxes.join(" "), own("pwd"), own("ls -la").slice(0, 900));
+  const box = boxes.find((x) => x.endsWith("accounts.db"));
+  for (const x of ["", "-wal"]) {
+    rmSync(`/tmp/a.db${x}`, { force: true });
+    if (boxes.includes(box + x)) writeFileSync(`/tmp/a.db${x}`, execFileSync("adb", ["exec-out", `run-as ${PKG} cat ${box}${x}`], { maxBuffer: 1 << 28 }));
+  }
+  console.log("取出来", readFileSync("/tmp/a.db").length, readFileSync("/tmp/a.db").subarray(0, 15).toString("latin1"));
   const kept = new DatabaseSync("/tmp/a.db");
   const fixed = kept.prepare("UPDATE accounts SET payload=json_set(payload,'$.authState','authenticated') WHERE id IN (?,?)").run(`muse:${uid(1)}`, `muse:${uid(2)}`);
   kept.exec("PRAGMA wal_checkpoint(TRUNCATE)"); kept.close();
