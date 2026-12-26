@@ -20,6 +20,13 @@ final class Tap: XCTestCase {
     sleep(2)
   }
 
+  /// 底下那一排在系统眼里不是按钮，按字找最靠下的
+  func tab(_ label: String) {
+    let all = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).allElementsBoundByIndex
+    guard let el = all.filter({ $0.isHittable }).max(by: { $0.frame.midY < $1.frame.midY }) else { XCTFail("底下没有「\(label)」"); return }
+    el.tap(); sleep(2)
+  }
+
   override func setUp() {
     continueAfterFailure = true
     app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
@@ -79,13 +86,13 @@ final class Tap: XCTestCase {
     let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
     if allow.exists { allow.buttons.element(boundBy: allow.buttons.count - 1).tap(); sleep(8) }
     app.terminate(); app.launch(); sleep(12); shot("9-faces-list")
-    tap("成员"); shot("9-faces-members")
+    tab("成员"); shot("9-faces-members")
     // 额度跟着过来了：iPhone 自己问不到，是电脑说的
     for used in ["已用 36%", "已用 88%", "已用 52%"] {
       let bar = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", used)).firstMatch
       XCTAssertTrue(bar.waitForExistence(timeout: 5), "成员页没有「\(used)」")
     }
-    tap("聊天"); tap("选题会"); sleep(2); shot("9-faces-group")
+    tab("聊天"); tap("选题会"); sleep(2); shot("9-faces-group")
   }
   func test5Members() { sleep(3); shot("7-members") }
 }
