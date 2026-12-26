@@ -275,6 +275,7 @@ try {
   // 假号的登录官网不认，会变成「要登录」，看不到额度。这一段先连不上外网，就当是登录好的
   const net = (on) => { for (const t of ["iptables", "ip6tables"]) sh(`${t} -${on ? "D" : "I"} OUTPUT -p tcp --dport 443 -j REJECT`); };
   net(false);
+  console.log("外网断了没有", sh("id -un; iptables -S OUTPUT | head -3; curl -sS -m 8 -o /dev/null -w '%{http_code}' https://muse.ai/ 2>&1"));
   await click("#mobile-quick-menu-btn"); await click('.mobile-quick-menu [data-lite-do="sync-open"]');
   await click(".lite-sync-card .lite-more summary");
   await fill("#lite-sync-code", den.code("10.0.2.2"));
