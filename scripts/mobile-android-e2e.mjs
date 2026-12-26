@@ -1,6 +1,7 @@
 // 在安卓模拟器里真装真开：先开给人装的包，再用带调试口的包把主要页面点一遍。不登录任何账号。
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { hostLan } from "./lan-peer.mjs";
 import { SyncPeer } from "./sync-peer.mjs";
 
@@ -43,7 +44,6 @@ const launch = async (what, ms) => {
 };
 const apk = (debug) => `apk/${readdirSync("apk").find((f) => f.includes("x86_64") === debug)}`;
 
-adb("root"); await sleep(3000); adb("wait-for-device");
 sh("settings put secure show_ime_with_hard_keyboard 1; settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0");
 console.log("abis", sh("getprop ro.product.cpu.abilist"), "webview", sh("dumpsys webviewupdate | grep -m1 'Current WebView'"));
 
@@ -272,10 +272,6 @@ try {
   for (const [i, line] of ["讲**语音转文字**，新手一学就会。", "同意。开头先放一段乱糟糟的录音，对比很明显。", "可以顺便做一张前后对比的封面图。"].entries()) {
     await den.pc.say("g-face", { role: "assistant", by: { providerId: crew[i][0], uuid: crew[i][1] }, name: crew[i][2], text: line, at: Date.now() - 80000 + i * 5000, task: { q: asked.id } });
   }
-  // 假号的登录官网不认，会变成「要登录」，看不到额度。这一段先连不上外网，就当是登录好的
-  const net = (on) => { for (const t of ["iptables", "ip6tables"]) sh(`${t} -${on ? "D" : "I"} OUTPUT -p tcp --dport 443 -j REJECT`); };
-  net(false);
-  console.log("外网断了没有", sh("id -un; iptables -S OUTPUT | head -3; curl -sS -m 8 -o /dev/null -w '%{http_code}' https://muse.ai/ 2>&1"));
   await click("#mobile-quick-menu-btn"); await click('.mobile-quick-menu [data-lite-do="sync-open"]');
   await click(".lite-sync-card .lite-more summary");
   await fill("#lite-sync-code", den.code("10.0.2.2"));
@@ -289,11 +285,22 @@ try {
   await all("群的拼图里三个号", '[data-chat-entry-id="group:g-face"] .wx-gg-cell img', 3);
   await sleep(1500); shot("f1-list");
   await click('[data-lite-tab="members"]'); await sleep(1000); shot("f2-members");
+  await all("成员页三个号", crew.map(([, u]) => `.lite-members [data-switch-uuid="${u}"] img`).join(), 3);
+  // 额度跟着过来了。假号的登录官网不认，是「要登录」，没有额度可看：关掉软件，在存的数据里改成登录好的再开
+  sh(`am force-stop ${PKG}`); await sleep(1500);
+  const own = (c) => sh(`run-as ${PKG} sh -c '${c}'`);
+  const box = own("find . -name accounts.db").split("\n")[0].trim();
+  for (const x of ["", "-wal"]) { rmSync(`/tmp/a.db${x}`, { force: true }); if (own(`ls ${box}${x} 2>/dev/null`).includes("accounts.db")) writeFileSync(`/tmp/a.db${x}`, execFileSync("adb", ["exec-out", "run-as", PKG, "cat", `${box}${x}`], { maxBuffer: 1 << 28 })); }
+  const kept = new DatabaseSync("/tmp/a.db");
+  const fixed = kept.prepare("UPDATE accounts SET payload=json_set(payload,'$.authState','authenticated') WHERE id IN (?,?)").run(`muse:${uid(1)}`, `muse:${uid(2)}`);
+  kept.exec("PRAGMA wal_checkpoint(TRUNCATE)"); kept.close();
+  adb("push", "/tmp/a.db", "/data/local/tmp/a.db"); sh("chmod 644 /data/local/tmp/a.db"); own(`cat /data/local/tmp/a.db > ${box}; rm -f ${box}-wal ${box}-shm`);
+  console.log("改成登录好的", box, Number(fixed.changes));
+  start(); await sleep(15000); await connect(isApp);
+  await click('[data-lite-tab="members"]'); await sleep(1500); shot("f2-quota");
   const bars = await js(`[1,2].map(n=>document.querySelector('.lite-members [data-switch-uuid="00000000-0000-4000-8000-0000000000b'+n+'"]')?.innerText.replace(/\\s+/g,' ')+'｜'+(document.querySelector('.lite-members [data-switch-uuid="00000000-0000-4000-8000-0000000000b'+n+'"] .lm-quota-bar i')?.style.width??'没有进度条')).join('；')`);
   console.log("成员页的额度", bars);
   if (!/36%.*｜36%；.*88%.*3 小时前更新｜88%/.test(bars)) fail(`成员页的额度不对：${bars}`);
-  await all("成员页三个号", crew.map(([, u]) => `.lite-members [data-switch-uuid="${u}"] img`).join(), 3);
-  net(true);
   await click('[data-lite-tab="chats"]');
   await click('[data-select-group-id="g-face"]');
   await all("群里三条回答", ".group-msg.assistant .group-msg-avatar img, .group-msg.assistant .avatar img", 3);

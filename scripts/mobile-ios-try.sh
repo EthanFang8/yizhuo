@@ -31,19 +31,18 @@ node scripts/ios-face-host.mjs /tmp/yizhuo-ios/code.txt >/tmp/faces.log 2>&1 &
 FACES=$!; trap 'kill $FACES 2>/dev/null' EXIT; sleep 3; cat /tmp/faces.log
 (cd scripts/ios-ui && xcodegen generate --quiet)
 walk() { xcodebuild test -project scripts/ios-ui/YizhuoUI.xcodeproj -scheme YizhuoUI -destination "id=$DEV" -derivedDataPath /tmp/ui-dd "$1" >>/tmp/ui.log 2>&1; }
-walk -skip-testing:YizhuoUI/Tap/test7Faces; code=$?
-# 假号的登录 Muse 不认，会变成「要登录」，看不到额度。这一段先连不上 Muse，就当是登录好的
-printf '127.0.0.1 muse.ai www.muse.ai\n::1 muse.ai www.muse.ai\n' | sudo tee -a /etc/hosts >/dev/null
-sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder; sleep 2
-walk -only-testing:YizhuoUI/Tap/test7Faces || code=1
-sudo sed -i '' '/ muse\.ai /d' /etc/hosts; sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder
+walk -skip-testing:YizhuoUI/Tap/test8Quota; code=$?
+# 额度也跟着过来了。假号的登录 Muse 不认，是「要登录」，没有额度可看：在存的数据里改成登录好的再开
+data() { xcrun simctl get_app_container "$DEV" "$ID" data; }
+xcrun simctl terminate "$DEV" "$ID" 2>/dev/null; sleep 2
+find "$(data)" -name accounts.db -exec sqlite3 {} "UPDATE accounts SET payload=json_set(payload,'\$.authState','authenticated') WHERE id LIKE 'muse:%0000000000c_'; SELECT '改成登录好的 '||changes();" \;
+walk -only-testing:YizhuoUI/Tap/test8Quota || code=1
 cat /tmp/faces.log
 grep -E "error:|Test Case|没有|退出|Executed" /tmp/ui.log | tail -40
 [ $code -eq 0 ] || tail -30 /tmp/ui.log
 for f in /tmp/yizhuo-ios/*.png; do sips -s format jpeg -s formatOptions 60 --resampleWidth 590 "$f" --out "shots/$(basename "${f%.png}").jpg" >/dev/null; done
 [ $code -eq 0 ] || { echo "::error title=ios::点一遍时有问题"; exit 1; }
 # 每 7 天要重签重装一次：盖着装一遍，看加的号还在不在
-data() { xcrun simctl get_app_container "$DEV" "$ID" data; }
 xcrun simctl terminate "$DEV" "$ID" 2>/dev/null; sleep 2
 accounts() { (cd "$(data)" && find . -type f -not -path "*/Caches/*" -not -path "*/tmp/*" -print0 | xargs -0 grep -alE "待登录账号|xiaodou" | sort); }
 before=$(accounts)

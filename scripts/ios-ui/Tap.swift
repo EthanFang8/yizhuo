@@ -87,12 +87,17 @@ final class Tap: XCTestCase {
     if allow.exists { allow.buttons.element(boundBy: allow.buttons.count - 1).tap(); sleep(8) }
     app.terminate(); app.launch(); sleep(12); shot("9-faces-list")
     tab("成员"); shot("9-faces-members")
+    tab("聊天"); tap("选题会"); sleep(2); shot("9-faces-group")
+  }
+  /// 前面那几个号先由脚本改成登录好的
+  func test8Quota() throws {
+    guard FileManager.default.fileExists(atPath: "/tmp/yizhuo-ios/code.txt") else { throw XCTSkip("没有电脑可连") }
+    sleep(8); tab("成员"); shot("9-quota")
     // 额度跟着过来了：iPhone 自己问不到，是电脑说的
     for used in ["已用 36%", "已用 88%", "已用 52%"] {
       let bar = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", used)).firstMatch
       XCTAssertTrue(bar.waitForExistence(timeout: 5), "成员页没有「\(used)」")
     }
-    tab("聊天"); tap("选题会"); sleep(2); shot("9-faces-group")
   }
   func test5Members() { sleep(3); shot("7-members") }
 }
