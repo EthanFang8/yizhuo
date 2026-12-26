@@ -1,0 +1,43 @@
+name: tmp mixed versions
+on:
+  push:
+    branches: [claude/project-thread-yse61q]
+permissions:
+  contents: read
+jobs:
+  mix:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env: { CARGO_TARGET_DIR: /tmp/target }
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false, fetch-depth: 0, fetch-tags: true }
+      - uses: actions/setup-node@v6
+        with: { node-version: 22, cache: npm }
+      - run: sudo apt-get update -q && sudo apt-get install -yq libwebkit2gtk-4.1-dev librsvg2-dev libpipewire-0.3-dev libclang-dev libgbm-dev libegl-dev libxdo-dev >/dev/null
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci && npx vite build
+      - name: Build both versions
+        run: |
+          git worktree add /tmp/old v0.1.14 && cp -r dist /tmp/old/dist
+          build() { # 源码目录 名字
+            python3 .github/mix/add.py "$1/src-tauri/src/session_manager/chat_pair.rs" .github/mix/test.rs
+            (cd "$1/src-tauri" && cargo test --lib --no-run --message-format=json) | python3 -c "
+          import json,sys,shutil
+          p=[json.loads(l) for l in sys.stdin if l.startswith('{')]
+          e=[x['executable'] for x in p if x.get('executable') and x.get('profile',{}).get('test')]
+          print(e); shutil.copy(e[-1],'/tmp/bin-$2')"
+          }
+          build /tmp/old old
+          build "$PWD" new
+          ls -l /tmp/bin-*
+      - run: bash .github/mix/run.sh /tmp/bin-old /tmp/bin-new
+  web:
+    runs-on: macos-15
+    timeout-minutes: 30
+    env: { HOMEBREW_NO_AUTO_UPDATE: 1 }
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - run: command -v xcodegen >/dev/null || brew install -q xcodegen
+      - run: bash scripts/ios-web/run.sh
