@@ -288,13 +288,14 @@ try {
   await all("成员页三个号", crew.map(([, u]) => `.lite-members [data-switch-uuid="${u}"] img`).join(), 3);
   // 额度跟着过来了。假号的登录官网不认，是「要登录」，没有额度可看：关掉软件，在存的数据里改成登录好的再开
   sh(`am force-stop ${PKG}`); await sleep(1500);
-  const own = (c) => sh(`run-as ${PKG} sh -c '${c}'`);
+  adb("root"); await sleep(4000); adb("wait-for-device");
+  const own = (c) => sh(`cd /data/data/${PKG} && ${c}`);
   const boxes = own("find . -name \"accounts.db*\"").split("\n").map((x) => x.trim()).filter(Boolean);
-  console.log("存数据的文件", boxes.join(" "), own("pwd"), own("ls -la").slice(0, 900));
+  console.log("存数据的文件", boxes.join(" "));
   const box = boxes.find((x) => x.endsWith("accounts.db"));
   for (const x of ["", "-wal"]) {
     rmSync(`/tmp/a.db${x}`, { force: true });
-    if (boxes.includes(box + x)) writeFileSync(`/tmp/a.db${x}`, execFileSync("adb", ["exec-out", `run-as ${PKG} cat ${box}${x}`], { maxBuffer: 1 << 28 }));
+    if (boxes.includes(box + x)) writeFileSync(`/tmp/a.db${x}`, adb("exec-out", `cat /data/data/${PKG}/${box}${x}`));
   }
   console.log("取出来", readFileSync("/tmp/a.db").length, readFileSync("/tmp/a.db").subarray(0, 15).toString("latin1"));
   const kept = new DatabaseSync("/tmp/a.db");
