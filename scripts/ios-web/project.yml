@@ -1,0 +1,39 @@
+# 只用来测：把打开账号网页的那份代码单独放进模拟器，用真的网页走一遍授权
+name: AccountWeb
+options:
+  bundleIdPrefix: com.ethanfang.yizhuo.webtest
+settings:
+  SWIFT_VERSION: "5.0"
+  CODE_SIGNING_ALLOWED: NO
+targets:
+  Tauri:
+    type: framework
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources: [TauriStub.swift]
+    settings: { GENERATE_INFOPLIST_FILE: YES }
+  AccountWeb:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - Host.swift
+      - ../../src-tauri/plugins/account-session/ios/Sources/AccountWebViewController.swift
+      - ../../src-tauri/plugins/account-session/ios/Sources/ConnectorAuth.swift
+    dependencies: [{ target: Tauri }]
+    settings: { GENERATE_INFOPLIST_FILE: YES, INFOPLIST_KEY_UILaunchScreen_Generation: YES }
+  AccountWebTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources: [ConnectorAuthTests.swift]
+    dependencies: [{ target: AccountWeb }]
+    settings: { GENERATE_INFOPLIST_FILE: YES }
+schemes:
+  AccountWeb:
+    build:
+      targets:
+        AccountWeb: all
+        AccountWebTests: [test]
+    test:
+      targets: [AccountWebTests]

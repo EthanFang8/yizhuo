@@ -106,6 +106,14 @@ class AccountWebActivity : AppCompatActivity() {
     private val uiHandler = Handler(Looper.getMainLooper())
     private var identityProbeRunnable: Runnable? = null
     private var probeAwaitingConfirm: Boolean = false
+
+    // 给 Muse 连别的软件：授权页一律开在弹窗里，主页面不离开 Muse
+    @Volatile
+    private var connectorAuthActive: Boolean = false
+    private var connectorFromMain: Boolean = false
+    private var popupOpenerIsMuse: Boolean = false
+    private var popupPageUri: Uri? = null
+    private var mainPageUri: Uri? = null
     private val downloadExecutor = Executors.newSingleThreadExecutor()
     private val probeExecutor = Executors.newCachedThreadPool()
     private val activeSessionGeneration = AtomicLong(1L)
@@ -1460,7 +1468,7 @@ class AccountWebActivity : AppCompatActivity() {
             setTextColor(primaryTextColor)
             textSize = 13f
             maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
+            ellipsize = TextUtils.TruncateAt.START
             layoutParams = LinearLayout.LayoutParams(
                 0,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -1636,6 +1644,7 @@ class AccountWebActivity : AppCompatActivity() {
         if (!spec.proxyUrl.isNullOrBlank()) RecentAccountPages.discardAll()
 
         currentSpec = spec
+        mainPageUri = null
         activeSessionGeneration.incrementAndGet()
         mainInputEnabled = false
         backBtn.text = AccountSessionLanguage.text("← 返回", "← Back")
@@ -1759,6 +1768,7 @@ class AccountWebActivity : AppCompatActivity() {
                         return
                     }
 
+                    mainPageUri = uri
                     committedAuthority = if (mainLoadFailed) null else uri.encodedAuthority
                     AccountSessionCoordinator.emitPageCommitVisible(spec, url)
                 }
@@ -2004,7 +2014,7 @@ class AccountWebActivity : AppCompatActivity() {
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     private fun createBoundAuthPopup(
         spec: AndroidAccountSessionSpec,
-        resultMsg: Message,
+        resultMsg: Message?,
     ): Boolean {
         val popup = WebView(this)
         if (supportsMultiProfile()) {
@@ -2078,11 +2088,12 @@ class AccountWebActivity : AppCompatActivity() {
                 }
                 val uri = Uri.parse(url)
                 if (!boundOk ||
-                    !AccountSessionCoordinator.hostMatchesAllowed(uri, spec.allowedHosts)
+                    (!AccountSessionCoordinator.hostMatchesAllowed(uri, spec.allowedHosts) && !connectorAuthActive)
                 ) {
                     destroyPopupWebView()
                     return
                 }
+                popupPageUri = uri
                 val host = uri.host ?: ""
                 popupDomainLabel.text = AccountSessionLanguage.text("认证域名 · $host", "Sign-in domain · $host")
                 popupOverlayRoot.visibility = View.VISIBLE
@@ -2127,6 +2138,11 @@ class AccountWebActivity : AppCompatActivity() {
             ),
         )
 
+        popupPageUri = null
+        connectorAuthActive = false
+        connectorFromMain = false
+        popupOpenerIsMuse = spec.providerId == "muse" && ConnectorAuth.isMuse(mainPageUri)
+        if (resultMsg == null) return true
         val transport = resultMsg.obj as? WebView.WebViewTransport ?: run {
             destroyPopupWebView()
             return false
@@ -2186,7 +2202,8 @@ class AccountWebActivity : AppCompatActivity() {
                     stopIdentityProbeLoop()
                     return
                 }
-                val popup = popupWebView
+                // 授权页上填的是别的软件的号，不能当成这个 Muse 的
+                val popup = if (connectorAuthActive) null else popupWebView
                 runCatching {
                     popup?.evaluateJavascript(probeScript) { raw ->
                         if (identityProbeRunnable !== this || popup !== popupWebView ||
@@ -2315,6 +2332,10 @@ class AccountWebActivity : AppCompatActivity() {
         val popup = popupWebView
         popupWebView = null
         popupInputEnabled = false
+        popupPageUri = null
+        popupOpenerIsMuse = false
+        connectorAuthActive = false
+        connectorFromMain = false
         popupOverlayRoot.visibility = View.GONE
         popupDomainLabel.text = ""
         popupWebContainer.removeAllViews()
@@ -2439,6 +2460,8 @@ class AccountWebActivity : AppCompatActivity() {
             wv.addJavascriptInterface(desktopBridge, "__diehaoDesktop")
         }
         wv.setDownloadListener(DownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+            // 授权页是别人的网站，不许它往手机里存东西
+            if (isPopup && connectorAuthActive) return@DownloadListener
             handleDownloadRequest(wv, spec, url, userAgent, contentDisposition, mimeType, isPopup)
         })
         wv.setOnLongClickListener {
@@ -2567,6 +2590,7 @@ class AccountWebActivity : AppCompatActivity() {
             return true
         }
         val allowed = AccountSessionCoordinator.hostMatchesAllowed(uri, spec.allowedHosts)
+        connectorOverride(view, spec, request, isPopup, allowed)?.let { return it }
         val downloadHint = shouldInterceptUrlAsDownload(uri, checkExtension = request.isRedirect || !allowed || isPopup)
         val sourceUrl = if (isPopup && popupOverlayRoot.visibility != View.VISIBLE) mainWebView?.url else view.url
         val probeAttachment = !allowed && !downloadHint && uri.scheme.equals("https", ignoreCase = true) &&
@@ -2589,6 +2613,55 @@ class AccountWebActivity : AppCompatActivity() {
             destroyPopupWebView()
         }
         return !allowed
+    }
+
+    /** 要不要由授权这条路来管。null 是不归它管，照原来的规矩走 */
+    private fun connectorOverride(
+        view: WebView,
+        spec: AndroidAccountSessionSpec,
+        request: WebResourceRequest,
+        isPopup: Boolean,
+        allowed: Boolean,
+    ): Boolean? {
+        if (spec.providerId != "muse") return null
+        val uri = request.url
+        if (isPopup && connectorAuthActive) {
+            if (ConnectorAuth.isMuse(uri)) {
+                // 走完了，回到 Muse：马上收紧
+                connectorAuthActive = false
+                if (!connectorFromMain) return null
+                destroyPopupWebView()
+                mainWebView?.loadUrl(uri.toString())
+                return true
+            }
+            if (allowed) return null
+            if (!uri.scheme.equals("https", ignoreCase = true)) return true
+            val hit = view.hitTestResult
+            val tapped = request.hasGesture() && !request.isRedirect &&
+                hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE && hit.extra == uri.toString()
+            if (tapped && popupPageUri != null && ConnectorAuth.leaves(popupPageUri, uri)) {
+                runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)) }
+                return true
+            }
+            return false
+        }
+        if (allowed || !ConnectorAuth.looksLikeSignIn(uri)) return null
+        if (isPopup) {
+            if (!popupOpenerIsMuse || (popupPageUri != null && !ConnectorAuth.isMuse(popupPageUri))) return null
+            connectorAuthActive = true
+            return false
+        }
+        if (!ConnectorAuth.isMuse(mainPageUri)) return null
+        destroyPopupWebView()
+        if (!createBoundAuthPopup(spec, null)) return null
+        val popup = popupWebView ?: return null
+        connectorAuthActive = true
+        connectorFromMain = true
+        popup.removeJavascriptInterface(ANDROID_DOWNLOAD_BRIDGE_NAME)
+        popupDomainLabel.text = AccountSessionLanguage.text("正在打开授权页…", "Opening…")
+        popupOverlayRoot.visibility = View.VISIBLE
+        popup.loadUrl(uri.toString())
+        return true
     }
 
     private fun handleDownloadRequest(
@@ -2920,6 +2993,7 @@ class AccountWebActivity : AppCompatActivity() {
                     mainWebView
                 } ?: return@post
                 val isPopup = view === popupWebView
+                if (isPopup && connectorAuthActive) return@post
                 val cleanName = filename.trim().replace("\"", "_")
                 val disposition = if (cleanName.isNotEmpty()) "attachment; filename=\"$cleanName\"" else null
                 handleDownloadRequest(
@@ -2936,6 +3010,7 @@ class AccountWebActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun beginDirectBlobDownload(token: String, hintName: String, mimeType: String) {
+            if (connectorAuthActive) return
             val gen = activeSessionGeneration.get()
             val defaultName = sanitizeDownloadFilename(hintName.trim().ifEmpty { null }, mimeType)
             synchronized(blobLock) {

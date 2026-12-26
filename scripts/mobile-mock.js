@@ -103,6 +103,26 @@ if(location.hash.startsWith("#relay")||location.hash==="#offline"){ // 六个 Mu
   S.groupChats=[{...g("g1","剧本接力",state==="new"?[]:msgs,all),workflowMode:"parallel",...(state==="new"?{}:{relayRun:run})},g("g2","选题会",[],[who[0],who[6]])];
  }
  S.activeGroupId=location.search.includes("windows")?"g1":null}
+// 成员页的额度进度条。号和额度都是编的
+if(location.hash.startsWith("#quota")){
+ const face=(a,b,t)=>"data:image/svg+xml;utf8,"+encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs><rect width="80" height="80" fill="url(#g)"/><circle cx="29" cy="38" r="5" fill="#fff"/><circle cx="51" cy="38" r="5" fill="#fff"/><path d="${t}" stroke="#fff" stroke-width="4" fill="none" stroke-linecap="round"/></svg>`);
+ const sm="M28 52q12 10 24 0",fl="M30 54h20",o="M34 53q6 6 12 0";
+ const mu=(i,n,used,sub,x={},c)=>A("muse","q"+i,n,{quotaPercent:100-used,quotaText:used>=100?"额度已用尽":"已用 "+used+"%",quotaDetail:Q("5小时限额",used+"%",sub,used),avatarUrl:face(...c),...x});
+ S.accounts=[
+  mu(1,"01 工作号",42,"将在 今天 18:30 重置",{},["#5b8cff","#7ad1ff",sm]),
+  mu(2,"02 备用号",91,"将在 今天 16:05 重置",{},["#ff9a5a","#ffcf6b",o]),
+  mu(3,"03 视频号",18,"将在 今天 20:10 重置",{quotaDetail:Q("5小时限额","18%","将在 今天 20:10 重置",18,"额外额度","已用 10%","有效期至 2027-01-31",10)},["#a374ff","#ff8fd0",sm]),
+  mu(4,"04 老号",100,"将在 今天 15:20 重置",{quotaDetail:Q("5小时限额","100%","将在 今天 15:20 重置",100,"额外额度","已用 30%","有效期至 2027-01-31",30)},["#31c9a5","#8be36a",fl]),
+  mu(5,"05 图片号",100,"将在 12月29日 09:00 重置",{},["#ff6f91","#ff9671",fl]),
+  mu(6,"06 专门写小红书和朋友圈长文案的号",64,"将在 今天 22:45 重置",{quotaDetail:Q("5小时限额","64%","将在 今天 22:45 重置",64,"额外额度","已用 45%","有效期至 2027-01-31",45)},["#4aa8ff","#5fe0c8",o]),
+  A("muse","q7","07 新号",{authState:"logged_out"}),
+  A("muse","q8","08 刚加的号",{quotaText:null}),
+  mu(9,"09 翻译号",5,"将在 今天 23:00 重置",{},["#ffb03a","#ff7d7d",sm]),
+  A("dot","d1","家里的 GPT",{lightweightChat:true}),
+  A("xiaodou","x1","小豆",{lightweightChat:true,quotaText:"剩余 80%",quotaPercent:80,avatarUrl:face("#4f7bff","#9ab8ff",sm)})];
+ const mk=(id,n,l)=>g(id,n,[],l.map(i=>k("muse","q"+i)));
+ S.groupChats=[mk("g1","选题会",[1,2,3,4,6]),mk("g2","分段接力",[1,2,5,6,9]),{...g("g3","写文案",[],[k("muse","q7"),k("dot","d1"),k("xiaodou","x1")])}];
+ S.cueDirectChats=[];S.externalAgents=[];S.activeGroupId=null}
 const upd={currentVersion:"0.1.4",latestVersion:"0.1.5",hasUpdate:true,releaseNotes:"",pubDate:null,downloadUrl:"https://x",sha256:"x",filename:"a.exe",size:9000000,releasePageUrl:"https://x",channel:"public"};
 let cb=0;
 const inv=async(c,a={})=>{window.__calls.push(c);

@@ -1,0 +1,124 @@
+import Tauri
+import WebKit
+import XCTest
+@testable import AccountWeb
+
+final class ConnectorAuthTests: XCTestCase {
+  private var vc: AccountWebViewController!
+  private var channel: Channel!
+  private var outside: [URL] = []
+  private static var seq: UInt64 = 0
+  private let signIn = "https://github.com/login/oauth/authorize?client_id=Iv1.e2e&redirect_uri=https%3A%2F%2Fmuse.ai%2Fcb&state=1"
+
+  func testWhichAddressesCount() {
+    let yes = [signIn, "https://api.notion.com/v1/oauth/authorize?client_id=a&response_type=code", "https://mcp.linear.app/authorize?x=1",
+               "https://github.com/apps/muse/installations/new", "https://acme.okta.com/app/x", "https://idp.example.com/sso?SAMLRequest=abc"]
+    let no = ["https://example.com/", "http://github.com/login/oauth/authorize?client_id=a&state=1", "https://example.com/blog/oauth-explained",
+              "https://u:p@github.com/login/oauth/authorize?client_id=a&state=1", "https://github.com:8443/login/oauth/authorize?client_id=a&state=1",
+              "https://evilokta.com/", "https://example.com/connectors/list", "https://example.com/?client_id=a", "javascript:alert(1)"]
+    for x in yes { XCTAssertTrue(ConnectorAuth.looksLikeSignIn(URL(string: x)!), x) }
+    for x in no { XCTAssertFalse(ConnectorAuth.looksLikeSignIn(URL(string: x)!), x) }
+    XCTAssertTrue(ConnectorAuth.isMuse(URL(string: "https://www.muse.ai/x")))
+    for x in ["https://muse.ai.example.com/", "https://notmuse.ai/", "http://muse.ai/", "https://example.com/muse.ai"] {
+      XCTAssertFalse(ConnectorAuth.isMuse(URL(string: x)), x)
+    }
+  }
+
+  /// 装成停在某个网站的页面上，不连网也行
+  private func open(_ base: String, provider: String = "muse", _ html: String = "<body>page</body>") {
+    Self.seq += 1
+    let spec = MobileAccountSessionSpec(
+      providerId: provider, providerName: "Muse", uuid: UUID().uuidString, alias: "测试", autoAlias: false,
+      entryUrl: "about:blank", allowedHosts: ["muse.ai", "meta.com", "facebook.com"], proxyUrl: nil, timezone: nil,
+      timezoneInitScript: nil, switchSeq: Self.seq, viewInstanceId: Self.seq, isColdStart: false, desktopBridgeScript: nil)
+    channel = Channel()
+    outside = []
+    AccountSessionCoordinator.shared.setEventChannel(channel)
+    _ = AccountSessionCoordinator.shared.beginSession(spec)
+    vc = AccountWebViewController(initialSpec: spec)
+    vc.openOutside = { [weak self] in self?.outside.append($0) }
+    let root = (UIApplication.shared.delegate as! HostDelegate).window!.rootViewController!
+    root.dismiss(animated: false)
+    vc.modalPresentationStyle = .fullScreen
+    root.present(vc, animated: false)
+    pause(2)
+    vc.currentMainWebView!.loadHTMLString(html, baseURL: URL(string: base))
+    wait("页面打开 \(base)") { self.vc.currentMainWebView?.url?.absoluteString == base }
+    pause(1)
+  }
+  private func pause(_ s: TimeInterval) { RunLoop.current.run(until: Date().addingTimeInterval(s)) }
+  private func wait(_ what: String, _ s: TimeInterval = 40, line: UInt = #line, _ test: () -> Bool) {
+    let end = Date().addingTimeInterval(s)
+    while Date() < end { if test() { return }; pause(0.25) }
+    XCTFail("等不到：\(what)", line: line)
+  }
+  @discardableResult private func js(_ view: WKWebView?, _ code: String) -> Any? {
+    var out: Any?, done = false
+    view?.evaluateJavaScript(code) { r, _ in out = r; done = true }
+    wait("脚本跑完", 10) { done }
+    return out
+  }
+  private func shot(_ name: String) {
+    let image = UIGraphicsImageRenderer(bounds: vc.view.bounds).image { _ in vc.view.drawHierarchy(in: vc.view.bounds, afterScreenUpdates: true) }
+    try? FileManager.default.createDirectory(atPath: "/tmp/yizhuo-ios", withIntermediateDirectories: true)
+    try? image.pngData()?.write(to: URL(fileURLWithPath: "/tmp/yizhuo-ios/ios-9-\(name).png"))
+  }
+  private var popup: WKWebView? { vc.popupContainer.isHidden ? nil : vc.popupWebView }
+
+  func testSamePageSignInThenBack() {
+    open("https://muse.ai/")
+    js(vc.currentMainWebView, "location.href='\(signIn)';1")
+    wait("授权页打开") { self.popup?.url?.host == "github.com" && self.vc.popupDomainLabel.text == "🔒 github.com" }
+    pause(3); shot("connector")
+    XCTAssertTrue(vc.connectorAuthActive)
+    XCTAssertEqual(vc.currentMainWebView?.url?.host, "muse.ai", "主页面不该离开 Muse")
+    XCTAssertEqual(js(popup, "typeof (window.webkit||{}).messageHandlers?.diehaoDesktop") as? String, "undefined", "授权页不该摸得到一桌的接口")
+    // 点一个跟登录没关系的外站链接：交给 Safari，授权窗口不动
+    js(popup, "(()=>{const a=document.createElement('a');a.href='https://example.com/';a.textContent='x';document.body.append(a);a.click()})();1")
+    pause(2)
+    XCTAssertEqual(outside.first?.host, "example.com")
+    XCTAssertEqual(popup?.url?.host, "github.com")
+    // 同一个网站里接着走
+    js(popup, "location.href='https://github.com/login';1")
+    wait("接着走") { self.popup?.url?.path == "/login" && self.popup?.isLoading == false }
+    // 不加密的不行
+    js(popup, "location.href='http://example.com/';1"); pause(2)
+    XCTAssertEqual(popup?.url?.host, "github.com")
+    // 走完回 Muse：窗口关掉，回到主页面，规矩收紧
+    js(popup, "location.href='https://muse.ai/cb?code=1';1")
+    wait("回到 Muse") { self.vc.popupWebView == nil && self.vc.popupContainer.isHidden }
+    XCTAssertFalse(vc.connectorAuthActive)
+  }
+
+  func testNewWindowSignInThenTightAgain() {
+    open("https://muse.ai/")
+    js(vc.currentMainWebView, "window.w=window.open('\(signIn)');1")
+    wait("新窗口里的授权页") { self.popup?.url?.host == "github.com" && self.vc.connectorAuthActive }
+    // 新窗口和主页面共用接口，别的网站发来的要当没听见
+    js(popup, "try{window.webkit.messageHandlers.diehaoDesktop.postMessage(JSON.stringify({requestId:'bad',rawJson:'{\"tool\":\"desktop_screenshot\"}'}))}catch(e){};1")
+    js(vc.currentMainWebView, "window.webkit.messageHandlers.diehaoDesktop.postMessage(JSON.stringify({requestId:'good',rawJson:'{\"tool\":\"desktop_screenshot\"}'}));1")
+    pause(1)
+    let asked = channel.sent.compactMap { $0["requestId"] as? String }
+    XCTAssertEqual(asked, ["good"])
+    js(popup, "location.href='https://muse.ai/cb?code=1';1")
+    wait("规矩收紧") { !self.vc.connectorAuthActive }
+  }
+
+  func testOtherSitesStayShut() {
+    open("https://muse.ai/")
+    for x in ["https://example.com/", "http://github.com/login/oauth/authorize?client_id=a&state=1"] {
+      js(vc.currentMainWebView, "location.href='\(x)';1"); pause(4)
+      XCTAssertNil(vc.popupWebView, x)
+      XCTAssertEqual(vc.currentMainWebView?.url?.host, "muse.ai", x)
+    }
+    // 不是从 Muse 自己的页面过去的，不放
+    open("https://www.facebook.com/")
+    js(vc.currentMainWebView, "location.href='\(signIn)';1"); pause(4)
+    XCTAssertNil(vc.popupWebView)
+    XCTAssertFalse(vc.connectorAuthActive)
+    // 别的号照旧
+    open("https://muse.ai/", provider: "hark")
+    js(vc.currentMainWebView, "location.href='\(signIn)';1"); pause(4)
+    XCTAssertNil(vc.popupWebView)
+  }
+}

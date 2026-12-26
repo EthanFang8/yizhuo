@@ -6181,6 +6181,78 @@ function initLiteSorting(): void {
     if (!phone) openLiteMsgMenu(msgId, ...at(ev, el));
   });
   initLiteLongPress();
+  initLiteSwipe();
+}
+
+// 手机首页左右滑：聊天、成员、设置挨着换。贴着屏幕边的留给系统的返回手势
+function initLiteSwipe(): void {
+  const EDGE = 28;
+  let from: { x: number; y: number; at: number } | null = null;
+  let touchedSettings = false;
+  const page = (): number => {
+    if (modal.kind === "settings") return 2;
+    if (modal.kind !== "none" || !document.querySelector(".lite-tabbar")) return -1;
+    return liteTab === "members" ? 1 : 0;
+  };
+  const busy = (target: EventTarget | null): boolean => {
+    const el = target instanceof Element ? target : null;
+    const inside = el?.closest(".mobile-im-body, .settings-modal-card");
+    if (!el || !inside || el.closest("input, textarea, select, .lite-menu, [contenteditable='true']")) return true;
+    for (let cur: Element | null = el; cur && cur !== inside.parentElement; cur = cur.parentElement) {
+      if (cur.scrollWidth > cur.clientWidth + 4 && /auto|scroll/.test(getComputedStyle(cur).overflowX)) return true;
+    }
+    return false;
+  };
+  document.addEventListener("touchstart", (ev) => {
+    from = null;
+    const t0 = ev.touches[0];
+    if (ev.touches.length !== 1 || !isMobilePlatform(snapshot?.platform) || page() < 0) return;
+    if (t0.clientX < EDGE || t0.clientX > window.innerWidth - EDGE) return;
+    if (mobileQuickMenuOpen || mobileMessagesQuery || liteRowMenu || liteMsgMenu || busy(ev.target)) return;
+    from = { x: t0.clientX, y: t0.clientY, at: Date.now() };
+  }, { passive: true });
+  document.addEventListener("touchmove", (ev) => {
+    // 上下滚、长按拖动排序、两只手指，都不算滑页
+    const t0 = ev.touches[0];
+    if (!from) return;
+    const dx = Math.abs(t0.clientX - from.x);
+    const dy = Math.abs(t0.clientY - from.y);
+    if (liteDrag?.active || ev.touches.length !== 1 || (dy > 14 && dy > dx)) from = null;
+  }, { passive: true });
+  document.addEventListener("touchcancel", () => (from = null), { passive: true });
+  document.addEventListener("touchend", (ev) => {
+    const start = from;
+    from = null;
+    const t1 = ev.changedTouches[0];
+    if (!start || !t1 || liteDrag?.active || Date.now() - start.at > 700) return;
+    const dx = t1.clientX - start.x;
+    if (Math.abs(dx) < 56 || Math.abs(dx) < Math.abs(t1.clientY - start.y) * 1.8) return;
+    if (window.getSelection()?.toString()) return;
+    const at = page();
+    const to = at + (dx < 0 ? 1 : -1);
+    if (at < 0 || to < 0 || to > 2) return;
+    if (to === 2) {
+      document.querySelector<HTMLElement>("#settings-btn")?.click();
+      return;
+    }
+    if (at === 2) {
+      // 改了还没保存，就不能一滑就丢
+      if (touchedSettings) return;
+      document.querySelector<HTMLElement>("#settings-close-x-btn")?.click();
+    }
+    setLiteTab(to === 1 ? "members" : "chats");
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    document.querySelector(".lm-scroll")?.animate(
+      [{ transform: `translateX(${dx < 0 ? 26 : -26}px)`, opacity: 0.35 }, { transform: "none", opacity: 1 }],
+      { duration: 170, easing: "ease-out" }
+    );
+  }, { passive: true });
+  for (const name of ["input", "change"]) {
+    document.addEventListener(name, (ev) => (ev.target as Element | null)?.closest?.(".settings-modal-card") && (touchedSettings = true), true);
+  }
+  document.addEventListener("click", (ev) => {
+    if ((ev.target as Element | null)?.closest?.("#settings-btn")) touchedSettings = false;
+  }, true);
 }
 
 /** 点在哪条消息的气泡上。输入框、正在选字的那条不算 */
@@ -9991,6 +10063,25 @@ function liteCliStatus(state: ManagerSnapshot, ext: ExternalAgentRecord): LiteRo
   return liteCliBrand(ext).id === "grok" ? liteGrokRowStatus() : liteClaudeRowStatus();
 }
 
+/** 手机成员页那条额度进度条：画的是已经用掉的，跟右边「已用」同一个数。没登录、没额度数据就不画 */
+function liteQuotaBar(state: ManagerSnapshot, acc: AccountRecord, st: LiteRowStatus): string {
+  const presence = resolveAccountPresence(state, acc);
+  if (acc.authState !== "authenticated" || presence.state === "offline") return "";
+  if (st.tone === "warn" && presence.state !== "limited") return "";
+  const quotaState = resolveQuotaState(acc);
+  const quota = buildSidebarQuotaSummary(acc, presence, quotaState);
+  if (!quota) return "";
+  const extra = liteExtraQuota(acc, quotaState.extraDepleted);
+  const out = quota.tone === "limited";
+  const spent = !out && quota.tone === "extra";
+  const used = out || spent ? 100 : quota.barPct === null ? null : Math.round(quota.barPct);
+  if (used === null) return "";
+  const tone = out ? "out" : spent ? "spent" : used >= 85 ? "low" : "ok";
+  const reset = formatCompactSidebarReset(acc.quotaDetail?.planSubtext ?? null);
+  const note = [reset ? escapeHtml(reset) : "", extra && !out ? `<b>${escapeHtml(extra.text)}</b>` : ""].filter(Boolean).join(" · ");
+  return `<div class="lm-quota"><span class="lm-quota-bar ${tone}" role="img" aria-label="${tHtml("已用 {0}%", used)}"><i style="width:${used}%"></i></span>${note ? `<span class="lm-quota-note">${note}</span>` : ""}</div>`;
+}
+
 /** 成员页：按 Muse、ChatGPT 这样分开，能收起，点一个就开私聊。电脑和手机共用 */
 function renderLiteMembers(state: ManagerSnapshot, query: string): string {
   const q = query.trim().toLowerCase();
@@ -10016,13 +10107,16 @@ function renderLiteMembers(state: ManagerSnapshot, query: string): string {
           const av = resolveAccountAvatarUrl(acc);
           const active = !phone && viewMode === "provider" && isSameKey(state.activeAccount, acc);
           const switching = isSameKey(effectiveSwitchingKey(state), acc);
-          return `<div class="${rowCls} ${active ? "active" : ""} ${switching ? "switching" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}" data-chat-entry-id="${escapeHtml(id)}" role="button" tabindex="0">
+          const st = liteAccountStatus(state, acc);
+          const name = escapeHtml(localizeAccountAlias(acc.alias));
+          const bar = phone ? liteQuotaBar(state, acc, st) : "";
+          const side = switching && phone ? `<span class="lite-row-status muted">${tHtml("正在打开…")}</span>` : liteRowSideHtml(id, 0, bar ? { ...st, sub: undefined } : st);
+          return `<div class="${rowCls} ${bar ? "has-quota" : ""} ${active ? "active" : ""} ${switching ? "switching" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}" data-chat-entry-id="${escapeHtml(id)}" role="button" tabindex="0">
             <div class="wx-chat-avatar ${av ? "has-photo" : ""}">${av ? `<img src="${escapeHtml(av)}" alt="" class="wx-avatar-img" draggable="false" data-avatar-fallback="${escapeHtml(computeAvatarText(acc))}" />` : `<span>${escapeHtml(computeAvatarText(acc))}</span>`}</div>
-            <div class="wx-chat-body">
-              <span class="wx-chat-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
-              <span class="lite-row-preview">${escapeHtml(liteMemberWhere(state, acc))}</span>
-            </div>
-            <div class="lite-row-side">${switching && phone ? `<span class="lite-row-status muted">${tHtml("正在打开…")}</span>` : liteRowSideHtml(id, 0, liteAccountStatus(state, acc))}</div>
+            ${bar
+              ? `<div class="wx-chat-body"><div class="lm-quota-top"><span class="wx-chat-name">${name}</span><div class="lite-row-side">${side}</div></div>${bar}</div>`
+              : `<div class="wx-chat-body"><span class="wx-chat-name">${name}</span><span class="lite-row-preview">${escapeHtml(liteMemberWhere(state, acc))}</span></div>
+            <div class="lite-row-side">${side}</div>`}
           </div>`;
         });
       return section(p.id, liteProviderName(p), rows, list.length);

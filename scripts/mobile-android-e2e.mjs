@@ -90,6 +90,33 @@ const click = async (s) => {
 };
 const text = () => js("document.body.innerText.replace(/\\s+/g,' ').slice(0,400)");
 const back = async () => { sh("input keyevent 4"); await sleep(2500); };
+// 给 Muse 连别的软件：授权页在一桌里开，主页面不离开 Muse，走完自己关掉；别的网站照旧不放
+const connector = async () => {
+  const list = async () => (await fetch("http://127.0.0.1:9444/json").then((r) => r.json()).catch(() => [])).map((x) => x.url).filter((u) => !isApp(u));
+  const on = async (host) => (await list()).filter((u) => { try { return new URL(u).host === host; } catch { return false; } }).length;
+  const isMuse = (u) => /^https:\/\/([\w-]+\.)?muse\.ai\//.test(u);
+  const until = async (what, test) => { for (let i = 0; i < 40; i++) { if (await test()) return true; await sleep(750); } fail(`授权页：等不到${what}`); console.log("现在开着", await list()); return false; };
+  const go = (url) => js(`setTimeout(()=>{location.href=${JSON.stringify(url)}},50);1`);
+  const signIn = "https://github.com/login/oauth/authorize?client_id=Iv1.e2e&redirect_uri=https%3A%2F%2Fmuse.ai%2Fcb&state=1";
+  if (!(await list()).some(isMuse)) { console.log("::notice title=android::打包机打不开 Muse，授权页这次没测"); return; }
+  await connect(isMuse);
+  await go("https://example.com/"); await sleep(5000);
+  if (await on("example.com")) fail("授权页：不相干的网站也放进来了");
+  await connect(isMuse); await go(signIn);
+  if (!(await until("授权页打开", async () => (await on("github.com")) === 1))) return connect(isApp);
+  await sleep(4000); shot("c-muse-5-connector");
+  if (!(await list()).some(isMuse)) fail("授权页：主页面离开了 Muse");
+  sh("uiautomator dump /sdcard/u.xml"); const ui = sh("cat /sdcard/u.xml");
+  if (!ui.includes("github.com")) fail("授权页：顶上没写真实的网站");
+  await connect((u) => u.startsWith("https://github.com/"));
+  if ((await js("typeof window.__diehaoDesktop")) !== "undefined") fail("授权页：摸得到一桌的接口");
+  await go("https://muse.ai/");
+  await until("走完自己关掉", async () => (await on("github.com")) === 0 && (await list()).some(isMuse));
+  await sleep(3000); shot("c-muse-6-back");
+  console.log("授权页走完", await list());
+  crashes("授权页");
+  await connect(isApp);
+};
 try {
   await connect(isApp);
   await js('localStorage.setItem("maam_language","zh-CN");localStorage.setItem("e2e_mark","1");setTimeout(()=>location.reload(),100);1');
@@ -129,6 +156,7 @@ try {
     const l = await fetch("http://127.0.0.1:9444/json").then((r) => r.json()).catch(() => []);
     console.log(p, "页面", l.map((x) => { try { return new URL(x.url).host; } catch { return "?"; } }).join(", "));
     console.log(p, "主界面", await text());
+    if (p === "muse") await connector();
     if (p !== "muse" && !(await js("Boolean(document.querySelector('.modal-card'))"))) fail(`${p} 的登录窗口没自己打开`);
     if (p === "dot" && (await js("Boolean(document.querySelector('#dot-browser-login-btn'))"))) {
       await click("#dot-browser-login-btn");
@@ -149,6 +177,17 @@ try {
   console.log("首页", await text());
   await click('[data-lite-tab="members"]'); shot("d1b-members");
   if (!(await js("document.querySelectorAll('.lite-members .lm-member').length"))) fail("成员页是空的");
+  // 用手指左右滑：成员 → 设置 → 成员 → 聊天
+  const [w, h] = sh("wm size").match(/(\d+)x(\d+)/).slice(1).map(Number);
+  const page = () => js("document.querySelector('.settings-modal-card')?'设置':document.querySelector('.lm-title')?.textContent");
+  for (const [dir, want] of [[-1, "设置"], [1, "成员"], [1, "聊天"], [-1, "成员"]]) {
+    const y = Math.round(h * 0.6);
+    sh(`input swipe ${Math.round(w * (dir < 0 ? 0.75 : 0.25))} ${y} ${Math.round(w * (dir < 0 ? 0.3 : 0.7))} ${y + 8} 180`);
+    await sleep(1500);
+    const now = await page();
+    console.log("滑一下", dir < 0 ? "向左" : "向右", now);
+    if (now !== want) fail(`左右滑应该到${want}，现在是${now}`);
+  }
   await click('[data-lite-tab="chats"]');
   await click("#mobile-quick-menu-btn"); await click('[data-quick-action="create-group"]'); shot("d2-newgroup");
   await back();

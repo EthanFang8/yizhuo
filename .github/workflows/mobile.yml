@@ -202,6 +202,8 @@ jobs:
           cache-on-failure: true
       - run: for p in xcodegen libimobiledevice cocoapods; do brew list "$p" >/dev/null 2>&1 || brew install -q "$p"; done
       - run: npm ci
+      - name: Connector sign-in pages
+        run: bash scripts/ios-web/run.sh
       - name: Simulator app
         run: IOS_SIM=1 bash scripts/build-ios-ipa.sh
       - name: Open it in the simulator

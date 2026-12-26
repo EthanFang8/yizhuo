@@ -479,15 +479,23 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   private let spinner = UIActivityIndicatorView(style: .medium)
   private let contentContainer = UIView()
 
-  private let popupContainer = UIView()
+  let popupContainer = UIView()
   private let popupHeader = UIView()
-  private let popupDomainLabel = UILabel()
+  let popupDomainLabel = UILabel()
   private let popupCloseButton = UIButton(type: .system)
   private let popupWebSlot = UIView()
 
   private var mainWebView: WKWebView?
-  private var popupWebView: WKWebView?
+  var popupWebView: WKWebView?
   private var popupCommitted = false
+  // 给 Muse 连别的软件：授权页一律开在弹窗里，主页面不离开 Muse
+  var connectorAuthActive = false
+  private var connectorFromMain = false
+  var openOutside: (URL) -> Void = { UIApplication.shared.open($0) }
+  private var popupOpenerIsMuse = false
+  private var popupPageUrl: URL?
+  private var popupMoving = false // 这一跳还没落地，后面来的是服务器让它转的，不是人点的
+  private var mainPageUrl: URL?
   private var pendingDismiss = false
   private var activeDownloads: [ObjectIdentifier: (download: AnyObject, file: URL?, hintName: String?, mimeType: String?)] = [:]
   private var jsDownloadSessions: [String: (fileUrl: URL, handle: FileHandle, filename: String, mimeType: String, totalBytes: Int64)] = [:]
@@ -758,7 +766,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
 
     popupDomainLabel.font = .systemFont(ofSize: 13, weight: .medium)
     popupDomainLabel.textColor = .secondaryLabel
-    popupDomainLabel.lineBreakMode = .byTruncatingMiddle
+    popupDomainLabel.lineBreakMode = .byTruncatingHead
     popupDomainLabel.translatesAutoresizingMaskIntoConstraints = false
     popupHeader.addSubview(popupDomainLabel)
 
@@ -840,6 +848,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     titleLabel.text = AccountSessionLanguage.localizeTitle("\(spec.providerName) · \(spec.alias)")
 
     closePopupWebView()
+    mainPageUrl = nil
     cancelAllDownloads()
     pendingDismiss = false
     probeTimer?.invalidate()
@@ -1094,10 +1103,17 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
 
   func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
     if message.name == "maamDownload" {
+      // 授权页是别人的网站，不许它往手机里存东西
+      if connectorAuthActive && message.webView === popupWebView { return }
       handleJsDownloadMessage(message.body, webView: message.webView)
       return
     }
     guard message.name == "diehaoDesktop" else { return }
+    // 只听这个号自己的页面，别的网站和嵌在里面的页面都不行
+    guard message.webView === mainWebView, message.frameInfo.isMainFrame,
+          AccountSessionCoordinator.shared.hostMatchesAllowed(
+            URL(string: "https://\(message.frameInfo.securityOrigin.host)"), allowedHosts: currentSpec.allowedHosts
+          ) else { return }
     guard let bodyStr = message.body as? String,
           let data = bodyStr.data(using: .utf8),
           let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -1196,7 +1212,76 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     popupWebView?.removeFromSuperview()
     popupWebView = nil
     popupCommitted = false
+    popupPageUrl = nil
+    popupMoving = false
+    popupOpenerIsMuse = false
+    connectorAuthActive = false
+    connectorFromMain = false
     popupContainer.isHidden = true
+  }
+
+  /// 要不要由授权这条路来管。nil 是不归它管，照原来的规矩走
+  private func connectorPolicy(
+    _ webView: WKWebView, _ action: WKNavigationAction, _ url: URL, targetIsAllowed: Bool
+  ) -> WKNavigationActionPolicy? {
+    guard currentSpec.providerId == "muse" else { return nil }
+    if webView === popupWebView {
+      if connectorAuthActive {
+        if ConnectorAuth.isMuse(url) {
+          // 走完了，回到 Muse：马上收紧
+          connectorAuthActive = false
+          guard connectorFromMain else { return nil }
+          closePopupWebView()
+          mainWebView?.load(URLRequest(url: url))
+          return .cancel
+        }
+        if targetIsAllowed { return nil }
+        if action.navigationType == .linkActivated, !popupMoving, popupPageUrl?.host != nil,
+           ConnectorAuth.leaves(from: popupPageUrl, to: url) {
+          openOutside(url)
+          return .cancel
+        }
+        popupMoving = true
+        return .allow
+      }
+      let blank = popupPageUrl == nil || popupPageUrl?.absoluteString == "about:blank"
+      guard !targetIsAllowed, popupOpenerIsMuse, blank || ConnectorAuth.isMuse(popupPageUrl),
+            ConnectorAuth.looksLikeSignIn(url) else { return nil }
+      connectorAuthActive = true
+      popupMoving = true
+      return .allow
+    }
+    guard webView === mainWebView, !targetIsAllowed, ConnectorAuth.isMuse(mainPageUrl),
+          isMuseFrame(action), ConnectorAuth.looksLikeSignIn(url) else { return nil }
+    openConnectorPopup(url)
+    return .cancel
+  }
+
+  /// 嵌在 Muse 页面里的别家网页不算
+  private func isMuseFrame(_ action: WKNavigationAction) -> Bool {
+    let frame = (action as NSObject).value(forKey: "sourceFrame") as? WKFrameInfo
+    guard let source = safeFrameRequestUrl(frame), source.absoluteString != "about:blank" else { return true }
+    return ConnectorAuth.isMuse(source)
+  }
+
+  private func openConnectorPopup(_ url: URL) {
+    guard let main = mainWebView else { return }
+    closePopupWebView()
+    // 全新的配置：和这个号共用登录，但不带一桌自己的接口
+    let config = WKWebViewConfiguration()
+    config.websiteDataStore = main.configuration.websiteDataStore
+    if let tz = currentSpec.timezoneInitScript, !tz.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      config.userContentController.addUserScript(
+        WKUserScript(source: tz, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+      )
+    }
+    let popup = mountPopup(config)
+    popupOpenerIsMuse = true
+    connectorAuthActive = true
+    connectorFromMain = true
+    popupDomainLabel.text = AccountSessionLanguage.text("正在打开授权页…", "Opening…")
+    popupContainer.isHidden = false
+    popup.load(URLRequest(url: url))
   }
 
   private func safeFrameRequestUrl(_ frame: WKFrameInfo?) -> URL? {
@@ -1277,11 +1362,12 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
         return
       }
     }
+    if let policy = connectorPolicy(webView, navigationAction, url, targetIsAllowed: targetIsAllowed) {
+      decisionHandler(policy)
+      return
+    }
     if targetIsAllowed
       || (currentSpec.providerId == "muse" && AccountSessionCoordinator.shared.isGoogleAuthSupportHost(url)) {
-      if webView === popupWebView, let host = url.host {
-        popupDomainLabel.text = "🔒 \(host)"
-      }
       decisionHandler(.allow)
       return
     }
@@ -1315,6 +1401,11 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     )
     let isGoogleAuthSupport =
       currentSpec.providerId == "muse" && AccountSessionCoordinator.shared.isGoogleAuthSupportHost(response.url)
+    if connectorAuthActive, webView === popupWebView, navigationResponse.isForMainFrame, !targetIsAllowed {
+      let ok = response.url?.scheme?.lowercased() == "https" && !isAttachment && navigationResponse.canShowMIMEType
+      decisionHandler(ok ? .allow : .cancel)
+      return
+    }
     let mime = response.mimeType?.lowercased() ?? ""
     let isHtmlMime = mime == "text/html" || mime == "application/xhtml+xml"
     let externalNonHtml = navigationResponse.isForMainFrame && !targetIsAllowed && !isGoogleAuthSupport && !mime.isEmpty && !isHtmlMime
@@ -1344,10 +1435,15 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
     if webView === popupWebView {
       popupCommitted = true
+      popupPageUrl = webView.url
+      popupMoving = false
+      // 写的是真打开了的那个网站，不是它说要去的
+      if let host = webView.url?.host { popupDomainLabel.text = "🔒 \(host)" }
       popupContainer.isHidden = false
       return
     }
     guard webView === mainWebView else { return }
+    mainPageUrl = webView.url
     guard let url = webView.url, url.absoluteString != "about:blank" else { return }
     if !committedSent && AccountSessionCoordinator.shared.hostMatchesAllowed(url, allowedHosts: currentSpec.allowedHosts) {
       committedSent = true
@@ -1413,6 +1509,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   private func handleLoadError(_ webView: WKWebView, error: Error) {
     let nsErr = error as NSError
     if webView === popupWebView {
+      popupMoving = false
       if nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled {
         return
       }
@@ -1807,6 +1904,19 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       )
       return nil
     }
+    if webView === popupWebView, connectorAuthActive {
+      // 授权页自己又要开新窗口：就在这个窗口里接着走
+      if let next = navigationAction.request.url, next.scheme?.lowercased() == "https" {
+        if popupPageUrl?.host != nil, ConnectorAuth.leaves(from: popupPageUrl, to: next) {
+          openOutside(next)
+        } else {
+          webView.load(navigationAction.request)
+        }
+      }
+      return nil
+    }
+    let openerIsMuse = currentSpec.providerId == "muse" && webView === mainWebView
+      && ConnectorAuth.isMuse(mainPageUrl) && isMuseFrame(navigationAction)
     closePopupWebView()
     configuration.allowsInlineMediaPlayback = true
     configuration.mediaTypesRequiringUserActionForPlayback = []
@@ -1830,6 +1940,14 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
         )
       }
     }
+    let popup = mountPopup(configuration)
+    popupOpenerIsMuse = openerIsMuse
+    popupDomainLabel.text = navigationAction.request.url?.host.map { "🔒 \($0)" }
+      ?? AccountSessionLanguage.text("登录窗口", "Sign-in window")
+    return popup
+  }
+
+  private func mountPopup(_ configuration: WKWebViewConfiguration) -> WKWebView {
     let popup = WKWebView(frame: .zero, configuration: configuration)
     popup.navigationDelegate = self
     popup.uiDelegate = self
@@ -1844,8 +1962,6 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     ])
     popupWebView = popup
     popupCommitted = false
-    popupDomainLabel.text = navigationAction.request.url?.host.map { "🔒 \($0)" }
-      ?? AccountSessionLanguage.text("登录窗口", "Sign-in window")
     return popup
   }
 
@@ -1876,7 +1992,8 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     guard AccountSessionCoordinator.shared.isCurrent(spec.switchSeq, spec.viewInstanceId) else {
       return
     }
-    if let popup = popupWebView, !popupContainer.isHidden {
+    // 授权页上填的是别的软件的号，不能当成这个 Muse 的
+    if let popup = popupWebView, !popupContainer.isHidden, !connectorAuthActive {
       popup.evaluateJavaScript(Self.identityProbeJs) { [weak self] result, _ in
         guard let self = self,
               let jsonStr = result as? String,

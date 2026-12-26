@@ -176,6 +176,35 @@ await step("rich", async () => {
   await sleep(700); await grab("30-phone-6-search");
   same("搜得到以前的话", await js(`document.querySelectorAll("[data-lite-hit]").length>0`), true);
 });
+// 成员页的额度进度条；左右滑切页，不和滚动、长按、输入框、系统返回手势打架
+await step("swipe", async () => {
+  await phone(); await send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  for (const theme of ["light", "dark"]) { await open("#quota", theme); await go(`31-phone-quota-${theme}`, '[data-lite-tab="members"]'); }
+  same("有额度的才画进度条，长短和文字一样", await js(`[...document.querySelectorAll(".lm-member")].map(r=>{const i=r.querySelector(".lm-quota-bar i");return i?parseInt(i.style.width):"-"}).join()`), "42,91,18,100,100,64,-,-,5,-,20");
+  same("每行还是一样高", await js(`new Set([...document.querySelectorAll(".lm-member")].map(r=>Math.round(r.getBoundingClientRect().height))).size`), 1);
+  const swipe = async (x, y, dx, dy, { wait = 0, slow = 15 } = {}) => {
+    const touch = (type, touchPoints) => send("Input.dispatchTouchEvent", { type, touchPoints });
+    await touch("touchStart", [{ x, y }]); await sleep(wait);
+    for (let i = 1; i <= 6; i++) { await touch("touchMove", [{ x: x + (dx * i) / 6, y: y + (dy * i) / 6 }]); await sleep(slow); }
+    await touch("touchEnd", []); await sleep(500);
+  };
+  const at = (what, want) => js(`document.querySelector(".settings-modal-card")?"设置":document.querySelector(".lite-tabbar")?document.querySelector(".lm-title").textContent:"别的"`).then((v) => same(what, v, want));
+  await open("#rich");
+  await swipe(300, 400, -150, 10); await at("左滑", "成员");
+  await swipe(300, 400, -150, 10); await at("再左滑", "设置");
+  await swipe(150, 500, 150, 10); await at("设置里右滑", "成员");
+  await swipe(8, 400, 200, 0); await at("左边缘留给系统", "成员");
+  await swipe(150, 400, 150, 10); await at("右滑", "聊天");
+  await swipe(300, 500, -60, -260); await at("上下滚", "聊天");
+  await swipe(300, 400, -150, 10, { slow: 160 }); await at("慢慢拖", "聊天");
+  const [sx, sy] = await js(`(()=>{const r=document.querySelector("#mobile-messages-search").getBoundingClientRect();return [r.left+200,r.top+r.height/2]})()`);
+  await swipe(sx, sy, -150, 0); await at("在搜索框里划", "聊天");
+  const [rx, ry] = await js(`(()=>{const r=document.querySelector("[data-lite-sort]").getBoundingClientRect();return [r.left+200,r.top+30]})()`);
+  await swipe(rx, ry, -150, 4, { wait: 600 }); await at("长按再拖", "聊天");
+  await open("#rich"); await go("31-phone-settings", "#settings-btn");
+  await js(`document.querySelector(".settings-modal-card input, .settings-modal-card select").dispatchEvent(new Event("change",{bubbles:true}))`);
+  await swipe(150, 500, 150, 10); await at("设置改了没保存", "设置");
+});
 // 电脑版：正在答的群、新话题的确认、四页设置、账号设置
 await step("pc", async () => {
   await send("Emulation.setTouchEmulationEnabled", { enabled: false });
