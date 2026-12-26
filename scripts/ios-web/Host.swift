@@ -15,3 +15,10 @@ final class HostDelegate: UIResponder, UIApplicationDelegate {
     return true
   }
 }
+
+enum IosMediaSaver {
+  enum MediaKind { case image, video }
+  static func photoLibraryMediaKind(mimeType: String, pathExtension: String) -> MediaKind? { nil }
+  static func saveMediaFileToPhotoLibrary(fileUrl: URL, kind: MediaKind, completion: @escaping (Bool) -> Void) { completion(false) }
+  static func presentShareSheet(fileUrl: URL, from: UIViewController?) {}
+}

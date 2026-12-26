@@ -20,7 +20,7 @@ createServer((q, r) => {
   r.end(b);
 }).listen(PORT);
 
-const chrome = spawn(process.env.CHROME || "google-chrome", ["--headless=new", "--no-sandbox", `--remote-debugging-port=${PORT + 5000}`, `--user-data-dir=/tmp/ch${PORT}`, "about:blank"], { stdio: "ignore" });
+const chrome = spawn(process.env.CHROME || "google-chrome", ["--headless=new", "--no-sandbox", "--overscroll-history-navigation=0", "--disable-features=OverscrollHistoryNavigation", `--remote-debugging-port=${PORT + 5000}`, `--user-data-dir=/tmp/ch${PORT}`, "about:blank"], { stdio: "ignore" });
 let page;
 for (let i = 0; i < 40 && !page; i++) {
   await sleep(500);

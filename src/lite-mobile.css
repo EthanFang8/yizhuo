@@ -192,3 +192,5 @@
 :root[data-theme="dark"] .lite-mobile .lm-quota-bar { background: rgba(150, 185, 255, .18); }
 :root[data-theme="dark"] .lite-mobile .lm-quota-note { color: #a9b7d3; }
 :root[data-theme="dark"] .lite-mobile .lm-quota-note b { color: #8db8ff; }
+/* 左右滑是换页，别让网页自己回弹或后退 */
+html:has(.lite-mobile), html:has(.lite-mobile) body { overscroll-behavior-x: none; }
