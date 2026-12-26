@@ -271,6 +271,12 @@ const blast = async (pc) => {
     };
     await at(); await at();
     await want("头像 @ 一次", "document.querySelector('#group-chat-input')?.value==='@工作号 '&&!window.__calls.includes('switch_account')"); await grab(`${n}-9-mention`);
+    // 深色看一眼；「去登录」真的打开那个号的登录页
+    await open(pc ? "?windows=1#blast" : "#blast", "dark", pc ? ".wx-stage" : ".lite-mobile");
+    await click(pc ? "#desktop-quick-plus-btn" : "#mobile-quick-menu-btn"); await sleep(250); await click('[data-lite-do="blast-open"]'); await sleep(300);
+    await click('[data-kind="muse"]'); await grab(`${n}-a-dark`);
+    await click('[data-lite-do="blast-login"]'); await sleep(900);
+    await want("去登录打开那个号", "!document.querySelector('.lite-blast-card')&&window.__calls.some(c=>/switch_account|open_account/.test(c))"); await grab(`${n}-b-login`);
   }
 };
 await step("blast", () => blast(false));
