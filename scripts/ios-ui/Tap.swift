@@ -64,5 +64,20 @@ final class Tap: XCTestCase {
     if asked { ask.buttons.element(boundBy: ask.buttons.count - 1).tap(); sleep(3); shot("8-scan-allowed") }
     XCTAssertEqual(app.state, .runningForeground, "点扫码后软件退出了")
   }
+  // 另一头装成电脑（scripts/ios-face-host.mjs）：连上以后，真的 iPhone 网页组件里头像要画得出来
+  func test7Faces() throws {
+    guard let code = try? String(contentsOfFile: "/tmp/yizhuo-ios/code.txt", encoding: .utf8) else { throw XCTSkip("没有电脑可连") }
+    tap("加账号或建群"); tap("连电脑")
+    app.webViews.staticTexts["扫不了？贴连接码"].firstMatch.tap(); sleep(1)
+    let field = app.webViews.textViews.firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 5), "没有贴连接码的框")
+    field.tap(); sleep(1); field.typeText(code); sleep(1)
+    tap("用连接码连上"); sleep(12); shot("9-linked")
+    let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+    if allow.exists { allow.buttons.element(boundBy: allow.buttons.count - 1).tap(); sleep(8) }
+    app.terminate(); app.launch(); sleep(12); shot("9-faces-list")
+    tap("成员"); shot("9-faces-members")
+    tap("聊天"); tap("选题会"); sleep(2); shot("9-faces-group")
+  }
   func test5Members() { sleep(3); shot("7-members") }
 }

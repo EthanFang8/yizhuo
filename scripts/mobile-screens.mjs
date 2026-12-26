@@ -223,6 +223,64 @@ await step("pc", async () => {
   await open("?windows=1", "light", ".wx-stage"); await go("25-pc-login", '[data-switch-uuid="d2"]');
   await open("?windows=1", "light", ".wx-stage"); await go("26-pc-account", '[data-switch-uuid="d1"]', ".lite-dots", '[data-rename-uuid="d1"]');
 });
+// 群发：勾号、排队、停下、关了窗口找得回来、只补没发成的。还有长按头像 @
+const blast = async (pc) => {
+  const want = async (what, expr) => { if (!(await js(expr))) { bad++; console.log("群发不对：", what, await js("document.querySelector('.lite-blast-card,.lite-blast-bar')?.innerText")); } };
+  const until = async (what, expr) => { for (let i = 0; i < 240; i++) { if (await js(expr)) return; await sleep(250); } bad++; console.log("群发等不到：", what); };
+  const click = (s) => js(`(()=>{const e=document.querySelector(${JSON.stringify(s)});e?.click();return Boolean(e)})()`);
+  const type = (v) => js(`(()=>{const e=document.querySelector("#lite-blast-text");e.value=${JSON.stringify(v)};e.dispatchEvent(new Event("input",{bubbles:true}))})()`);
+  const title = "(document.querySelector('.lite-blast-top strong')?.textContent??'')";
+  {
+    const n = pc ? "41-pc-blast" : "40-phone-blast";
+    await send("Emulation.setTouchEmulationEnabled", { enabled: !pc });
+    if (pc) await send("Emulation.setDeviceMetricsOverride", { width: 1180, height: 760, deviceScaleFactor: 1.5, mobile: false }); else await phone();
+    await open(pc ? "?windows=1#blast" : "#blast", "light", pc ? ".wx-stage" : ".lite-mobile");
+    await go(`${n}-1-menu`, pc ? "#desktop-quick-plus-btn" : "#mobile-quick-menu-btn");
+    await go(`${n}-2-open`, '[data-lite-do="blast-open"]');
+    await want("一开始没勾、不能发", "document.querySelector('#lite-blast-go').disabled&&!document.querySelector('.lite-blast-box.on')");
+    await want("额度用完、没登录的勾不了", "document.querySelectorAll('.lite-blast-row.off').length===2&&document.querySelectorAll('[data-lite-do=\"blast-pick\"]').length===6");
+    await click('[data-kind="muse"]'); await want("Muse 全选是 4 个", "document.querySelectorAll('.lite-blast-box.on').length===4&&document.querySelector('#lite-blast-go').disabled");
+    await click('[data-kind=""]'); await type("今天有什么热点适合拍成视频？给我三个标题。");
+    await want("发给 6 个号", "document.querySelector('#lite-blast-go').textContent.includes('6')&&!document.querySelector('#lite-blast-go').disabled");
+    await grab(`${n}-3-picked`);
+    await click("#lite-blast-go"); await until("发到第 2 个", `${title}.includes("第 2 个")`); await grab(`${n}-4-running`);
+    await click("#modal-cancel-btn"); await sleep(400);
+    await want("关了窗口，列表上面有进度", "document.querySelector('.lite-blast-bar')?.innerText.includes('共 6 个')"); await grab(`${n}-5-bar`);
+    await click('.lite-blast-bar [data-lite-do="blast-open"]'); await sleep(300);
+    await until("被说太频繁就歇一会儿", `${title}.includes("太频繁")`); await grab(`${n}-6-cooling`);
+    await click('[data-lite-do="blast-stop"]'); await until("停下来", `${title}.includes("还差")`);
+    await want("停在第 3 个", `window.__sent.length===3&&${title}.includes("发成了 2 个，还差 4 个")`); await grab(`${n}-7-stopped`);
+    await click('[data-lite-do="blast-retry"]'); await until("补完", `${title}.includes("6 个都发出去了")`); await sleep(2600);
+    await js("document.querySelector('[data-lite-do=\"blast-over\"]')&&1");
+    const sent = JSON.parse(await js("JSON.stringify(window.__sent)"));
+    const muse = sent.filter((x) => /^s/.test(x[1])).map((x) => x[3]);
+    if (sent.map((x) => x[1]).join() !== "s1,s2,s3,s3,s4,d1,x1" || sent[3][0] !== "retry_direct_message") { bad++; console.log("补发的不对", sent); }
+    if (muse.some((x, i) => i && i !== 3 && x - muse[i - 1] < 3000)) { bad++; console.log("Muse 之间隔得太近", muse); }
+    await click('[data-lite-do="blast-over"]'); await sleep(400);
+    await go(`${n}-8-direct`, '[data-switch-uuid="s1"]');
+    await want("私聊顶栏有头像", "document.querySelector('.lite-direct-face img')?.naturalWidth>0");
+    // 长按头像（电脑上右键）@ 它，再来一次不重复
+    await open(pc ? "?windows=1#blast" : "#blast", "light", pc ? ".wx-stage" : ".lite-mobile");
+    if (!pc) { await click('[data-select-group-id="g1"]'); await sleep(500); }
+    const face = ".group-msg.assistant .group-msg-avatar-btn";
+    const at = async () => {
+      if (pc) return js(`document.querySelector(${JSON.stringify(face)}).dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,clientX:300,clientY:140}))`);
+      const [x, y] = await js(`(()=>{const r=document.querySelector(${JSON.stringify(face)}).getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()`);
+      await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] }); await sleep(700);
+      await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); await sleep(400);
+    };
+    await at(); await at();
+    await want("头像 @ 一次", "document.querySelector('#group-chat-input')?.value==='@工作号 '&&!window.__calls.includes('switch_account')"); await grab(`${n}-9-mention`);
+    // 深色看一眼；「去登录」真的打开那个号的登录页
+    await open(pc ? "?windows=1#blast" : "#blast", "dark", pc ? ".wx-stage" : ".lite-mobile");
+    await click(pc ? "#desktop-quick-plus-btn" : "#mobile-quick-menu-btn"); await sleep(250); await click('[data-lite-do="blast-open"]'); await sleep(300);
+    await click('[data-kind="muse"]'); await grab(`${n}-a-dark`);
+    await click('[data-lite-do="blast-login"]'); await sleep(900);
+    await want("去登录打开那个号", "!document.querySelector('.lite-blast-card')&&window.__calls.some(c=>/switch_account|open_account/.test(c))"); await grab(`${n}-b-login`);
+  }
+};
+await step("blast", () => blast(false));
+await step("blast-pc", () => blast(true));
 console.log("problems", bad);
 chrome.kill();
 process.exit(bad ? 1 : 0);

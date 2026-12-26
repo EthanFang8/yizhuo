@@ -194,3 +194,12 @@
 :root[data-theme="dark"] .lite-mobile .lm-quota-note b { color: #8db8ff; }
 /* 左右滑是换页，别让网页自己回弹或后退 */
 html:has(.lite-mobile), html:has(.lite-mobile) body { overscroll-behavior-x: none; }
+
+/* 群发 */
+.lite-mobile .lite-blast-card textarea { font-size: 16px; }
+.lite-mobile .lite-blast-card .modal-footer .btn { flex: 1 1 0; min-height: 46px; }
+.lite-mobile .mobile-quick-item > svg { flex: 0 0 auto; width: 20px; height: 20px; }
+.lite-mobile .lite-blast-title .wx-drawer-close { width: 40px; height: 40px; margin: -8px -8px -8px 0; font-size: 24px; }
+.lite-mobile .lite-blast-chip { min-height: 38px; }
+.lite-mobile .lite-blast-bar { margin: 0 var(--lm-edge) 6px; }
+.lite-mobile .lite-blast-bar .mini-btn { min-height: 34px; }

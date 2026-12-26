@@ -239,6 +239,21 @@ pub(crate) fn is_face(img: &str) -> bool {
     && body.is_some_and(|b| !b.is_empty() && b.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/' | b'=')))
 }
 
+/// 从网上取来的头像，变成能同步的图片。太大的缩成小图；不是图片的不要
+pub(crate) fn face_of(raw: &[u8]) -> Option<String> {
+  use base64::Engine;
+  let kind = match raw {
+    [0x89, b'P', b'N', b'G', ..] => "png",
+    [0xff, 0xd8, 0xff, ..] => "jpeg",
+    [b'G', b'I', b'F', b'8', ..] => "gif",
+    [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "webp",
+    _ => return None,
+  };
+  // 缩小之前先放宽，照片常常有一两百 KB
+  let whole = format!("data:image/{kind};base64,{}", base64::engine::general_purpose::STANDARD.encode(raw));
+  Some(small_face(&whole)).filter(|img| is_face(img))
+}
+
 /// 会动的头像很大，号多时手机扛不住：太大的换成一张不动的小图
 pub(crate) fn small_face(img: &str) -> String {
   use base64::Engine;

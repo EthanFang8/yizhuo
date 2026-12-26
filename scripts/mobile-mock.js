@@ -125,8 +125,11 @@ if(location.hash.startsWith("#quota")){
  S.cueDirectChats=[];S.externalAgents=[];S.activeGroupId=null}
 const upd={currentVersion:"0.1.4",latestVersion:"0.1.5",hasUpdate:true,releaseNotes:"",pubDate:null,downloadUrl:"https://x",sha256:"x",filename:"a.exe",size:9000000,releasePageUrl:"https://x",channel:"public"};
 let cb=0;
+// 后台自己变了，告诉界面一声
+const CB={},EV={};
+const tell=()=>(EV["manager-state-changed"]??[]).forEach(h=>CB[h]?.({event:"manager-state-changed",id:h,payload:structuredClone(S)}));
 const inv=async(c,a={})=>{window.__calls.push(c);
- if(c==="plugin:event|listen")return ++cb;
+ if(c==="plugin:event|listen"){(EV[a.event]??=[]).push(a.handler);return ++cb}
  if(c.startsWith("plugin:"))return null;
  if(c==="check_for_updates")return upd;
  if(c==="load_chat_history")return (window.__old?.[a.owner]??[]).slice(0,a.before);
@@ -140,6 +143,14 @@ const inv=async(c,a={})=>{window.__calls.push(c);
  if(c==="update_group_knowledge")Object.assign(G,{sharedContext:a.sharedContext.trim(),memberRoles:a.memberRoles});
  if(c==="start_group_relay"){window.__relay=a;G.relayRun={id:"r2",userMsgId:"v0",brief:a.brief,output:a.output,members:a.members,current:0,createdAtMs:Date.now(),state:"running",steps:a.steps.map((text,i)=>({text,byName:i?"":"工作号",state:i?"todo":"making"}))};G.messages.push(M("v0","user",null,"",a.content,{targets:a.members}))}
  if(c==="control_group_relay"){window.__control=a;const r=G.relayRun;if(a.action==="close")G.relayRun=null;else if(a.action==="pause")r.state="stopping";else if(a.action==="skip")r.steps[a.step].state="skipped";else if(a.action==="redo"){r.steps[a.step].state="todo";r.state="running"}else{r.state="running";delete r.pause}}
+ // 群发：私聊发一句，一秒后开始答；选题号说太频繁，补发就好了
+ if(c==="send_direct_message"||c==="retry_direct_message"){(window.__sent??=[]).push([c,a.uuid,a.content??a.msgId,Date.now()]);
+  let d=S.cueDirectChats.find(x=>x.providerId===a.providerId&&x.accountUuid===a.uuid);if(!d)S.cueDirectChats.push(d={providerId:a.providerId,accountUuid:a.uuid,messages:[]});
+  const who=S.accounts.find(x=>x.uuid===a.uuid),again=c[0]==="r";if(!again)d.messages.push(M("bu"+a.uuid+d.messages.length,"user",null,"",a.content));
+  const r=again?d.messages.find(x=>x.id===a.msgId):M("ba"+a.uuid+d.messages.length,"assistant",k(a.providerId,a.uuid),who.alias,"");if(!again)d.messages.push(r);
+  Object.assign(r,{status:"sending",error:null});const bad=a.uuid==="s3"&&!again;
+  setTimeout(()=>{Object.assign(r,bad?{status:"error",error:"Muse 说连得太频繁了（HTTP 429），过一两分钟再试"}:{status:"streaming",content:"三个标题："});tell()},700);
+  if(!bad)setTimeout(()=>Object.assign(r,{status:"done",content:"三个标题：\n1. 开会不用记笔记了"}),2500)}
  if(c==="chat_sync_code")return ["yizhuo://link?u=eA&k=eA",FAKEQR];
  if(c==="chat_sync_start"||c==="chat_sync_join"){window.__sync=a;S.chatSync={...SYNC,devices:[{id:"a",name:"书房的电脑",platform:S.platform,current:true}]}}
  if(c==="chat_sync_leave"){window.__sync=a;S.chatSync={...SYNC,linked:false}}
@@ -195,5 +206,14 @@ if(PAIR){const pc=S.platform==="windows",key=u=>({providerId:S.accounts.find(a=>
   accounts:PAIR==="done"?[["t0","工作号"],["t3","文案号"],["d1","ChatGPT 主号"],["x1","小豆"]].map(([u,name],i)=>({key:key(u),name,had:i===0})):[],
   left:PAIR==="done"?["Claude","Grok"].map(name=>({name,computerOnly:true})):[],error:PAIR==="failed"?"电脑上没有同意这次连接":null};
  if(PAIR==="done"&&!pc){const a=S.accounts.find(x=>x.uuid==="x1");if(a)a.authState="logged_out"}}
-window.__TAURI_INTERNALS__={invoke:inv,metadata:{currentWindow:{label:"manager"},currentWebview:{label:"manager",windowLabel:"main"}},transformCallback:()=>++cb,unregisterCallback(){},convertFileSrc:x=>x};
+// 群发用的号，都是编的
+if(location.hash==="#blast"){
+ const face=(a,b,t)=>"data:image/svg+xml;utf8,"+encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs><rect width="80" height="80" fill="url(#g)"/><circle cx="28" cy="36" r="5" fill="#fff"/><circle cx="52" cy="36" r="5" fill="#fff"/><path d="${t}" stroke="#fff" stroke-width="5" fill="none" stroke-linecap="round"/></svg>`);
+ const sm="M28 52q12 10 24 0",fl="M30 54h20",o="M34 53q6 6 12 0";
+ const mk=(i,n,used,c,x={})=>A("muse","s"+i,n,{lightweightChat:true,quotaPercent:100-used,quotaText:used>=100?"额度已用尽":"已用 "+used+"%",quotaDetail:Q("5小时限额",used+"%","将在 今天 21:30 重置",used),avatarUrl:face(...c),...x});
+ S.accounts=[mk(1,"工作号",42,["#5b8cff","#7ad1ff",sm]),mk(2,"文案号",18,["#ff9a5a","#ffcf6b",o]),mk(3,"选题号",61,["#a06bff","#ff8ad1",sm]),mk(4,"资料号",7,["#31c9a5","#8be36a",fl]),mk(5,"备用号",100,["#ff6b8b","#ffb199",fl]),mk(6,"新号",0,["#37b6ff","#6b7bff",o],{authState:"logged_out",quotaText:null,quotaPercent:null,quotaDetail:null}),
+  A("dot","d1","家里的 GPT",{quotaText:"额度充足",lightweightChat:true}),A("xiaodou","x1","小豆",{lightweightChat:true,quotaText:"剩余 80%",avatarUrl:face("#4f7bff","#9ab8ff",sm)})];
+ S.groupChats=[g("g1","选题会",[M("k1","assistant",k("muse","s1"),"工作号","建议先讲语音转文字，新手一学就会。")],[k("muse","s1"),k("muse","s2"),k("xiaodou","x1")])];
+ S.cueDirectChats=[];S.activeGroupId=location.search.includes("windows")?"g1":null}
+window.__TAURI_INTERNALS__={invoke:inv,metadata:{currentWindow:{label:"manager"},currentWebview:{label:"manager",windowLabel:"main"}},transformCallback:f=>{CB[++cb]=f;return cb},unregisterCallback(){},convertFileSrc:x=>x};
 window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener(){}};

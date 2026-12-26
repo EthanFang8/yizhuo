@@ -199,6 +199,11 @@
     "allow-test-mcp-server",
     "allow-pick-local-attachment-files",
     "allow-stop-group-relay",
-    "allow-open-muse-network-url"
+    "allow-open-muse-network-url",
+    "allow-export-diagnostic-bundle",
+    "allow-build-diagnostic-preview",
+    "allow-record-client-diagnostic-log",
+    "allow-read-clipboard-image",
+    "allow-convert-heic-to-jpeg"
   ]
 }

@@ -1,30 +1,32 @@
 **这一版改了什么**
 
-手机上更好用了。
+修好手机上没有头像，再加一个「群发」。
 
-- 头像会跟到手机上。以前手机连好电脑后，Muse 这些号只显示名字的首字。**电脑和手机都要更新到 0.1.15**，之后头像会自己同步过去，不用重新扫码。
-- 手机的成员页直接看额度：每个号一条进度条，画的是已经用掉的，旁边写着哪天重置、额外额度还剩多少。快用完变橙色，用完变红色。
-- 手机上左右滑一下，就能在聊天、成员、设置之间切换。
-- 手机上给 Muse 连别的软件，授权页在一桌里就能打开走完，顶上写着真实的网址，走完自己回到 Muse。
-- 授权页是别人的网站，它读不到一桌里的东西，也不能往手机里存文件。
+- 修好：电脑上看得到 Muse 的头像，手机上还是名字的首字。电脑以前有时只记下头像的网址，没有传过去；现在会先取成图片再传。**电脑要更新到 0.1.16**，手机是 0.1.15 或更新的就行，不用重新扫码。
+- 群发：点聊天页的加号，勾选几个号，写一句话，每个号在自己的私聊里回答。隔几秒发一个，发到第几个看得到，中途能停。没发成的会写明原因，点一下只补这些，已经发出去的不重发。
+- 在群里长按头像就能 @ 那个号，电脑上点右键。点一下照旧打开它的私聊。
+- 私聊顶上有了那个号的头像。
+- 修好：设置里的「导出日志」点了没反应。日志里也写明每个头像走到了哪一步，不带名字、完整网址和登录信息。
+- 修好：有些旧的安卓手机上，删掉一个号会把语言这类设置一起清掉。
 
-用谷歌账号登录的软件，可能会被谷歌拦下。手机和电脑版本不一样时照样能同步聊天，只是头像过不来。
+群发会让每个号各用掉一点额度。
 
 **English**
 
-Better on your phone.
+Fixes missing avatars on the phone, and adds Send to many.
 
-- Avatars now reach your phone. Before, linked phones only showed the first letter of a name. **Update both the computer and the phone to 0.1.15**, then avatars sync by themselves. No need to scan again.
-- Usage at a glance on the phone's Members page: a bar for each account shows how much is used, next to the reset time and any extra allowance left. It turns orange when nearly used up and red when it runs out.
-- Swipe left or right on the phone to move between Chats, Members and Settings.
-- Connecting another app to Muse on the phone: the sign-in page opens inside Yizhuo with its real address at the top, and takes you back to Muse when it's done.
-- Those sign-in pages belong to other sites. They can't read anything in Yizhuo or save files to your phone.
+- Fixed: Muse avatars showed on the computer but the phone still had the first letter of the name. The computer sometimes kept only the picture's web address and never sent it. It now fetches the picture first. **Update the computer to 0.1.16**. A phone on 0.1.15 or later is fine, and there's no need to scan again.
+- Send to many: tap + on the Chats page, pick accounts and write one message. Each one answers in its own chat. Messages go out a few seconds apart, you can see the progress and stop at any time. Anything that wasn't sent shows why, and one tap sends only those.
+- Press and hold an avatar in a group to @ that account (right-click on a computer). A tap still opens its own chat.
+- Private chats now show the account's avatar at the top.
+- Fixed: "Export logs" in Settings did nothing. Logs now also show how far each avatar got, without names, full addresses or sign-in details.
+- Fixed: on some older Android phones, removing an account also cleared settings such as the language.
 
-Apps that sign in with Google may be blocked by Google. If your phone and computer run different versions, chats still sync, but avatars don't.
+Send to many uses a little of each account's allowance.
 
 **怎么装**
 
-1. 下载下面的 `yizhuo_0.1.15_x64-setup.exe`，双击安装。已经装了 0.1.4 或更新的，点右上角或左边窄栏下面的「有新版」就能更新，账号和聊天都会保留。
+1. 下载下面的 `yizhuo_0.1.16_x64-setup.exe`，双击安装。已经装了 0.1.4 或更新的，点右上角或左边窄栏下面的「有新版」就能更新，账号和聊天都会保留。
 2. 安装包没有代码签名，Windows 可能会弹出提醒。文件的校验值在 `SHA256.txt` 里。
 3. 打开后点搜索框旁边的 `+` 加账号，再建一个群。
 

@@ -34,6 +34,7 @@ jobs:
           workspaces: ./src-tauri -> target
       - run: npm ci
       - run: node scripts/check-i18n.mjs
+      - run: node scripts/check-commands.mjs
       - run: npm run tauri -- build --target x86_64-pc-windows-msvc --bundles nsis --ci
       - name: Collect installer
         shell: pwsh

@@ -284,10 +284,27 @@ try {
   await click('[data-select-group-id="g-face"]');
   await all("群里三条回答", ".group-msg.assistant .group-msg-avatar img, .group-msg.assistant .avatar img", 3);
   await sleep(1000); shot("f3-group");
+  // 真的按住头像：输入框里多一个 @，不会跑进私聊
+  const face = await js("(()=>{const r=document.querySelector('.group-msg.assistant .group-msg-avatar-btn').getBoundingClientRect();return [(r.left+r.width/2)*devicePixelRatio,(r.top+r.height/2)*devicePixelRatio].map(Math.round).join(' ')})()");
+  sh(`input swipe ${face} ${face} 900`); await sleep(1500); shot("f4-mention");
+  if (!(await js("document.querySelector('#group-chat-input')?.value.startsWith('@工作号')"))) fail("按住头像没有 @ 它");
+  await fill("#group-chat-input", "");
   await back();
+  if (!(await js("Boolean(document.querySelector('.lm-header'))"))) await back(); // 先收键盘
+  // 群发：登录是假的，三个都不能勾，「去登录」真的打开那个号
+  await click("#mobile-quick-menu-btn"); await click('.mobile-quick-menu [data-lite-do="blast-open"]');
+  await sleep(600); shot("f5-blast");
+  const rows = await js("[...document.querySelectorAll('.lite-blast-row')].map(r=>r.innerText.replace(/\\s+/g,' ')+(r.classList.contains('off')?'｜不能勾':'｜能勾')).join('；')");
+  console.log("群发里的号", rows);
+  if (!rows.includes("工作号") || !rows.includes("小豆")) fail("群发里少了号");
+  if (await js("Boolean(document.querySelector('[data-lite-do=\"blast-login\"]'))")) {
+    await click('[data-lite-do="blast-login"]'); await sleep(6000); shot("f6-login");
+    if (await js("Boolean(document.querySelector('.lite-blast-card'))").catch(() => false)) fail("点「去登录」没反应");
+    await back(); await sleep(1500);
+  } else await click("#modal-cancel-btn");
   // 收尾：直接叫后台删的，界面不会自己跟着变，重新载入一次
-  await js(`(async()=>{const call=window.__TAURI_INTERNALS__.invoke;await call('chat_sync_leave',{everywhere:true});for(const [p,u] of ${JSON.stringify(crew)})await call('remove_account',{providerId:p,uuid:u});await call('delete_group_chat',{groupId:'g-face'});setTimeout(()=>location.reload(),100);return 1})()`);
-  await sleep(6000); await connect(isApp);
+  await js(`(async()=>{const call=window.__TAURI_INTERNALS__.invoke;await call('chat_sync_leave',{everywhere:true});for(const [p,u] of ${JSON.stringify(crew)})await call('remove_account',{providerId:p,uuid:u});await call('delete_group_chat',{groupId:'g-face'});document.dispatchEvent(new Event('yizhuo-web-data-wiped'));setTimeout(()=>location.reload(),2500);return 1})()`);
+  await sleep(8000); await connect(isApp);
   // 重新载入会回到上次开着的群，先退到列表
   if (!(await js("Boolean(document.querySelector('.lm-header'))"))) await back();
   if (!(await js("Boolean(document.querySelector('[data-chat-entry-id=\"group:g-lan\"]'))"))) fail("没回到聊天列表");

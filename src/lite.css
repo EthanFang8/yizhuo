@@ -401,3 +401,58 @@ button.lite-relay-state:hover { text-decoration: underline; }
 .lite-pair-pick input { flex: 0 0 auto; width: 18px; height: 18px; margin: 1px 0 0; }
 .lite-pair-pick small { display: block; margin-top: 3px; font-size: 12.5px; font-weight: 400; line-height: 1.5; opacity: 0.72; }
 .lite-info-member small.muted { color: inherit; opacity: 0.6; }
+
+/* 群发 */
+.modal-card.lite-blast-card { width: min(460px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 12px; }
+.lite-blast-title { display: flex; align-items: center; justify-content: space-between; }
+.lite-blast-said { font-size: 13.5px; line-height: 1.5; color: var(--wx-text-sub); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.lite-blast-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.lite-blast-chip {
+  min-height: 34px; padding: 0 14px; border: 1px solid var(--wx-border); border-radius: 999px; background: rgba(255, 255, 255, 0.55);
+  color: var(--wx-text); font: inherit; font-size: 13px; cursor: pointer;
+}
+.lite-blast-chip.on { border-color: var(--wx-accent); background: var(--wx-accent); color: #fff; font-weight: 600; }
+:root[data-theme="dark"] .lite-blast-chip:not(.on) { background: rgba(255, 255, 255, 0.07); }
+.lite-blast-list, .lite-blast-card { border: 1px solid var(--wx-border); border-radius: 16px; background: rgba(255, 255, 255, 0.55); }
+.lite-blast-list { max-height: min(44vh, 400px); overflow-y: auto; overscroll-behavior: contain; }
+:root[data-theme="dark"] .lite-blast-list, :root[data-theme="dark"] .lite-blast-card { background: rgba(255, 255, 255, 0.05); }
+.lite-blast-list.plain, :root[data-theme="dark"] .lite-blast-list.plain { display: flex; flex-direction: column; gap: 8px; border: 0; border-radius: 0; background: none; }
+.lite-blast-sec { font-size: 12.5px; color: var(--wx-text-sub); }
+.lite-blast-row {
+  position: relative; display: flex; align-items: center; gap: 11px; width: 100%; min-height: 48px; padding: 6px 13px; box-sizing: border-box;
+  border: 0; background: none; color: var(--wx-text); font: inherit; text-align: left;
+}
+button.lite-blast-row { cursor: pointer; }
+button.lite-blast-row:hover { background: rgba(59, 130, 246, 0.07); }
+.lite-blast-row + .lite-blast-row::before { content: ""; position: absolute; left: 13px; right: 0; top: 0; border-top: 1px solid var(--wx-border); }
+.lite-blast-row b { flex: 1 1 auto; min-width: 0; font-weight: 500; font-size: 14.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lite-blast-row em { flex: 0 1 auto; max-width: 56%; font-style: normal; font-size: 12.5px; color: var(--wx-text-sub); text-align: right; overflow-wrap: anywhere; }
+.lite-blast-row em.warn { color: #c2410c; }
+.lite-blast-row em.ok { color: #0f8a5f; }
+.lite-blast-row em.now { color: var(--wx-accent); font-weight: 600; }
+:root[data-theme="dark"] .lite-blast-row em.warn { color: #fdba74; }
+:root[data-theme="dark"] .lite-blast-row em.ok { color: #6ee7b7; }
+.lite-blast-row.off b, .lite-blast-row.off .avatar { opacity: 0.5; }
+.lite-blast-box {
+  flex: 0 0 auto; width: 20px; height: 20px; display: grid; place-items: center; box-sizing: border-box; border: 1.6px solid rgba(110, 130, 175, 0.6);
+  border-radius: 50%; font-style: normal; font-size: 12px; font-weight: 700; color: #fff;
+}
+.lite-blast-box.on { border-color: var(--wx-accent); background: var(--wx-accent); }
+.lite-blast-box.none { opacity: 0.35; }
+.lite-blast-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 15px; }
+.lite-blast-top small { flex: 0 0 auto; font-size: 12.5px; color: var(--wx-text-sub); }
+.lite-blast-card .lite-relay-track { flex: 0 0 auto; }
+.lite-blast-row .avatar.mini { flex: 0 0 auto; width: 34px; height: 34px; border-radius: 9px; font-size: 14px; }
+.lite-blast-card textarea { flex: 0 0 auto; resize: vertical; }
+.lite-blast-bar { margin: 0 10px 8px; flex-wrap: nowrap; }
+.lite-blast-bar .lite-relay-head { flex: 1 1 0; }
+.lite-blast-bar .mini-btn { flex: 0 0 auto; }
+.lite-blast-bar .lite-relay-head svg { flex: 0 0 auto; width: 18px; height: 18px; }
+.lite-blast-bar .lite-relay-head span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 私聊顶栏的头像，右下角是连着没有 */
+.lite-direct-face { position: relative; flex: 0 0 auto; width: 30px; height: 30px; display: inline-grid; place-items: center; }
+.lite-direct-face > .wx-hdr-presence { position: absolute; right: -2px; bottom: -2px; box-shadow: 0 0 0 2px #fff; }
+:root[data-theme="dark"] .lite-direct-face > .wx-hdr-presence { box-shadow: 0 0 0 2px #1b2233; }
+.lite-direct-face > img, .lite-direct-face > .cue-direct-logo { width: 30px; height: 30px; margin: 0; border-radius: 9px; object-fit: cover; overflow: hidden; }
+.group-msg-avatar-btn { -webkit-touch-callout: none; }
