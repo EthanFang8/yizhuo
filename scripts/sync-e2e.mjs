@@ -103,6 +103,12 @@ try {
   await lan.say(groupId, { text: "同一个 WiFi 里手机上说的" });
   await until(async () => (await local()).messages.some((m) => m.content.includes("同一个 WiFi 里手机上说的")), "手机说的，电脑上有");
   await until(async () => (await state()).chatSync.devices.length === 2, "电脑上看得到这台手机");
+  // 头像：另一台抓到了，这台没有，就用它的；旧版手机收不了，不给它发
+  const muse = gift.logins.find((l) => l.name === "测试用的缪");
+  const img = `data:image/png;base64,${readFileSync("src-tauri/icons/32x32.png").toString("base64")}`;
+  await lan.face("muse", muse.u, img);
+  await until(async () => (await state()).accounts.find((a) => a.uuid === muse.u)?.avatarUrl === img, "手机上的头像，电脑上也有了");
+  check(!(await lan.pull()).some((x) => x.t === "fc" && x.dev !== lan.dev), "收到的头像不会又发回去");
   await ui.click("#modal-cancel-btn");
   await ui.click('.lite-rail [data-lite-do="sync-open"]');
   await until(() => has(ui, '[data-lite-more="sync-relay"]'), "平时的样子");

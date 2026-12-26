@@ -1,6 +1,6 @@
 // 在安卓模拟器里真装真开：先开给人装的包，再用带调试口的包把主要页面点一遍。不登录任何账号。
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { hostLan } from "./lan-peer.mjs";
 import { SyncPeer } from "./sync-peer.mjs";
 
@@ -190,6 +190,14 @@ try {
   if (sh("logcat -d | grep -c FAKE-LOGIN") !== "0") fail("手机的系统日志里有登录");
   await click("#modal-cancel-btn");
   await wait("家里的群到了手机", async () => (await text()).includes("家里的群"));
+  // 头像：手机早就连好了，电脑后来才发，不用重新扫码也要看得到
+  const drawn = () => js("[...document.querySelectorAll('img.avatar-photo, img.wx-avatar-img, .wx-chat-avatar img')].filter(i=>i.src.startsWith('data:image/')&&i.naturalWidth>0&&i.getBoundingClientRect().width>0).length");
+  console.log("头像没来之前", await drawn());
+  if (!(await home.pc.pull()).some((x) => x.t === "dev" && x.id !== home.pc.dev && x.faces === true)) fail("手机没说自己收得了头像");
+  await home.pc.face("muse", muse, `data:image/png;base64,${readFileSync("src-tauri/icons/32x32.png").toString("base64")}`);
+  await wait("手机上画出了头像", async () => (await drawn()) > 0);
+  console.log("头像来了以后", await drawn());
+  shot("l3-face");
   await click("#mobile-quick-menu-btn"); await click('.mobile-quick-menu [data-lite-do="sync-open"]');
   await wait("平时的样子", async () => (await js("document.querySelector('.lite-sync-status')?.textContent"))?.includes("两边都有了"));
   shot("l4-linked");

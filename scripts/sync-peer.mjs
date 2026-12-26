@@ -43,8 +43,12 @@ export class SyncPeer {
   hello(claim = false) {
     return this.call("POST", "/v1/hello", { claim });
   }
-  device(accounts = []) {
-    return this.put(`a:${this.dev}`, { t: "dev", id: this.dev, name: this.name, platform: this.platform, accounts });
+  device(accounts = [], extra = {}) {
+    return this.put(`a:${this.dev}`, { t: "dev", id: this.dev, name: this.name, platform: this.platform, accounts, ...extra });
+  }
+  /** 一个号的头像 */
+  face(provider, uuid, img) {
+    return this.put(`face:${this.dev}:${provider}:${uuid}`, { t: "fc", dev: this.dev, acct: { providerId: provider, uuid }, img });
   }
   async put(name, value) {
     const id = this.id(name);
