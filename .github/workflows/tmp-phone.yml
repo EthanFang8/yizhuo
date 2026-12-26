@@ -1,0 +1,83 @@
+name: tmp phone
+on:
+  push:
+    branches: [claude/project-thread-yse61q]
+    paths: ['.github/workflows/tmp-phone.yml', 'scripts/mobile-*', 'scripts/ios-*/**', 'scripts/ios-*.mjs']
+permissions: { contents: read, actions: read }
+concurrency: { group: tmp-phone, cancel-in-progress: true }
+env:
+  NDK_VERSION: 28.2.13676358
+  BUILD_TOOLS: 36.0.0
+
+jobs:
+  android-try:
+    name: Android emulator
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      ANDROID_AVD_HOME: /home/runner/.android/avd
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v7
+        with:
+          run-id: 51952902890
+          github-token: ${{ github.token }}
+          pattern: android-*
+          path: apk
+          merge-multiple: true
+      - name: Start an Android 14 phone
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          img="system-images;android-34;google_apis;x86_64"
+          sm="$ANDROID_HOME/cmdline-tools/latest/bin"; mkdir -p "$ANDROID_AVD_HOME"
+          yes | "$sm/sdkmanager" "$img" emulator platform-tools >/dev/null
+          echo no | "$sm/avdmanager" create avd -n phone -k "$img" -d pixel_6 >/dev/null
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          "$ANDROID_HOME/emulator/emulator" -list-avds
+          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 >emu.log 2>&1 &
+          for i in $(seq 60); do
+            [ "$(timeout 5 "$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && exit 0
+            sleep 5
+          done
+          tail -40 emu.log; exit 1
+      - run: sudo apt-get update -qq && sudo apt-get install -y imagemagick >/dev/null
+      - name: Try it
+        run: node scripts/mobile-android-e2e.mjs
+      - if: always()
+        run: for f in shots/*.jpg; do echo "IMGSTART:$f"; base64 -w 4000 "$f" | sed "s/^/IMG:/"; done
+
+  ios:
+    name: iOS
+    runs-on: macos-15
+    timeout-minutes: 80
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ./src-tauri -> target
+          cache-on-failure: true
+      - run: for p in xcodegen libimobiledevice cocoapods; do brew list "$p" >/dev/null 2>&1 || brew install -q "$p"; done
+      - run: npm ci
+      - name: Simulator app
+        run: IOS_SIM=1 bash scripts/build-ios-ipa.sh
+      - name: Open it in the simulator
+        run: bash scripts/mobile-ios-try.sh
+      - if: always()
+        run: for f in shots/*.jpg; do echo "IMGSTART:$f"; base64 -i "$f" | fold -w 4000 | sed "s/^/IMG:/"; echo; done

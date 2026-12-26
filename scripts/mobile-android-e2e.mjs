@@ -43,6 +43,7 @@ const launch = async (what, ms) => {
 };
 const apk = (debug) => `apk/${readdirSync("apk").find((f) => f.includes("x86_64") === debug)}`;
 
+adb("root"); await sleep(3000); adb("wait-for-device");
 sh("settings put secure show_ime_with_hard_keyboard 1; settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0");
 console.log("abis", sh("getprop ro.product.cpu.abilist"), "webview", sh("dumpsys webviewupdate | grep -m1 'Current WebView'"));
 
@@ -271,6 +272,9 @@ try {
   for (const [i, line] of ["讲**语音转文字**，新手一学就会。", "同意。开头先放一段乱糟糟的录音，对比很明显。", "可以顺便做一张前后对比的封面图。"].entries()) {
     await den.pc.say("g-face", { role: "assistant", by: { providerId: crew[i][0], uuid: crew[i][1] }, name: crew[i][2], text: line, at: Date.now() - 80000 + i * 5000, task: { q: asked.id } });
   }
+  // 假号的登录官网不认，会变成「要登录」，看不到额度。这一段先连不上外网，就当是登录好的
+  const net = (on) => { for (const t of ["iptables", "ip6tables"]) sh(`${t} -${on ? "D" : "I"} OUTPUT -p tcp --dport 443 -j REJECT`); };
+  net(false);
   await click("#mobile-quick-menu-btn"); await click('.mobile-quick-menu [data-lite-do="sync-open"]');
   await click(".lite-sync-card .lite-more summary");
   await fill("#lite-sync-code", den.code("10.0.2.2"));
@@ -288,6 +292,7 @@ try {
   console.log("成员页的额度", bars);
   if (!/36%.*｜36%；.*88%.*3 小时前更新｜88%/.test(bars)) fail(`成员页的额度不对：${bars}`);
   await all("成员页三个号", crew.map(([, u]) => `.lite-members [data-switch-uuid="${u}"] img`).join(), 3);
+  net(true);
   await click('[data-lite-tab="chats"]');
   await click('[data-select-group-id="g-face"]');
   await all("群里三条回答", ".group-msg.assistant .group-msg-avatar img, .group-msg.assistant .avatar img", 3);
