@@ -52,10 +52,13 @@ final class ConnectorAuthTests: XCTestCase {
     while Date() < end { if test() { return }; pause(0.25) }
     XCTFail("等不到：\(what)", line: line)
   }
-  @discardableResult private func js(_ view: WKWebView?, _ code: String) -> Any? {
+  @discardableResult private func js(_ view: WKWebView?, _ code: String, line: UInt = #line) -> Any? {
     var out: Any?, done = false
+    let from = Date()
     view?.evaluateJavaScript(code) { r, _ in out = r; done = true }
-    wait("脚本跑完", 10) { done }
+    wait("脚本跑完", 60, line: line) { done }
+    let took = Date().timeIntervalSince(from)
+    if took > 5 { print("SLOW 第 \(line) 行的脚本用了 \(Int(took)) 秒") }
     return out
   }
   private func shot(_ name: String) {

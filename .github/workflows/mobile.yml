@@ -202,8 +202,6 @@ jobs:
           cache-on-failure: true
       - run: for p in xcodegen libimobiledevice cocoapods; do brew list "$p" >/dev/null 2>&1 || brew install -q "$p"; done
       - run: npm ci
-      - name: Connector sign-in pages
-        run: bash scripts/ios-web/run.sh
       - name: Simulator app
         run: IOS_SIM=1 bash scripts/build-ios-ipa.sh
       - name: Open it in the simulator
@@ -226,6 +224,22 @@ jobs:
           name: ios-unsigned
           path: out/*.ipa
           if-no-files-found: error
+
+  # 要连外面的网站，单独跑：外面的网站慢，不该卡住打包和发布
+  ios-web:
+    name: iOS connector sign-in
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: command -v xcodegen >/dev/null || brew install -q xcodegen
+      - run: bash scripts/ios-web/run.sh
+      - if: always()
+        run: for f in shots/ios-9-*.jpg; do [ -f "$f" ] || continue; echo "IMGSTART:$f"; base64 -i "$f" | fold -w 4000 | sed "s/^/IMG:/"; echo; done
 
   # 只在推 v* 标签时：等 Windows 和 Mac 都放好，再把手机的文件放上去
   release:
