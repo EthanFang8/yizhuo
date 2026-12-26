@@ -493,6 +493,54 @@ fn aliases(store: &AccountsStoreFile, book: &Book) -> HashMap<AccountKey, Accoun
   out
 }
 
+fn account_of<'a>(store: &'a mut AccountsStoreFile, key: &AccountKey) -> Option<&'a mut AccountRecord> {
+  store.accounts.iter_mut().find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
+}
+
+/// 头像先到、号后来才登录的，这时补上
+fn fill_faces(store: &mut AccountsStoreFile, book: &Book, alias: &HashMap<AccountKey, AccountKey>) -> bool {
+  let mut filled = false;
+  for acc in store.accounts.iter_mut().filter(|a| a.avatar_url.as_deref().is_none_or(|u| u.trim().is_empty())) {
+    let key = AccountKey { provider_id: acc.provider_id.clone(), uuid: acc.uuid.clone() };
+    let theirs = alias.iter().filter(|(_, mine)| **mine == key).map(|(theirs, _)| theirs).chain([&key]);
+    let found = theirs
+      .flat_map(|k| book.devices.keys().map(move |dev| face_name(dev, k)))
+      .find_map(|name| book.entries.get(&name)?.base.clone());
+    if found.is_some() {
+      acc.avatar_url = found;
+      filled = true;
+    }
+  }
+  filled
+}
+
+/// 这台抓到的头像里，有哪些别的设备还没有
+fn faces_to_send(store: &AccountsStoreFile, book: &Book) -> Vec<Outgoing> {
+  let able: Vec<&str> = book.devices.values().filter(|d| d.faces).map(|d| d.id.as_str()).collect();
+  if able.is_empty() {
+    return Vec::new();
+  }
+  let got: HashSet<&str> =
+    book.entries.iter().filter(|(n, _)| n.starts_with("face:")).filter_map(|(_, e)| e.base.as_deref()).collect();
+  let mut out = Vec::new();
+  for acc in store.accounts.iter().filter(|a| !a.provider_id.is_cue()) {
+    let Some(img) = acc.avatar_url.as_deref().filter(|img| !got.contains(img) && is_face(img)) else { continue };
+    let acct = AccountKey { provider_id: acc.provider_id.clone(), uuid: acc.uuid.clone() };
+    let name = face_name(&book.config.dev, &acct);
+    // 新来一台收得了头像的，也要再发一遍：它可能早就翻过那一页了
+    let mark = face_mark(img);
+    let known = book.entries.get(&name);
+    let sent = known.and_then(|k| k.stamp.split_once('|')).filter(|(old, _)| *old == mark);
+    if sent.is_some_and(|(_, devs)| able.iter().all(|d| devs.split(',').any(|x| x == *d))) {
+      continue;
+    }
+    let stamp = format!("{mark}|{}", able.join(","));
+    let wire = Wire::Face(WireFace { dev: book.config.dev.clone(), acct, img: small_face(img) });
+    out.push(Outgoing { seq: known.map_or(0, |k| k.seq), name, wire: Some(wire), stamp });
+  }
+  out
+}
+
 fn chat_key(chat: &CueDirectChatRecord) -> AccountKey {
   AccountKey {
     provider_id: chat.provider_id.clone().unwrap_or_else(ProviderId::cue),
@@ -820,6 +868,27 @@ fn apply(locked: &mut InnerState, book: &mut Book, wires: Vec<(u64, Wire)>, curs
       Wire::GroupCleared { .. } => messages.insert(0, (seq, wire)),
       Wire::GroupMessage { .. } | Wire::DirectMessage { .. } => messages.push((seq, wire)),
       Wire::Topic(_) | Wire::TopicGone { .. } => topics.push((seq, wire)),
+      Wire::Face(face) => {
+        let name = face_name(&face.dev, &face.acct);
+        if face.dev == book.config.dev {
+          // 自己发过的，编号对不上了：记下新编号，重新发
+          entries.push((name, Some(Entry { stamp: String::new(), seq, base: None })));
+          continue;
+        }
+        let stamp = face_mark(&face.img);
+        let img = Some(face.img).filter(|img| is_face(img));
+        let before = book.entries.get(&name).and_then(|e| e.base.clone());
+        let mine = alias.get(&face.acct).unwrap_or(&face.acct);
+        if let (Some(img), Some(acc)) = (&img, account_of(&mut locked.store, mine)) {
+          // 这台自己抓到的头像不动，只换上次从那台来的
+          let old = acc.avatar_url.as_deref().filter(|a| !a.trim().is_empty());
+          if old != Some(img.as_str()) && (old.is_none() || old == before.as_deref()) {
+            acc.avatar_url = Some(img.clone());
+            out.changed = true;
+          }
+        }
+        entries.push((name, Some(Entry { stamp, seq, base: img })));
+      }
     }
   }
 
@@ -1063,10 +1132,10 @@ impl SessionManager {
   }
 
   /// 和上次一致时比，有哪些要发
-  async fn sync_collect(&self) -> (Vec<Outgoing>, Vec<SyncBusy>) {
+  async fn sync_collect(&self) -> (Vec<Outgoing>, Vec<SyncBusy>, bool) {
     let mut locked = self.inner.lock().await;
     if locked.storage.error().is_some() || !locked.conflicts.is_empty() {
-      return (Vec::new(), Vec::new());
+      return (Vec::new(), Vec::new(), false);
     }
     let mut named = false;
     for chat in &mut locked.store.cue_direct_chats {
@@ -1079,13 +1148,17 @@ impl SessionManager {
       locked.persist_or_notify(MessageWrites::Unchanged);
     }
     let mut guard = self.chat_sync.book();
-    let Some(book) = guard.as_mut() else { return (Vec::new(), Vec::new()) };
+    let Some(book) = guard.as_mut() else { return (Vec::new(), Vec::new(), false) };
     // 新登录的号可能正好对得上别的设备上的
     let alias = aliases(&locked.store, book);
     match relink(&mut locked, book, &alias) {
       Ok(true) => locked.persist_or_notify(MessageWrites::All),
       Ok(false) => {}
       Err(error) => eprintln!("同步：{error}"),
+    }
+    let filled = fill_faces(&mut locked.store, book, &alias);
+    if filled {
+      locked.persist_or_notify(MessageWrites::Unchanged);
     }
     let mut wires = vec![Wire::Device(WireDevice::of(&book.link, &book.config.dev, &locked.store, &book.said))];
     if book.backfilled {
@@ -1118,11 +1191,12 @@ impl SessionManager {
       }
       out.push(Outgoing { seq: known.map_or(0, |k| k.seq), name, wire: Some(wire), stamp });
     }
+    out.extend(faces_to_send(&locked.store, book));
     drop(guard);
     let busy = busy_of(&locked.store);
     self.refresh_sync_view(&mut locked);
     locked.chat_sync.pending = out.len();
-    (out, busy)
+    (out, busy, filled)
   }
 
   fn sync_mark_pushed(&self, sent: Vec<Outgoing>, ids: &[String], result: &PushResult) -> Result<(), String> {
@@ -1145,7 +1219,10 @@ impl SessionManager {
 
   async fn sync_push(self: &Arc<Self>, link: &ChatLink, client: &RelayClient, app: Option<&AppHandle>) -> Result<(), LinkError> {
     for _ in 0..4 {
-      let (mut left, busy) = self.sync_collect().await;
+      let (mut left, busy, filled) = self.sync_collect().await;
+      if let Some(app) = app.filter(|_| filled) {
+        self.emit_current_snapshot(app).await;
+      }
       self.sync_say_busy(link, client, busy).await?;
       let mut stale: Vec<PulledItem> = Vec::new();
       while !left.is_empty() {
@@ -1680,7 +1757,7 @@ impl SessionManager {
       } else {
         // 告诉别的设备一声；连不上也照样断开
         let dev = self.chat_sync.book().as_ref().map(|b| b.config.dev.clone()).unwrap_or_default();
-        let bye = Wire::Device(WireDevice { id: dev, name: String::new(), platform: String::new(), accounts: Vec::new(), gone: true });
+        let bye = Wire::Device(WireDevice { id: dev, name: String::new(), platform: String::new(), accounts: Vec::new(), gone: true, faces: false });
         let id = link.opaque_id(&bye.name());
         if let Ok(body) = link.seal(&id, &bye) {
           let _ = client.push(&[PushItem { id, body: Some(body), base: 0, del: false }]).await;
@@ -1937,6 +2014,119 @@ mod tests {
     for secret in ["海边", "周末", "小缪", "example.com", "SECRET", "Mia@", &uuid(1)] {
       assert!(!raw.contains(&secret.to_lowercase()), "中转里不该看到 {secret}");
     }
+  }
+
+  fn picture(seed: u32, side: u32) -> String {
+    use base64::Engine;
+    let mut n = seed;
+    let noise = image::RgbaImage::from_fn(side, side, |_, _| {
+      n = n.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+      image::Rgba([(n >> 8) as u8, (n >> 16) as u8, (n >> 24) as u8, 255])
+    });
+    let mut out = std::io::Cursor::new(Vec::new());
+    noise.write_to(&mut out, image::ImageFormat::Png).unwrap();
+    format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(out.into_inner()))
+  }
+
+  async fn wear(mgr: &SessionManager, n: u32, img: Option<&str>) {
+    let mut locked = mgr.inner.lock().await;
+    account_of(&mut locked.store, &key(n)).unwrap().avatar_url = img.map(str::to_string);
+    locked.persist().unwrap();
+  }
+
+  async fn face(mgr: &SessionManager, n: u32) -> Option<String> {
+    account_of(&mut mgr.inner.lock().await.store, &key(n)).and_then(|a| a.avatar_url.clone())
+  }
+
+  #[tokio::test]
+  async fn avatars_follow_the_account_to_the_phone() {
+    let relay = Relay::start().await;
+    let pc = device(&[(1, "小缪", Some("a@b.co")), (2, "阿二", Some("b@b.co")), (3, "老三", None), (4, "小四", Some("d@b.co"))]).await;
+    // 第一个号两边编号不一样，第二个手机上自己有头像，第三个编号一样，第四个手机上还没登录
+    let phone = device(&[(11, "小缪", Some("a@b.co")), (12, "阿二", Some("b@b.co")), (3, "老三", None)]).await;
+    let (one, two, own, three, four) = (picture(1, 24), picture(2, 24), picture(3, 24), picture(4, 300), picture(5, 24));
+    assert!(three.len() > 100_000);
+    wear(&pc, 1, Some(&one)).await;
+    wear(&pc, 2, Some(&two)).await;
+    wear(&pc, 3, Some(&three)).await;
+    wear(&pc, 4, Some(&four)).await;
+    wear(&phone, 12, Some(&own)).await;
+    link(&relay, &pc, &phone).await;
+    settle(&pc, &phone).await;
+    assert_eq!(face(&phone, 11).await.as_deref(), Some(one.as_str()));
+    assert_eq!(face(&phone, 12).await.as_deref(), Some(own.as_str()), "手机自己有的不动");
+    assert_eq!(face(&pc, 2).await.as_deref(), Some(two.as_str()));
+    let small = face(&phone, 3).await.expect("太大的换成小图也要到");
+    assert!(is_face(&small) && small.len() < three.len());
+    assert_eq!(face(&pc, 3).await.as_deref(), Some(three.as_str()), "电脑上的原样不动");
+    settle(&pc, &phone).await;
+    assert!(waiting(&pc).await.is_empty() && waiting(&phone).await.is_empty(), "同步完就该安静，不能来回发");
+
+    // 手机后来才登录的号，头像早就到了，补上
+    {
+      let mut locked = phone.inner.lock().await;
+      let mut acc = make_test_account(ProviderId::muse(), &uuid(14), "小四");
+      acc.account_email = Some("d@b.co".to_string());
+      locked.store.accounts.push(acc);
+      locked.persist().unwrap();
+    }
+    settle(&phone, &pc).await;
+    assert_eq!(face(&phone, 14).await.as_deref(), Some(four.as_str()));
+
+    // 电脑上换了头像，手机跟着换；换成空的不跟
+    let new = picture(6, 24);
+    wear(&pc, 1, Some(&new)).await;
+    settle(&pc, &phone).await;
+    assert_eq!(face(&phone, 11).await.as_deref(), Some(new.as_str()));
+    wear(&pc, 1, None).await;
+    settle(&pc, &phone).await;
+    assert_eq!(face(&phone, 11).await.as_deref(), Some(new.as_str()));
+    let raw = String::from_utf8_lossy(&relay.raw()).to_string();
+    assert!(!raw.contains("data:image") && !raw.contains(&new[40..90]), "中转看不到头像");
+  }
+
+  #[tokio::test]
+  async fn a_phone_that_updates_later_still_gets_avatars() {
+    let relay = Relay::start().await;
+    let pc = device(&[(1, "小缪", None)]).await;
+    let phone = device(&[(1, "小缪", None)]).await;
+    link(&relay, &pc, &phone).await;
+    settle(&pc, &phone).await;
+    let says = |able: bool| {
+      let mut guard = pc.chat_sync.book();
+      guard.as_mut().unwrap().devices.values_mut().for_each(|d| d.faces = able);
+    };
+    // 手机还是旧版：不发给它，免得它翻过去就再也收不到
+    says(false);
+    let img = picture(1, 24);
+    wear(&pc, 1, Some(&img)).await;
+    assert!(waiting(&pc).await.is_empty());
+    settle(&pc, &phone).await;
+    assert_eq!(face(&phone, 1).await, None);
+    // 手机更新了，不用重新扫码
+    says(true);
+    settle(&pc, &phone).await;
+    assert_eq!(face(&phone, 1).await.as_deref(), Some(img.as_str()));
+    // 旧版本发来的设备信息里没有这一项，读得懂，当它收不了
+    let old: Wire = serde_json::from_str(r#"{"t":"dev","id":"x","name":"n","platform":"ios","accounts":[]}"#).unwrap();
+    assert!(matches!(old, Wire::Device(d) if !d.faces));
+  }
+
+  #[test]
+  fn only_real_pictures_count_as_avatars() {
+    assert!(is_face(&picture(1, 24)));
+    for bad in [
+      "",
+      "https://example.com/a.png",
+      "data:image/svg+xml;base64,PHN2Zz4=",
+      "data:text/html;base64,PGI+",
+      "data:image/png;base64,",
+      "data:image/png;base64,AAAA\" onerror=\"x",
+    ] {
+      assert!(!is_face(bad), "{bad}");
+    }
+    assert!(!is_face(&format!("data:image/png;base64,{}", "A".repeat(600_000))));
+    assert_ne!(face_mark(&picture(1, 24)), face_mark(&picture(2, 24)));
   }
 
   #[test]

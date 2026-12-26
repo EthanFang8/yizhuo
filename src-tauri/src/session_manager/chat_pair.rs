@@ -609,6 +609,10 @@ mod tests {
     // 手机上：第二个号换了编号但登录着，第三个没有
     let phone = device(&[(12, "手机上的阿二", Some("B@example.com"), AuthState::Authenticated)]).await;
     add_group(&pc, "电脑上问的").await;
+    let img = |n: usize| Some(format!("data:image/png;base64,iVBORw0KGgo{n}"));
+    for (n, acc) in pc.inner.lock().await.store.accounts.iter_mut().enumerate() {
+      acc.avatar_url = img(n);
+    }
     *pc.chat_sync.pairing.fake.lock().unwrap() =
       vec![login(1, "小缪", Some("a@example.com")), login(2, "阿二", Some("b@example.com")), login(3, "老三", None)];
 
@@ -649,6 +653,15 @@ mod tests {
       tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert_eq!(say(&phone).await, ["电脑上问的"]);
+    // 头像跟着过去：手机上本来就登录着的那个也补上
+    let faces = async || phone.inner.lock().await.store.accounts.iter().map(|a| a.avatar_url.clone()).collect::<Vec<_>>();
+    for _ in 0..100 {
+      if faces().await.iter().all(Option::is_some) {
+        break;
+      }
+      tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(faces().await, [img(1), img(0), img(2)]);
     {
       let mut locked = phone.inner.lock().await;
       let mut m = locked.store.group_chats[0].messages[0].clone();

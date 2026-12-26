@@ -9,6 +9,8 @@ use sha2::{Digest, Sha256};
 
 const MAX_TEXT_CHARS: usize = 300_000;
 const MAX_PREVIEW_CHARS: usize = 200_000;
+const MAX_FACE_CHARS: usize = 500_000;
+const BIG_FACE_CHARS: usize = 100_000;
 
 /// 一台设备上有哪些号，用来和别的设备上的号对上
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -20,6 +22,17 @@ pub(crate) struct WireDevice {
   /// 这台不再同步了
   #[serde(default, skip_serializing_if = "std::ops::Not::not")]
   pub gone: bool,
+  /// 这台收得了头像。旧版本没有这一项，不给它发
+  #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+  pub faces: bool,
+}
+
+/// 一个号的头像。各台只发自己抓到的，名字里带着是哪台发的，不会抢
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct WireFace {
+  pub dev: String,
+  pub acct: AccountKey,
+  pub img: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -162,6 +175,8 @@ pub(crate) enum Wire {
   TopicGone { topic: String, at: u64 },
   #[serde(rename = "dm")]
   DirectMessage { acct: AccountKey, topic: String, m: WireMessage },
+  #[serde(rename = "fc")]
+  Face(WireFace),
 }
 
 impl Wire {
@@ -174,6 +189,7 @@ impl Wire {
       Self::GroupMessage { g, m } => format!("gm:{g}:{}", m.id),
       Self::Topic(WireTopic { topic, .. }) | Self::TopicGone { topic, .. } => topic_name(topic),
       Self::DirectMessage { topic, m, .. } => format!("dm:{topic}:{}", m.id),
+      Self::Face(f) => face_name(&f.dev, &f.acct),
     }
   }
 
@@ -210,6 +226,44 @@ pub(crate) fn group_name(g: &str) -> String {
 
 pub(crate) fn topic_name(topic: &str) -> String {
   format!("dt:{topic}")
+}
+
+pub(crate) fn face_name(dev: &str, acct: &AccountKey) -> String {
+  format!("face:{dev}:{}:{}", acct.provider_id.as_str(), acct.uuid)
+}
+
+/// 只认图片，而且只能是 base64 写的
+pub(crate) fn is_face(img: &str) -> bool {
+  let body = ["png", "jpeg", "webp", "gif"].iter().find_map(|kind| img.strip_prefix(&format!("data:image/{kind};base64,")));
+  img.len() <= MAX_FACE_CHARS
+    && body.is_some_and(|b| !b.is_empty() && b.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/' | b'=')))
+}
+
+/// 会动的头像很大，号多时手机扛不住：太大的换成一张不动的小图
+pub(crate) fn small_face(img: &str) -> String {
+  use base64::Engine;
+  if img.len() <= BIG_FACE_CHARS {
+    return img.to_string();
+  }
+  let code = base64::engine::general_purpose::STANDARD;
+  let shrunk = img.split_once(',').and_then(|(_, body)| code.decode(body).ok()).and_then(|raw| {
+    let still = image::load_from_memory(&raw).ok()?.thumbnail(160, 160);
+    let mut out = std::io::Cursor::new(Vec::new());
+    still.write_to(&mut out, image::ImageFormat::Png).ok()?;
+    Some(format!("data:image/png;base64,{}", code.encode(out.into_inner())))
+  });
+  shrunk.filter(|s| s.len() < img.len()).unwrap_or_else(|| img.to_string())
+}
+
+/// 头像换没换。图很大又要常看，只看长短、中间和结尾
+pub(crate) fn face_mark(img: &str) -> String {
+  let raw = img.as_bytes();
+  let (mid, end) = (raw.len() / 2, raw.len().saturating_sub(4096));
+  let mut sum = Sha256::new();
+  sum.update(raw.len().to_be_bytes());
+  sum.update(&raw[mid..(mid + 4096).min(raw.len())]);
+  sum.update(&raw[end..]);
+  sum.finalize()[..16].iter().map(|b| format!("{b:02x}")).collect()
 }
 
 pub(crate) fn is_running(status: GroupReplyStatus) -> bool {
@@ -495,6 +549,7 @@ impl WireDevice {
       platform: current_platform_name().to_string(),
       accounts,
       gone: false,
+      faces: true,
     }
   }
 }
