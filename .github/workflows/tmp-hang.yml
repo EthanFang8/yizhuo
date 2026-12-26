@@ -1,0 +1,33 @@
+name: tmp hang
+on:
+  push:
+    branches: [claude/project-thread-yse61q]
+permissions: { contents: read, actions: read }
+concurrency: { group: tmp-hang, cancel-in-progress: true }
+jobs:
+  t:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy: { fail-fast: false, matrix: { n: [1, 2, 3, 4, 5, 6, 7, 8] } }
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@v7
+        with: { name: yizhuo-windows, run-id: 51952902911, github-token: "${{ github.token }}", path: inst }
+      - shell: pwsh
+        run: |
+          $e = Get-ChildItem inst -Filter *setup.exe | Select-Object -First 1
+          Start-Process $e.FullName -ArgumentList "/S" -Wait
+          Get-ChildItem "$env:LOCALAPPDATA/Yizhuo"
+          node relay/test.mjs
+          New-Item -ItemType Directory -Force shots | Out-Null
+      - shell: pwsh
+        env: { SHOT_DIR: shots }
+        run: |
+          node scripts/sync-e2e.mjs "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
+          $c = $LASTEXITCODE
+          Get-Process yizhuo,msedgewebview2 -ErrorAction SilentlyContinue | Format-Table Id,ProcessName,CPU,Responding,StartTime
+          Get-ChildItem -Recurse "$env:APPDATA/com.ethanfang.yizhuo" -Include *.log,*.jsonl | ForEach-Object { "== $($_.FullName)"; Get-Content $_.FullName -Tail 60 }
+          exit $c
