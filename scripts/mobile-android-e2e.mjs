@@ -246,8 +246,10 @@ try {
   await js(`window.__TAURI_INTERNALS__.invoke('remove_account',{providerId:'muse',uuid:'${muse}'}).then(()=>1)`);
   crashes("同一个 WiFi");
   for (let i = 0; i < 3 && (await js("Boolean(document.querySelector('.modal-card'))")); i++) await back();
-  // 1b. 头像四处都要有：聊天列表、群的拼图、群里的回答、私聊的回答。断开域名解析，假登录验不了真假，就当登录着
-  sh("settings put global private_dns_mode hostname; settings put global private_dns_specifier nowhere.invalid"); await sleep(5000);
+  // 1b. 头像四处都要有：聊天列表、群的拼图、群里的回答、私聊的回答。只断开 443，假登录验不了真假，就当登录着
+  const adbd = async (mode) => { spawnSync("adb", [mode]); await sleep(4000); spawnSync("adb", ["wait-for-device"]); await connect(isApp); };
+  const https = (on) => { for (const t of ["iptables", "ip6tables"]) for (const p of ["tcp", "udp"]) sh(`${t} -${on ? "D" : "I"} OUTPUT -p ${p} --dport 443 -j REJECT`); };
+  await adbd("root"); https(false);
   const uid = (n) => `00000000-0000-4000-8000-0000000000b${n}`;
   const crew = [["muse", uid(1), "工作号", "#5b8cff-#7ad1ff"], ["muse", uid(2), "文案号", "#ff9a5a-#ffcf6b"], ["xiaodou", uid(3), "小豆", "#31c9a5-#8be36a"]];
   const drawFace = (colors) => {
@@ -286,13 +288,13 @@ try {
   await all("群里三条回答", ".group-msg.assistant .group-msg-avatar img, .group-msg.assistant .avatar img", 3);
   await sleep(1000); shot("f3-group");
   await back();
-  await click(`[data-switch-uuid="${uid(1)}"]`);
+  await click(`[data-chat-entry-id="acc:muse:${uid(1)}"]`);
   await all("私聊里的回答", ".group-msg.assistant img", 1);
   await sleep(1000); shot("f4-direct");
   await back();
   await js(`(async()=>{for(const [p,u] of ${JSON.stringify(crew)})await window.__TAURI_INTERNALS__.invoke('remove_account',{providerId:p,uuid:u});await window.__TAURI_INTERNALS__.invoke('chat_sync_leave',{everywhere:true});await window.__TAURI_INTERNALS__.invoke('delete_group_chat',{groupId:'g-face'}).catch(()=>1);return 1})()`);
   den.close();
-  sh("settings put global private_dns_mode off; settings delete global private_dns_specifier"); await sleep(5000);
+  https(true); await adbd("unroot");
   crashes("头像");
   // 2. 走自己的中转
   await click("#mobile-quick-menu-btn"); await click('.mobile-quick-menu [data-lite-do="sync-open"]');
