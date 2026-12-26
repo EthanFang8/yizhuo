@@ -855,7 +855,7 @@ fn apply(locked: &mut InnerState, book: &mut Book, wires: Vec<(u64, Wire)>, curs
     }
   }
   if tell_again {
-    let name = format!("dev:{}", book.config.dev);
+    let name = format!("a:{}", book.config.dev);
     if let Some(mine) = book.entries.get(&name) {
       entries.push((name, Some(Entry { stamp: String::new(), seq: mine.seq, base: None })));
     }
@@ -2139,7 +2139,7 @@ mod tests {
     {
       let mut guard = pc.chat_sync.book();
       let book = guard.as_mut().unwrap();
-      let mine = format!("dev:{}", book.config.dev);
+      let mine = format!("a:{}", book.config.dev);
       book.entries.get_mut(&mine).unwrap().stamp.clear();
     }
     settle(&pc, &phone).await;
