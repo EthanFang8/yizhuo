@@ -3,6 +3,7 @@
 import { spawn } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -114,11 +115,23 @@ try {
   await until(() => has(ui, '[data-lite-more="sync-relay"]'), "平时的样子");
   await ui.shot("lan-5-linked");
 
+  // 官网给的头像常常只是一个网址，电脑显示得出来，手机却收不到：要先取成图片再发
+  await ui.invoke("add_account", { providerId: "muse", alias: "只有网址的缪", rawCookies: "yizhuo_e2e=FAKE-LOGIN" });
+  const byUrl = (await state()).accounts.find((a) => a.alias === "只有网址的缪").uuid;
+
   // 软件关掉重开，手机不用重新扫
   ui.close();
   await stopApp();
+  const accounts = new DatabaseSync(join(process.env.APPDATA ?? "", "com.ethanfang.yizhuo", "accounts.db"));
+  const face = "https://avatars.githubusercontent.com/u/9919?s=200&v=4";
+  accounts.prepare("UPDATE accounts SET payload=json_set(payload,'$.avatarUrl',?) WHERE id=?").run(face, `muse:${byUrl}`);
+  check(accounts.prepare("SELECT payload FROM accounts WHERE id=?").get(`muse:${byUrl}`).payload.includes("githubusercontent"), "电脑上存的是一个网址");
+  accounts.close();
   ui = await open(appExe);
   await until(async () => (await lan.hello().then(() => true, () => false)), "电脑重开后，手机自己连得上", 60);
+  await lan.device([], { faces: true });
+  await until(async () => (await lan.pull()).some((x) => x.t === "fc" && x.acct.uuid === byUrl && x.img.startsWith("data:image/")), "只有网址的头像，取成图片发给了手机", 60);
+  check((await state()).accounts.find((a) => a.uuid === byUrl).avatarUrl.startsWith("data:image/"), "电脑上也换成了图片");
   const appDir = join(process.env.APPDATA ?? "", "com.ethanfang.yizhuo");
   const saved = ["chat_room.db", "chat_room.db-wal"].map((f) => { try { return readFileSync(join(appDir, f)).toString("latin1"); } catch { return ""; } }).join("");
   console.log("电脑上替手机存的", saved.length, "字节");

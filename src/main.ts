@@ -164,7 +164,7 @@ import type {
   UpdateCheckResult,
   UpdateProgressEvent,
 } from "./types";
-import { keepOwnSettings } from "./keep_settings";
+import { keepOwnSettings, ownSettingsMayBeGone } from "./keep_settings";
 
 keepOwnSettings();
 
@@ -13311,6 +13311,7 @@ async function callCommand(
   }
   try {
     const nextSnap = await invoke<ManagerSnapshot>(cmd, args);
+    if (cmd === "remove_account" || cmd === "clear_account_data") ownSettingsMayBeGone();
     if (acceptSnapshot(nextSnap)) {
       syncViewModeFromSnapshot(snapshot!);
     }

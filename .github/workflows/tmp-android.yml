@@ -2,7 +2,7 @@ name: tmp android
 on:
   push:
     branches: [claude/project-thread-yse61q]
-    paths: ['.github/workflows/tmp-android.yml']
+    paths: ['.github/workflows/tmp-android.yml', 'scripts/mobile-android-e2e.mjs']
 permissions: { contents: read }
 concurrency: { group: tmp-android, cancel-in-progress: true }
 env:

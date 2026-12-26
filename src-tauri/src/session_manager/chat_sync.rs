@@ -26,6 +26,9 @@ const AUTO_FETCH_MS: u64 = 7 * 24 * 3_600_000;
 const BUSY_STALE_MS: u64 = 100_000;
 const BUSY_AGAIN_MS: u64 = 45_000;
 const GONE: &str = "gone";
+/// 头像原图最大取多少；取不到的网址隔多久再试
+const FACE_BYTES: usize = 4 * 1024 * 1024;
+const FACE_AGAIN_MS: u64 = 15 * 60_000;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -300,6 +303,8 @@ pub(crate) struct ChatSync {
   files: Notify,
   tried: std::sync::Mutex<HashSet<String>>,
   busy_sent: std::sync::Mutex<(String, u64)>,
+  /// 哪些头像网址取过了、什么时候取的
+  faces_tried: std::sync::Mutex<HashMap<String, u64>>,
   live_version: AtomicU64,
   pub(super) host: Arc<LanHost>,
   pub(super) pairing: super::chat_pair::Pairing,
@@ -330,6 +335,7 @@ impl ChatSync {
       files: Notify::new(),
       tried: std::sync::Mutex::new(HashSet::new()),
       busy_sent: std::sync::Mutex::new((String::new(), 0)),
+      faces_tried: Default::default(),
       live_version: AtomicU64::new(0),
       host: Arc::new(LanHost::default()),
       pairing: Default::default(),
@@ -1225,7 +1231,67 @@ impl SessionManager {
     book.commit(entries, None)
   }
 
+  /// 官网给的头像常常只是一个网址：这台看得到，别的设备收不到。先取成图片，才能跟着号过去。
+  /// 只在电脑上取，手机上的网址常常是打不开的旧地址，等电脑的
+  async fn faces_from_web<F, R>(&self, fetch: F) -> bool
+  where
+    F: Fn(ProviderId, String) -> R,
+    R: std::future::Future<Output = Option<Vec<u8>>>,
+  {
+    let wanted: Vec<(AccountKey, String)> = {
+      let locked = self.inner.lock().await;
+      let mut tried = self.chat_sync.faces_tried.lock().unwrap_or_else(|e| e.into_inner());
+      let now = now_ms();
+      tried.retain(|_, at| now.saturating_sub(*at) < FACE_AGAIN_MS);
+      locked
+        .store
+        .accounts
+        .iter()
+        .filter(|a| !a.provider_id.is_cue())
+        .filter_map(|a| {
+          let url = a.avatar_url.as_deref().filter(|u| crate::protocol_client::is_safe_public_url(u, false))?;
+          Some((AccountKey { provider_id: a.provider_id.clone(), uuid: a.uuid.clone() }, url.to_string()))
+        })
+        .filter(|(_, url)| tried.insert(url.clone(), now).is_none())
+        .collect()
+    };
+    let mut got = false;
+    for (key, url) in wanted {
+      let Some(img) = fetch(key.provider_id.clone(), url.clone()).await.and_then(|raw| face_of(&raw)) else { continue };
+      let mut locked = self.inner.lock().await;
+      // 取的这一会儿，网页可能已经抓到了更好的
+      if let Some(acc) = account_of(&mut locked.store, &key).filter(|a| a.avatar_url.as_deref() == Some(url.as_str())) {
+        acc.avatar_url = Some(img);
+        locked.persist_or_notify(MessageWrites::Unchanged);
+        got = true;
+      }
+    }
+    got
+  }
+
+  fn fetch_web_faces(self: &Arc<Self>, app: Option<&AppHandle>) {
+    if cfg!(any(target_os = "android", target_os = "ios", test)) {
+      return;
+    }
+    let (mgr, app) = (Arc::clone(self), app.cloned());
+    tauri::async_runtime::spawn(async move {
+      let got = mgr
+        .faces_from_web(|provider, url| async move {
+          let mut res = crate::protocol_client::fetch_media_response_with_timeout(None, &provider, "", &url, 20).await?;
+          crate::protocol_client::read_media_bytes(&mut res, FACE_BYTES).await
+        })
+        .await;
+      if got {
+        mgr.chat_sync.wake.notify_one();
+        if let Some(app) = &app {
+          mgr.emit_current_snapshot(app).await;
+        }
+      }
+    });
+  }
+
   async fn sync_push(self: &Arc<Self>, link: &ChatLink, client: &RelayClient, app: Option<&AppHandle>) -> Result<(), LinkError> {
+    self.fetch_web_faces(app);
     for _ in 0..4 {
       let (mut left, busy, filled) = self.sync_collect().await;
       if let Some(app) = app.filter(|_| filled) {
@@ -2092,6 +2158,44 @@ mod tests {
     assert_eq!(face(&phone, 11).await.as_deref(), Some(new.as_str()));
     let raw = String::from_utf8_lossy(&relay.raw()).to_string();
     assert!(!raw.contains("data:image") && !raw.contains(&new[40..90]), "中转看不到头像");
+  }
+
+  /// 12-26 真 iPhone 上头像没出来：电脑显示得出来，存的却只是一个网址，一直没发
+  #[tokio::test]
+  async fn an_avatar_kept_as_a_web_address_reaches_the_phone() {
+    use base64::Engine;
+    let relay = Relay::start().await;
+    let pc = device(&[(1, "小缪", None), (2, "阿二", None), (3, "老三", None)]).await;
+    let phone = device(&[(1, "小缪", None), (2, "阿二", None), (3, "老三", None)]).await;
+    let (good, gone, own) = ("https://cdn.example.com/a.png?sig=1", "https://cdn.example.com/gone.png", picture(9, 24));
+    wear(&pc, 1, Some(good)).await;
+    wear(&pc, 2, Some(gone)).await;
+    wear(&pc, 3, Some(&own)).await;
+    link(&relay, &pc, &phone).await;
+    settle(&pc, &phone).await;
+    assert_eq!(face(&phone, 1).await, None, "光有网址，手机什么都收不到");
+    let photo = picture(7, 300);
+    let raw = base64::engine::general_purpose::STANDARD.decode(photo.split_once(',').unwrap().1).unwrap();
+    let asked = std::sync::Mutex::new(Vec::new());
+    let web = |_: ProviderId, url: String| {
+      asked.lock().unwrap().push(url.clone());
+      let raw = raw.clone();
+      async move { (url == good).then_some(raw) }
+    };
+    assert!(pc.faces_from_web(web).await);
+    assert!(!pc.faces_from_web(web).await, "取过的不马上再取");
+    assert_eq!(*asked.lock().unwrap(), [good, gone]);
+    settle(&pc, &phone).await;
+    let got = face(&phone, 1).await.expect("取成图片以后，手机上就有了，不用重新扫码");
+    assert!(is_face(&got) && got.len() < photo.len());
+    assert_eq!(face(&pc, 1).await.as_deref(), Some(got.as_str()));
+    assert_eq!(face(&pc, 2).await.as_deref(), Some(gone), "取不到的先留着");
+    assert_eq!(face(&phone, 2).await, None);
+    assert_eq!(face(&phone, 3).await.as_deref(), Some(own.as_str()));
+    settle(&pc, &phone).await;
+    assert!(waiting(&pc).await.is_empty() && waiting(&phone).await.is_empty());
+    assert!(face_of(b"<html>sign in</html>").is_none() && face_of(b"").is_none());
+    assert!(face_of(&[&[0xff, 0xd8, 0xff][..], &[0; 900_000]].concat()).is_none(), "坏的大图不要");
   }
 
   #[tokio::test]

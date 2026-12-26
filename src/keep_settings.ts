@@ -1,5 +1,12 @@
 // 只在安卓上用。系统网页组件旧的手机，换账号时要把所有网页数据清一遍，各号才隔得开；
 // 一桌自己记的语言、排序、置顶也在里面，会一起没掉。这里留一份，清完再写回去。
+const WIPED = "yizhuo-web-data-wiped";
+
+/** 刚做了一件会清网页数据的事（删号） */
+export function ownSettingsMayBeGone(): void {
+  document.dispatchEvent(new Event(WIPED));
+}
+
 export function keepOwnSettings(): void {
   if (!/Android/i.test(navigator.userAgent)) return;
   try {
@@ -32,6 +39,11 @@ export function keepOwnSettings(): void {
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible") writeBack();
       window.setTimeout(writeBack, 3000);
+    });
+    // 删掉刚开过的号也会清一遍，这时一桌一直开在前台
+    document.addEventListener(WIPED, () => {
+      writeBack();
+      window.setTimeout(writeBack, 1500);
     });
   } catch {
     // 存不了就算了，跟以前一样
