@@ -80,6 +80,15 @@ export class SyncPeer {
     const full = { id: randomUUID(), role: "user", by: null, name: "", text: "", at: Date.now(), ok: true, hop: 0, ...m };
     return this.put(`gm:${g}:${full.id}`, { t: "gm", g, m: full }).then(() => full);
   }
+  /** 私聊里的一句。第一次会带上话题 */
+  async direct(provider, uuid, topic, m) {
+    const acct = { providerId: provider, uuid };
+    const name = `dt:${topic}`;
+    if (!this.seqs.has(this.id(name))) await this.put(name, { t: "dt", acct, topic, title: null, thread: null });
+    const full = { id: randomUUID(), role: "user", by: null, name: "", text: "", at: Date.now(), ok: true, hop: 0, ...m };
+    await this.put(`dm:${topic}:${full.id}`, { t: "dm", acct, topic, m: full });
+    return full;
+  }
   live(busy) {
     return this.call("POST", "/v1/live", { dev: this.dev, body: busy.length ? this.seal("live", busy.map((b) => ({ device: this.name, waiting: false, ...b }))) : "" });
   }

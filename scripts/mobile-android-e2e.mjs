@@ -246,6 +246,54 @@ try {
   await js(`window.__TAURI_INTERNALS__.invoke('remove_account',{providerId:'muse',uuid:'${muse}'}).then(()=>1)`);
   crashes("同一个 WiFi");
   for (let i = 0; i < 3 && (await js("Boolean(document.querySelector('.modal-card'))")); i++) await back();
+  // 1b. 头像四处都要有：聊天列表、群的拼图、群里的回答、私聊的回答。断开域名解析，假登录验不了真假，就当登录着
+  sh("settings put global private_dns_mode hostname; settings put global private_dns_specifier nowhere.invalid"); await sleep(5000);
+  const uid = (n) => `00000000-0000-4000-8000-0000000000b${n}`;
+  const crew = [["muse", uid(1), "工作号", "#5b8cff-#7ad1ff"], ["muse", uid(2), "文案号", "#ff9a5a-#ffcf6b"], ["xiaodou", uid(3), "小豆", "#31c9a5-#8be36a"]];
+  const drawFace = (colors) => {
+    execFileSync("convert", ["-size", "160x160", `gradient:${colors}`, "-fill", "white", "-draw", "circle 56,72 56,82", "-draw", "circle 104,72 104,82", "-stroke", "white", "-strokewidth", "8", "-fill", "none", "-draw", "path 'M 54,104 Q 80,126 106,104'", "png24:/tmp/face.png"]);
+    return `data:image/png;base64,${readFileSync("/tmp/face.png").toString("base64")}`;
+  };
+  const den = hostLan(8939, {
+    gift: { logins: crew.map(([p, u, name]) => ({ p, u, name, at: Date.now(), born: Date.now(), light: true, cookies: [cookie(p === "muse" ? ".meta.ai" : ".doubao.com", "yizhuo_e2e")] })), left: [] },
+    onScan: () => Promise.resolve(),
+  });
+  await den.pc.hello(true);
+  await den.pc.device(crew.map(([p, u, name]) => ({ p, u, name })));
+  for (const [p, u, , colors] of crew) await den.pc.face(p, u, drawFace(colors));
+  await den.pc.group("g-face", "选题会", crew.map(([p, u]) => ({ providerId: p, uuid: u })));
+  const asked = await den.pc.say("g-face", { text: "下周讲哪个工具好？", at: Date.now() - 90000 });
+  for (const [i, line] of ["讲**语音转文字**，新手一学就会。", "同意。开头先放一段乱糟糟的录音，对比很明显。", "可以顺便做一张前后对比的封面图。"].entries()) {
+    await den.pc.say("g-face", { role: "assistant", by: { providerId: crew[i][0], uuid: crew[i][1] }, name: crew[i][2], text: line, at: Date.now() - 80000 + i * 5000, task: { q: asked.id } });
+  }
+  await den.pc.direct("muse", uid(1), "topic-face", { text: "帮我想三个标题", at: Date.now() - 60000 });
+  await den.pc.direct("muse", uid(1), "topic-face", { role: "assistant", by: { providerId: "muse", uuid: uid(1) }, name: "工作号", text: "1. 开会不用记笔记了\n2. 录音三分钟变成稿\n3. 新手也会的语音转文字", at: Date.now() - 50000 });
+  await click("#mobile-quick-menu-btn"); await click('.mobile-quick-menu [data-lite-do="sync-open"]');
+  await click(".lite-sync-card .lite-more summary");
+  await fill("#lite-sync-code", den.code("10.0.2.2"));
+  await click('[data-lite-do="sync-join"]');
+  await wait("第二次连好了", async () => (await pair())?.state === "done");
+  await click("#modal-cancel-btn");
+  // 真的画出来了才算：是图片数据、有尺寸、看得见
+  const pics = (sel) => js(`[...document.querySelectorAll(${JSON.stringify(sel)})].map(i=>i.src.startsWith('data:image/')&&i.naturalWidth>0&&i.getBoundingClientRect().width>0)`);
+  const all = async (what, sel, n) => { await wait(what, async () => { const p = await pics(sel); return p.length === n && p.every(Boolean); }); console.log("头像", what, await pics(sel)); };
+  await all("聊天列表里三个号", crew.map(([p, u]) => `[data-chat-entry-id="acc:${p}:${u}"] img`).join(), 3);
+  await all("群的拼图里三个号", '[data-chat-entry-id="group:g-face"] .wx-gg-cell img', 3);
+  await sleep(1500); shot("f1-list");
+  await click('[data-lite-tab="members"]'); await sleep(1000); shot("f2-members");
+  await click('[data-lite-tab="chats"]');
+  await click('[data-select-group-id="g-face"]');
+  await all("群里三条回答", ".group-msg.assistant .group-msg-avatar img, .group-msg.assistant .avatar img", 3);
+  await sleep(1000); shot("f3-group");
+  await back();
+  await click(`[data-switch-uuid="${uid(1)}"]`);
+  await all("私聊里的回答", ".group-msg.assistant img", 1);
+  await sleep(1000); shot("f4-direct");
+  await back();
+  await js(`(async()=>{for(const [p,u] of ${JSON.stringify(crew)})await window.__TAURI_INTERNALS__.invoke('remove_account',{providerId:p,uuid:u});await window.__TAURI_INTERNALS__.invoke('chat_sync_leave',{everywhere:true});await window.__TAURI_INTERNALS__.invoke('delete_group_chat',{groupId:'g-face'}).catch(()=>1);return 1})()`);
+  den.close();
+  sh("settings put global private_dns_mode off; settings delete global private_dns_specifier"); await sleep(5000);
+  crashes("头像");
   // 2. 走自己的中转
   await click("#mobile-quick-menu-btn"); await click('.mobile-quick-menu [data-lite-do="sync-open"]');
   const relay = spawn(process.execPath, ["relay/server.mjs", "8937", "/tmp/relay.db"], { stdio: ["ignore", "pipe", "inherit"] });
