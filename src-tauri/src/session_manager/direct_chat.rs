@@ -660,6 +660,9 @@ impl SessionManager {
       return false;
     };
     let mut changed = false;
+    if quota_detail_opt.is_some() || quota_text_opt.as_deref().is_some_and(chat_quota::says_something) {
+      chat_quota::own_quota(target);
+    }
     if let Some(detail) = quota_detail_opt {
       if target.quota_detail.as_ref() != Some(&detail) {
         target.quota_detail = Some(detail);

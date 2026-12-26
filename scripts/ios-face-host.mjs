@@ -12,7 +12,7 @@ const uid = (n) => `00000000-0000-4000-8000-0000000000c${n}`;
 const crew = ["工作号", "文案号", "资料号"].map((name, i) => ({ p: "muse", u: uid(i + 1), name }));
 const cookie = { name: "yizhuo_e2e", value: "FAKE-LOGIN", domain: ".muse.ai", path: "/", secure: true, httpOnly: true, sameSite: "none", maxAgeSecs: 86400 };
 const home = hostLan(8940, {
-  gift: { logins: crew.map((c) => ({ ...c, at: Date.now(), born: Date.now(), light: true, cookies: [cookie] })), left: [] },
+  gift: { logins: crew.map((c) => ({ ...c, at: Date.now(), born: Date.now(), light: false, cookies: [cookie] })), left: [] },
   onScan: (who) => { console.log("扫码的设备", JSON.stringify(who)); return Promise.resolve(); },
 });
 await home.pc.hello(true);
@@ -23,5 +23,7 @@ for (const [i, text] of ["讲语音转文字，新手一学就会。", "同意�
   await home.pc.say("g-face", { role: "assistant", by: { providerId: "muse", uuid: crew[i].u }, name: crew[i].name, text, at: Date.now() - 80000 + i * 5000, task: { q: asked.id } });
 }
 for (const [i, c] of crew.entries()) await home.pc.face(c.p, c.u, faces[i]);
+// 额度是电脑告诉手机的：一个用了一点，一个快用完，一个是三小时前的
+for (const [i, [used, ago]] of [[36, 0], [88, 0], [52, 3]].entries()) await home.pc.quota("muse", crew[i].u, used, Date.now() - ago * 3600000 - 60000);
 writeFileSync(process.argv[2], home.code("127.0.0.1"));
 console.log("等手机");

@@ -50,6 +50,11 @@ export class SyncPeer {
   face(provider, uuid, img) {
     return this.put(`face:${this.dev}:${provider}:${uuid}`, { t: "fc", dev: this.dev, acct: { providerId: provider, uuid }, img });
   }
+  /** 一个号用了多少额度 */
+  quota(provider, uuid, used, at = Date.now()) {
+    const detail = { planLabel: "Muse Pro", planValue: `已用 ${used}%`, planSubtext: "将在 1月2日重置", planUsedPercent: used };
+    return this.put(`quota:${this.dev}:${provider}:${uuid}`, { t: "qa", dev: this.dev, acct: { providerId: provider, uuid }, at, detail });
+  }
   async put(name, value) {
     const id = this.id(name);
     const r = await this.call("POST", "/v1/push", { dev: this.dev, items: [{ id, body: this.seal(id, value), base: this.seqs.get(id) ?? 0 }] });

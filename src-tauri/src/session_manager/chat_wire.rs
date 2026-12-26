@@ -25,6 +25,9 @@ pub(crate) struct WireDevice {
   /// 这台收得了头像。旧版本没有这一项，不给它发
   #[serde(default, skip_serializing_if = "std::ops::Not::not")]
   pub faces: bool,
+  /// 这台听得懂额度
+  #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+  pub quotas: bool,
 }
 
 /// 一个号的头像。各台只发自己抓到的，名字里带着是哪台发的，不会抢
@@ -33,6 +36,22 @@ pub(crate) struct WireFace {
   pub dev: String,
   pub acct: AccountKey,
   pub img: String,
+}
+
+/// 一个号的额度，和官网「用量」里写的一样：用了多少、哪天重置
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct WireQuota {
+  pub dev: String,
+  pub acct: AccountKey,
+  /// 什么时候问到的
+  #[serde(default)]
+  pub at: u64,
+  #[serde(default)]
+  pub text: Option<String>,
+  #[serde(default)]
+  pub pct: Option<u8>,
+  #[serde(default)]
+  pub detail: Option<QuotaDetail>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -177,6 +196,8 @@ pub(crate) enum Wire {
   DirectMessage { acct: AccountKey, topic: String, m: WireMessage },
   #[serde(rename = "fc")]
   Face(WireFace),
+  #[serde(rename = "qa")]
+  Quota(WireQuota),
 }
 
 impl Wire {
@@ -190,6 +211,7 @@ impl Wire {
       Self::Topic(WireTopic { topic, .. }) | Self::TopicGone { topic, .. } => topic_name(topic),
       Self::DirectMessage { topic, m, .. } => format!("dm:{topic}:{}", m.id),
       Self::Face(f) => face_name(&f.dev, &f.acct),
+      Self::Quota(q) => quota_name(&q.dev, &q.acct),
     }
   }
 
@@ -230,6 +252,10 @@ pub(crate) fn topic_name(topic: &str) -> String {
 
 pub(crate) fn face_name(dev: &str, acct: &AccountKey) -> String {
   format!("face:{dev}:{}:{}", acct.provider_id.as_str(), acct.uuid)
+}
+
+pub(crate) fn quota_name(dev: &str, acct: &AccountKey) -> String {
+  format!("quota:{dev}:{}:{}", acct.provider_id.as_str(), acct.uuid)
 }
 
 /// 只认图片，而且只能是 base64 写的
@@ -565,6 +591,7 @@ impl WireDevice {
       accounts,
       gone: false,
       faces: true,
+      quotas: true,
     }
   }
 }

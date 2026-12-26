@@ -4401,7 +4401,7 @@ function renderLiteInfoBody(state: ManagerSnapshot, target: LiteTarget): string 
       ${renderMemberAvatarNode(state, acc, localizeAccountAlias(acc.alias))}
       <div><strong>${escapeHtml(localizeAccountAlias(acc.alias))}</strong><small>${escapeHtml(prov ? liteProviderName(prov) : acc.providerId)}</small></div>
     </div>
-    ${acc.quotaDetail ? `<div class="lite-info-card pad">${renderQuotaDetailPanel(acc.quotaDetail, quota.status, quota.extraDepleted)}</div>` : ""}
+    ${acc.quotaDetail ? `<div class="lite-info-card pad">${renderQuotaDetailPanel(acc.quotaDetail, quota.status, quota.extraDepleted)}${liteQuotaAge(acc) ? `<p class="lite-info-note">${tHtml("电脑传来的额度，{0}", liteQuotaAge(acc))}</p>` : ""}</div>` : ""}
     ${card(
       `<button class="lite-info-row" ${attrs} data-rename-uuid="${uuid}" type="button"><span>${tHtml("名字和设置")}</span>${ICON_CHEVRON_RIGHT}</button>` +
       (liteCanSwitchWeb(state, acc) ? liteInfoRow(target.id, native ? "to-web" : "to-chat", native ? t("改在网页里聊") : t("改用简洁的聊天界面"), { plain: true }) : "") +
@@ -5258,7 +5258,7 @@ function renderLiteSyncModal(state: ManagerSnapshot, m: Extract<ModalMode, { kin
   const step = pair ? renderLitePair(state, pair) : "";
   if (step) return shell(step);
   const paste = `
-    <textarea id="lite-sync-code" class="modal-textarea" rows="3" placeholder="yizhuo://…" aria-label="${tHtml("连接码")}" ${off}>${escapeHtml(m.codeDraft)}</textarea>
+    <textarea id="lite-sync-code" class="modal-textarea" rows="3" placeholder="yizhuo://…" aria-label="${tHtml("连接码")}" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" ${off}>${escapeHtml(m.codeDraft)}</textarea>
     <button class="btn" data-lite-do="sync-join" type="button" ${off}>${m.saving ? tHtml("正在连接…") : tHtml("用连接码连上")}</button>`;
   const relay = `
     <div class="modal-hint">${tHtml("同一个 WiFi 以外也要同步，需要一个中转：你自己的一个小网址，电脑关着时替你存消息。内容先加密再放上去，它看不到；登录信息不会放上去。")} <button class="mini-link-btn" data-lite-do="sync-guide" type="button">${tHtml("还没有？照着点几下就能搭一个，免费")}</button></div>
@@ -10380,6 +10380,14 @@ function liteCliStatus(state: ManagerSnapshot, ext: ExternalAgentRecord): LiteRo
 }
 
 /** 手机成员页那条额度进度条：画的是已经用掉的，跟右边「已用」同一个数。没登录、没额度数据就不画 */
+/** 电脑告诉的额度，过了一小时没更新就写明是多久前的 */
+function liteQuotaAge(acc: AccountRecord): string {
+  if (!acc.quotaBorrowed) return "";
+  const at = acc.quotaAtMs ?? 0;
+  if (at <= 0) return t("早先的数据");
+  return Date.now() - at > 3_600_000 ? t("{0}更新", formatLastSeenTime(at)) : "";
+}
+
 function liteQuotaBar(state: ManagerSnapshot, acc: AccountRecord, st: LiteRowStatus): string {
   const presence = resolveAccountPresence(state, acc);
   if (acc.authState !== "authenticated" || presence.state === "offline") return "";
@@ -10394,7 +10402,8 @@ function liteQuotaBar(state: ManagerSnapshot, acc: AccountRecord, st: LiteRowSta
   if (used === null) return "";
   const tone = out ? "out" : spent ? "spent" : used >= 85 ? "low" : "ok";
   const reset = formatCompactSidebarReset(acc.quotaDetail?.planSubtext ?? null);
-  const note = [reset ? escapeHtml(reset) : "", extra && !out ? `<b>${escapeHtml(extra.text)}</b>` : ""].filter(Boolean).join(" · ");
+  const age = liteQuotaAge(acc);
+  const note = [reset ? escapeHtml(reset) : "", extra && !out ? `<b>${escapeHtml(extra.text)}</b>` : "", age ? escapeHtml(age) : ""].filter(Boolean).join(" · ");
   return `<div class="lm-quota"><span class="lm-quota-bar ${tone}" role="img" aria-label="${tHtml("已用 {0}%", used)}"><i style="width:${used}%"></i></span>${note ? `<span class="lm-quota-note">${note}</span>` : ""}</div>`;
 }
 

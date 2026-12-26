@@ -26,6 +26,21 @@ const crashes = (when) => {
   }
 };
 const start = () => sh(`am start -n ${PKG}/.MainActivity`);
+const lastExit = () => sh(`dumpsys activity exit-info ${PKG}`).match(/process=com\.ethanfang\.yizhuo reason=.*/)?.[0] ?? "";
+const launch = async (what, ms) => {
+  start();
+  await sleep(ms);
+  // 模拟器里的谷歌服务偶尔会自己重启，正在用它字体的软件都会被系统一起关掉。只有这一种才再开一次
+  if (!pid() && lastExit().includes("DEPENDENCY DIED")) {
+    console.log(`::notice title=android::谷歌服务重启，把一桌一起关了，再开一次（${what}）`);
+    start();
+    await sleep(ms);
+  }
+  if (pid()) return;
+  fail(`${what}打不开`);
+  console.log("上次怎么退出的", lastExit());
+  console.log(sh(`logcat -d -v brief | grep -iE "yizhuo|ndk_translation|AndroidRuntime|DEBUG|libc |tombstone|SIG" | grep -v "^[VD]/" | cut -c1-240 | tail -90`));
+};
 const apk = (debug) => `apk/${readdirSync("apk").find((f) => f.includes("x86_64") === debug)}`;
 
 sh("settings put secure show_ime_with_hard_keyboard 1; settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0");
@@ -34,18 +49,7 @@ console.log("abis", sh("getprop ro.product.cpu.abilist"), "webview", sh("dumpsys
 // 1. 给人装的包
 sh("logcat -c");
 adb("install", "-r", apk(false));
-start();
-await sleep(45000);
-// 模拟器里的谷歌服务偶尔会自己重启，正在用它字体的软件都会被系统一起关掉。只有这一种才再开一次
-if (!pid() && sh(`dumpsys activity exit-info ${PKG}`).match(/process=com\.ethanfang\.yizhuo reason=.*/)?.[0].includes("DEPENDENCY DIED")) {
-  console.log("::notice title=android::谷歌服务重启，把一桌一起关了，再开一次");
-  start();
-  await sleep(45000);
-}
-if (!pid()) {
-  fail("给人装的包打不开");
-  console.log(sh(`logcat -d -v brief | grep -iE "yizhuo|ndk_translation|AndroidRuntime|DEBUG|libc |tombstone|SIG" | grep -v "^[VD]/" | cut -c1-240 | tail -90`));
-}
+await launch("给人装的包", 45000);
 shot("a1-phone-build");
 crashes("给人装的包");
 console.log("focus", sh("dumpsys window | grep -m1 mCurrentFocus"));
@@ -56,9 +60,7 @@ sh("logcat -c");
 adb("install", "-r", apk(true));
 // 系统问要不要允许通知的弹窗会盖住后面的截图，先允许
 sh(`pm grant ${PKG} android.permission.POST_NOTIFICATIONS`);
-start();
-await sleep(20000);
-if (!pid()) fail("调试包打不开");
+await launch("调试包", 20000);
 let ws, id = 0;
 const waiting = new Map();
 const connect = async (match) => {
@@ -255,12 +257,15 @@ try {
     return `data:image/png;base64,${readFileSync("/tmp/face.png").toString("base64")}`;
   };
   const den = hostLan(8939, {
-    gift: { logins: crew.map(([p, u, name]) => ({ p, u, name, at: Date.now(), born: Date.now(), light: true, cookies: [p === "muse" ? cookie(".muse.ai", "yizhuo_e2e") : cookie(".doubao.com", "sessionid")] })), left: [] },
+    gift: { logins: crew.map(([p, u, name]) => ({ p, u, name, at: Date.now(), born: Date.now(), light: p !== "muse", cookies: [p === "muse" ? cookie(".muse.ai", "yizhuo_e2e") : cookie(".doubao.com", "sessionid")] })), left: [] },
     onScan: () => Promise.resolve(),
   });
   await den.pc.hello(true);
   await den.pc.device(crew.map(([p, u, name]) => ({ p, u, name })));
   for (const [p, u, , colors] of crew) await den.pc.face(p, u, drawFace(colors));
+  // 额度是电脑告诉手机的：一个刚问的，一个三小时前的
+  await den.pc.quota("muse", uid(1), 36);
+  await den.pc.quota("muse", uid(2), 88, Date.now() - 3 * 3600000 - 60000);
   await den.pc.group("g-face", "选题会", crew.map(([p, u]) => ({ providerId: p, uuid: u })));
   const asked = await den.pc.say("g-face", { text: "下周讲哪个工具好？", at: Date.now() - 90000 });
   for (const [i, line] of ["讲**语音转文字**，新手一学就会。", "同意。开头先放一段乱糟糟的录音，对比很明显。", "可以顺便做一张前后对比的封面图。"].entries()) {
@@ -279,6 +284,9 @@ try {
   await all("群的拼图里三个号", '[data-chat-entry-id="group:g-face"] .wx-gg-cell img', 3);
   await sleep(1500); shot("f1-list");
   await click('[data-lite-tab="members"]'); await sleep(1000); shot("f2-members");
+  const bars = await js(`[1,2].map(n=>document.querySelector('.lite-members [data-switch-uuid="00000000-0000-4000-8000-0000000000b'+n+'"]')?.innerText.replace(/\\s+/g,' ')+'｜'+(document.querySelector('.lite-members [data-switch-uuid="00000000-0000-4000-8000-0000000000b'+n+'"] .lm-quota-bar i')?.style.width??'没有进度条')).join('；')`);
+  console.log("成员页的额度", bars);
+  if (!/36%.*｜36%；.*88%.*3 小时前更新｜88%/.test(bars)) fail(`成员页的额度不对：${bars}`);
   await all("成员页三个号", crew.map(([, u]) => `.lite-members [data-switch-uuid="${u}"] img`).join(), 3);
   await click('[data-lite-tab="chats"]');
   await click('[data-select-group-id="g-face"]');

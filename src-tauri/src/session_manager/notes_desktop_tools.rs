@@ -2928,9 +2928,7 @@ impl SessionManager {
         AuthState::LoggedOut
       };
       locked.store.accounts[idx].account_email = None;
-      locked.store.accounts[idx].quota_detail = None;
-      locked.store.accounts[idx].quota_text = None;
-      locked.store.accounts[idx].quota_percent = None;
+      chat_quota::clear_quota(&mut locked.store.accounts[idx]);
       locked.store.accounts[idx].avatar_url = None;
       locked.store.accounts[idx].cookie_expires_at_ms = None;
       locked.store.accounts[idx].cookie_session_only = false;
