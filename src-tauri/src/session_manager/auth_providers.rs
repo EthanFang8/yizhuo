@@ -1,5 +1,28 @@
 use super::*;
 
+/// 读来访的第一行。浏览器有时会先空连一下占个位，不说话的等几秒就放掉，去接下一个
+async fn first_request_line(stream: &mut (impl tokio::io::AsyncRead + Unpin)) -> Option<String> {
+  use tokio::io::AsyncReadExt;
+  tokio::time::timeout(std::time::Duration::from_secs(3), async {
+    let mut got = Vec::new();
+    let mut buf = [0u8; 2048];
+    while got.len() < 16_384 {
+      let n = stream.read(&mut buf).await.ok()?;
+      if n == 0 {
+        return None;
+      }
+      got.extend_from_slice(&buf[..n]);
+      if let Some(end) = got.iter().position(|b| *b == b'\n') {
+        return Some(String::from_utf8_lossy(&got[..end]).trim_end().to_string());
+      }
+    }
+    None
+  })
+  .await
+  .ok()
+  .flatten()
+}
+
 impl SessionManager {
   pub(super) async fn read_multi_host_cookie_header(
     &self,
@@ -2807,7 +2830,7 @@ impl SessionManager {
     let redirect_task = redirect_uri.clone();
     let proxy_task = proxy_url.clone();
     tauri::async_runtime::spawn(async move {
-      use tokio::io::{AsyncReadExt, AsyncWriteExt};
+      use tokio::io::AsyncWriteExt;
       let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(600);
       loop {
         let accept_res = tokio::select! {
@@ -2835,15 +2858,13 @@ impl SessionManager {
         let Ok((mut stream, _)) = accept_res else {
           break;
         };
-        let mut buf = [0u8; 8192];
-        let Ok(n) = stream.read(&mut buf).await else {
+        let first_line = tokio::select! {
+          _ = &mut cancel_rx => break,
+          line = first_request_line(&mut stream) => line,
+        };
+        let Some(first_line) = first_line else {
           continue;
         };
-        if n == 0 {
-          continue;
-        }
-        let req_text = String::from_utf8_lossy(&buf[..n]);
-        let first_line = req_text.lines().next().unwrap_or("");
         let req_target = first_line.split_whitespace().nth(1).unwrap_or("/");
         let Ok(parsed_req) = Url::parse(&format!("http://localhost:{port}{req_target}")) else {
           let _ = stream
@@ -3382,5 +3403,26 @@ impl SessionManager {
     };
     self.emit_snapshot(app, &snap);
     Ok(snap)
+  }
+}
+
+#[cfg(test)]
+mod callback_tests {
+  use super::first_request_line;
+  use tokio::io::AsyncWriteExt;
+
+  #[tokio::test]
+  async fn a_silent_visitor_does_not_block_the_login() {
+    let (mut near, _far) = tokio::io::duplex(64);
+    assert_eq!(first_request_line(&mut near).await, None, "一直不说话的，几秒后放掉");
+    let (mut near, mut far) = tokio::io::duplex(64);
+    far.write_all(b"GET /auth/callback?code=1").await.unwrap();
+    let rest = tokio::spawn(async move {
+      tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+      far.write_all(b"&state=2 HTTP/1.1\r\nHost: x\r\n\r\n").await.unwrap();
+      far
+    });
+    assert_eq!(first_request_line(&mut near).await.as_deref(), Some("GET /auth/callback?code=1&state=2 HTTP/1.1"));
+    drop(rest);
   }
 }

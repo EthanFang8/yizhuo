@@ -14,24 +14,57 @@ const room = new RelayRoom((sql, ...params) => {
   return ready.get(sql).all(...params);
 });
 
+// 一桌一次最多发两三 MB，留足余量
+const MAX_BODY = 16_000_000;
+
 const server = createServer(async (req, res) => {
   const stop = new AbortController();
   res.on("close", () => stop.abort());
+  const hasBody = req.method !== "GET" && req.method !== "HEAD";
+  let size = 0;
+  let tooBig = hasBody && Number(req.headers["content-length"]) > MAX_BODY;
+  // 用到了才收，边收边数
+  const incoming = async function* () {
+    for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+      size += chunk.length;
+      if (size > MAX_BODY) {
+        tooBig = true;
+        throw new Error("too_big");
+      }
+      yield chunk;
+    }
+  };
+  // 不用收的不留着：剩一点就收掉，好让对方看到回答；太多就断开
+  const drop = () => {
+    if (req.complete) return;
+    req.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > MAX_BODY) req.destroy();
+    });
+    req.resume();
+  };
+  const refuse = () => {
+    res.on("finish", () => req.destroy());
+    res.writeHead(413, { "content-type": "application/json; charset=utf-8", connection: "close" });
+    res.end('{"error":"too_big"}');
+  };
   try {
-    const chunks = [];
-    for await (const chunk of req) chunks.push(chunk);
-    const hasBody = req.method !== "GET" && req.method !== "HEAD";
+    if (tooBig) return refuse();
     const answer = await room.fetch(
       new Request(`http://relay${req.url}`, {
         method: req.method,
         headers: Object.entries(req.headers).filter(([, v]) => typeof v === "string"),
-        body: hasBody ? Buffer.concat(chunks) : undefined,
+        body: hasBody ? ReadableStream.from(incoming()) : undefined,
+        duplex: "half",
         signal: stop.signal,
       }),
     );
+    if (tooBig) return refuse();
+    drop();
     res.writeHead(answer.status, Object.fromEntries(answer.headers));
     res.end(Buffer.from(await answer.arrayBuffer()));
   } catch (error) {
+    if (tooBig && !res.headersSent) return refuse();
     console.error(error);
     if (!res.headersSent) res.writeHead(500);
     res.end();

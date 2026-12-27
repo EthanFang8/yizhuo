@@ -29457,12 +29457,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         try {
           const uploadAttachments = await rebuildAttachmentsFromMessageMedia(msg.media);
           if (!msg.content.trim() && uploadAttachments.length === 0) return;
-          snapshot = await invoke<ManagerSnapshot>("send_direct_message", {
+          acceptSnapshot(await invoke<ManagerSnapshot>("send_direct_message", {
             providerId: activeDirectPid,
             uuid: activeCueUuid,
             content: msg.content,
             attachments: uploadAttachments.length > 0 ? uploadAttachments : undefined,
-          });
+          }));
           forceChatScrollBottomKeys.add(directScrollKey);
         } catch (err) {
           cueStageError = String(err);
@@ -29986,24 +29986,28 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         })
         .join("\n\n");
       const text = [baseText, attachBlock].filter(Boolean).join("\n\n");
-      const uploadAttachments = await buildUploadAttachmentsWithPdfText(binFiles);
       const directScrollKey = `direct:${activeDirectPid}:${activeCueUuid}`;
       cueDirectSending = true;
       cueStageError = "";
       forceChatScrollBottomKeys.add(directScrollKey);
+      // 先清空再发，等的时候新打的字不会被清掉；没发出去就放回来
+      cueDirectDrafts[activeDraftKey] = "";
+      directAttachedFiles[activeDraftKey] = [];
+      if (cueDirectInput) cueDirectInput.value = "";
       rerenderPreservingScroll();
       try {
-        snapshot = await invoke<ManagerSnapshot>("send_direct_message", {
+        const uploadAttachments = await buildUploadAttachmentsWithPdfText(binFiles);
+        acceptSnapshot(await invoke<ManagerSnapshot>("send_direct_message", {
           providerId: activeDirectPid,
           uuid: activeCueUuid,
           content: text,
           attachments: uploadAttachments.length > 0 ? uploadAttachments : undefined,
-        });
+        }));
         forceChatScrollBottomKeys.add(directScrollKey);
-        cueDirectDrafts[activeDraftKey] = "";
-        directAttachedFiles[activeDraftKey] = [];
       } catch (err) {
         cueStageError = String(err);
+        cueDirectDrafts[activeDraftKey] = [baseText, cueDirectDrafts[activeDraftKey]?.trim()].filter(Boolean).join("\n\n");
+        directAttachedFiles[activeDraftKey] = [...files, ...(directAttachedFiles[activeDraftKey] ?? [])];
       } finally {
         cueDirectSending = false;
         rerenderPreservingScroll();
@@ -31037,7 +31041,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             uuid: acc.uuid,
             content,
           });
-          snapshot = nextSnap;
+          acceptSnapshot(nextSnap);
           progress.succeeded += 1;
         } catch (err) {
           progress.failed += 1;

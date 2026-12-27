@@ -1255,6 +1255,8 @@ impl SessionManager {
     // 一桌不收集使用数据，以前存下来的开关也不算数
     loaded.store.settings.telemetry_enabled = false;
     crate::observability::set_telemetry_enabled(false);
+    // 旧的云同步没有入口，存着的开关也不算数。跟手机同步看 chat_sync
+    loaded.store.settings.webdav.auto_sync_enabled = false;
     crate::observability::log_event(
       "INFO",
       "app",
