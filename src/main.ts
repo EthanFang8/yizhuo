@@ -29454,12 +29454,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         try {
           const uploadAttachments = await rebuildAttachmentsFromMessageMedia(msg.media);
           if (!msg.content.trim() && uploadAttachments.length === 0) return;
-          snapshot = await invoke<ManagerSnapshot>("send_direct_message", {
+          acceptSnapshot(await invoke<ManagerSnapshot>("send_direct_message", {
             providerId: activeDirectPid,
             uuid: activeCueUuid,
             content: msg.content,
             attachments: uploadAttachments.length > 0 ? uploadAttachments : undefined,
-          });
+          }));
           forceChatScrollBottomKeys.add(directScrollKey);
         } catch (err) {
           cueStageError = String(err);
@@ -29994,12 +29994,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       rerenderPreservingScroll();
       try {
         const uploadAttachments = await buildUploadAttachmentsWithPdfText(binFiles);
-        snapshot = await invoke<ManagerSnapshot>("send_direct_message", {
+        acceptSnapshot(await invoke<ManagerSnapshot>("send_direct_message", {
           providerId: activeDirectPid,
           uuid: activeCueUuid,
           content: text,
           attachments: uploadAttachments.length > 0 ? uploadAttachments : undefined,
-        });
+        }));
         forceChatScrollBottomKeys.add(directScrollKey);
       } catch (err) {
         cueStageError = String(err);
@@ -31038,7 +31038,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             uuid: acc.uuid,
             content,
           });
-          snapshot = nextSnap;
+          acceptSnapshot(nextSnap);
           progress.succeeded += 1;
         } catch (err) {
           progress.failed += 1;
