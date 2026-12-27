@@ -121,6 +121,7 @@ try {
   await go("no", "写文件前问一声");
   await done("做完了");
   check(last().includes("用户不同意") && last().includes("后面的都没做") && !existsSync(FILES[1]) && !existsSync(FILES[2]), "不同意的和后面的都没做");
+  await ui.shot("pc-4-chat");
 
   // 5. 不许碰的，问都不问，直接不做
   for (const [what, act] of [["脚本文件", { do: "write_file", path: "~/Desktop/a.bat", content: "x" }], ["命令行", { do: "open", target: "cmd" }], ["用户文件夹外面", { do: "read_file", path: win ? "C:\\\\Windows\\\\win.ini" : "/etc/passwd" }], ["没有的动作", { do: "shell", command: "dir" }]]) {
@@ -225,11 +226,11 @@ try {
     await say("打开记事本写一句");
     await ask("开始前问一声");
     await sleep(900);
-    check(await bar("pc-4-bar-start"), "右下角的小窗出来了");
+    check(await bar("pc-5-bar-start"), "右下角的小窗出来了");
     await go("yes", "开始前问一声");
     a = await ask("打开软件前问一声");
     check(a.act === "open" && a.name === "Notepad", "打开软件前先问");
-    await bar("pc-5-bar-open");
+    await bar("pc-6-bar-open");
     await go("yes", "打开软件前问一声");
     await done("写完了");
     check(ps("Get-Clipboard -Raw").replace(/\r/g, "").trim() === "一桌你好\n第二行", "真的在记事本里打了字");
@@ -242,7 +243,7 @@ try {
     await go("yes", "开始前问一声");
     a = await ask("保存前问一声");
     check(a.act === "keys" && a.name === "Ctrl+S", "保存前先问");
-    await bar("pc-6-bar-keys");
+    await bar("pc-7-bar-keys");
     // 用键盘急停
     ps(`Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class K{[DllImport("user32.dll")]public static extern void keybd_event(byte k,byte s,uint f,UIntPtr e);}'; $z=[UIntPtr]::Zero; foreach($k in 0x11,0x12,0x51){[K]::keybd_event($k,0,0,$z)}; Start-Sleep -Milliseconds 60; foreach($k in 0x51,0x12,0x11){[K]::keybd_event($k,0,2,$z)}`);
     await done("按急停键停下");
