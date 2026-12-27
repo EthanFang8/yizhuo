@@ -129,17 +129,19 @@ try {
   });
   check(seen.denied >= 1 && seen.socks.every((u) => /^(muse\.ai|1\.1\.1\.1):/.test(u)), "用户名和密码都带对了");
 
-  // 4. 代理断了：连不上就是连不上，不改走电脑的网络
+  // 4. 代理断了：打不开就是打不开，说清楚是代理的事，不改走电脑的网络
   proxy.close();
   for (const s of live) s.destroy();
-  await sleep(500);
-  seen.http.length = 0;
-  await ui.invoke("send_direct_message", { providerId: "muse", uuid, content: "在吗", attachments: null }).catch((e) => console.log(`发不出去：${String(e).slice(0, 160)}`));
-  await sleep(8000);
-  const chat = (await ui.invoke("get_manager_state")).cueDirectChats.find((c) => c.accountUuid === uuid)?.messages ?? [];
-  console.log(`代理断了以后：${JSON.stringify(chat.slice(-1).map((m) => [m.status, m.error ?? m.content?.slice(0, 80), m.task?.failKind]))}`);
-  check(!chat.some((m) => m.sender && m.status === "done"), "代理断了就答不出来");
-  await ui.shot("proxy-4-down");
+  await edit(uuid);
+  await type(ui, "#modal-proxy-input", `http://yi:zhuo@127.0.0.1:${DEAD}`);
+  await save();
+  await ui.invoke("switch_account", { providerId: "muse", uuid }).catch(() => {});
+  if (online) {
+    const notice = await until(async () => { const n = (await ui.invoke("get_manager_state")).notice ?? ""; return n.includes("代理") && n; }, "页面打不开，提示看看代理", 60);
+    console.log(`代理断了以后：${notice}`);
+    check(/^页面加载/.test(notice), "代理断了，这个号的页面打不开");
+    await ui.shot("proxy-4-down");
+  }
 
   // 5. 清空就回到电脑的网络
   await edit(uuid);

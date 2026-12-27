@@ -924,6 +924,28 @@ pub async fn fetch_media_as_data_url(
 mod tests {
   use super::*;
 
+  // 号上填的代理断了：请求要失败，网站那头一个连接都不能收到
+  #[tokio::test]
+  async fn a_dead_proxy_never_falls_back_to_a_direct_connection() {
+    let site = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = site.local_addr().unwrap().port();
+    let gone = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    for scheme in ["http://", "http://u:p@", "socks5://", "socks5://u:p@"] {
+      let proxy = url::Url::parse(&format!("{scheme}127.0.0.1:{gone}")).unwrap();
+      let url = format!("http://127.0.0.1:{port}/");
+      for client in [
+        build_protocol_http_client(Some(&proxy), 8),
+        build_fresh_protocol_http_client(Some(&proxy), 8),
+        build_fresh_http1_protocol_client(Some(&proxy), 8),
+      ] {
+        let reached = client.unwrap().get(&url).send().await.is_ok_and(|r| r.status().is_success());
+        assert!(!reached, "{scheme}");
+      }
+      assert!(crate::proxy_bridge::connect_proxied_tcp(Some(&proxy), "127.0.0.1", port).await.is_err(), "{scheme}");
+    }
+    assert!(tokio::time::timeout(Duration::from_millis(300), site.accept()).await.is_err());
+  }
+
   #[test]
   fn extract_markdown_media_deduplicates_and_classifies() {
     let md = "看图 ![img](https://cdn.example.com/a.png) 和 ![vid](https://cdn.example.com/b.mp4) 以及文档 [report.txt](https://cdn.example.com/report.txt) [总结.pdf](https://cdn.example.com/download?id=9) 普通链接 [官网](https://example.com/home) 以及重复 ![dup](https://cdn.example.com/a.png)";
