@@ -1,6 +1,7 @@
 // node relay/test.mjs [地址]：不给地址就在本机起一个。
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { request } from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -94,6 +95,43 @@ try {
   assert.deepEqual((await call("GET", `/v1/blob/${blob}`)).body, { have: [0], total: 2 });
   assert.deepEqual((await call("GET", `/v1/blob/${blob}/0`)).body, file);
   assert.equal((await call("GET", `/v1/blob/${blob}/1`)).status, 404);
+
+  // 没有口令的、太大的，不会一直收下去；正常的照样能用
+  if (child) {
+    const flood = (path, token, headers = {}) => new Promise((done) => {
+      const url = new URL(base + path);
+      let sent = 0, status = 0;
+      const req = request({ host: url.hostname, port: url.port, path, method: path.includes("blob") ? "PUT" : "POST", headers: { ...headers, ...(token ? { authorization: `Bearer ${token}` } : {}) } });
+      const piece = Buffer.alloc(1_000_000);
+      const end = () => done({ status, sent });
+      req.on("response", (res) => { status = res.statusCode; res.resume(); });
+      req.on("error", () => {});
+      req.on("close", end);
+      const more = () => {
+        if (req.destroyed || sent >= 400) return req.end();
+        sent += 1;
+        req.write(piece, () => setImmediate(more));
+      };
+      more();
+    });
+    for (const [path, token, headers, want] of [
+      ["/v1/push", "", {}, 401],
+      ["/v1/push", B, {}, 403],
+      ["/v1/push", A, {}, 413],
+      ["/v1/hello", A, {}, 200],
+      [`/v1/blob/${blob}/1/2`, A, {}, 413],
+      ["/v1/push", A, { "content-length": 400_000_000 }, 413],
+    ]) {
+      const got = await flood(path, token, headers);
+      assert.ok(got.sent < 200, `${path} 收了 ${got.sent}MB 还没停`);
+      assert.ok(got.status === want || got.status === 0, `${path} 回了 ${got.status}，应该是 ${want}`);
+    }
+    const small = await call("POST", "/v1/push", { token: B, body: { dev: pc, items: [] } });
+    assert.equal(small.status, 403, "口令不对的照样说清楚");
+    const wide = Array.from({ length: 6 }, (_, k) => ({ id: id(9000 + k), body: "字".repeat(500_000) }));
+    assert.equal((await push(pc, wide)).body.done.length, 6, "9MB 的一批照样收");
+    assert.deepEqual((await call("GET", `/v1/blob/${blob}/0`)).body, file, "原来的文件还在");
+  }
 
   assert.equal((await call("POST", "/v1/reset", { token: B })).status, 403);
   assert.equal((await call("POST", "/v1/reset")).status, 200);

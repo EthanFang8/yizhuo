@@ -2114,6 +2114,37 @@ async fn get_browser_bridge_status(
 #[cfg(not(desktop))]
 const ERR_MCP_DESKTOP: &str = "这个只有电脑上能用";
 
+/// 旧的整份备份、云同步和节点订阅，一桌没有入口，后台也不接
+const CLOSED_COMMANDS: &[&str] = &[
+  "update_cloud_sync_config",
+  "import_cloud_sync_config_uri",
+  "export_cloud_sync_config_qr",
+  "update_webdav_auto_sync",
+  "export_sync_bundle",
+  "import_sync_bundle",
+  "start_lan_sync_share",
+  "start_relay_sync_share",
+  "pull_lan_sync_share",
+  "test_cloud_sync",
+  "push_cloud_sync",
+  "pull_cloud_sync",
+  "self_hosted_sync_auth",
+  "self_hosted_sync_pull_events_now",
+  "fetch_subscription_nodes",
+];
+
+fn without_closed(
+  open: impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static,
+) -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
+  move |invoke| {
+    if CLOSED_COMMANDS.contains(&invoke.message.command()) {
+      invoke.resolver.reject("一桌没有这个功能");
+      return true;
+    }
+    open(invoke)
+  }
+}
+
 fn only_manager(webview: &tauri::Webview) -> Result<(), String> {
   if webview.label() == "manager" { Ok(()) } else { Err("只有一桌的主界面可以改这个".to_string()) }
 }
@@ -4767,7 +4798,7 @@ pub fn run() {
 
       Ok(())
     })
-    .invoke_handler(tauri::generate_handler![
+    .invoke_handler(without_closed(tauri::generate_handler![
       get_manager_state,
       mark_manager_ui_painted,
       select_provider,
@@ -4978,7 +5009,7 @@ pub fn run() {
       build_diagnostic_preview,
       export_diagnostic_bundle,
       submit_diagnostic_report,
-    ])
+    ]))
     .build(tauri::generate_context!())
     .expect("error while building tauri application")
     .run(|app_handle, event| {

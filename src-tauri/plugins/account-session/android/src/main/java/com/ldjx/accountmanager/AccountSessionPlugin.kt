@@ -419,12 +419,6 @@ class AccountSessionPlugin(private val firstActivity: Activity) : Plugin(firstAc
         AccountSessionLanguage.init(firstActivity)
     }
 
-    @Volatile
-    private var lastDownloadedUrl: String? = null
-
-    @Volatile
-    private var lastDownloadedPath: String? = null
-
     private val localNetPermSeq = AtomicInteger(0)
 
     override fun load(webView: WebView) {
@@ -1079,13 +1073,13 @@ class AccountSessionPlugin(private val firstActivity: Activity) : Plugin(firstAc
             val updatesDir = File(activity.cacheDir, "updates").apply { mkdirs() }
             val targetFile = File(updatesDir, safeName)
             val partFile = File(updatesDir, "$safeName.part")
-            val expectedSha = args.sha256?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+            val expectedSha = args.sha256?.trim()?.lowercase()
 
             try {
-                val canReuse = targetFile.exists() && targetFile.length() > 0L && (
-                    (expectedSha != null && computeSha256Hex(targetFile) == expectedSha) ||
-                        (expectedSha == null && lastDownloadedUrl == args.url && lastDownloadedPath == targetFile.absolutePath)
-                )
+                if (expectedSha == null || !Regex("[0-9a-f]{64}").matches(expectedSha)) {
+                    throw IllegalStateException(AccountSessionLanguage.text("这个新版没有附校验值，没有下载", "This version has no checksum, so it was not downloaded"))
+                }
+                val canReuse = targetFile.exists() && targetFile.length() > 0L && computeSha256Hex(targetFile) == expectedSha
 
                 if (!canReuse) {
                     AccountSessionCoordinator.emitUpdateProgress(
@@ -1144,7 +1138,7 @@ class AccountSessionPlugin(private val firstActivity: Activity) : Plugin(firstAc
                         message = AccountSessionLanguage.text("正在校验安装包完整性...", "Verifying installer integrity…"),
                     )
                     val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
-                    if (expectedSha != null && actualSha != expectedSha) {
+                    if (actualSha != expectedSha) {
                         partFile.delete()
                         throw IllegalStateException(AccountSessionLanguage.text("安装包 SHA-256 校验失败，请重试", "Installer SHA-256 verification failed. Please retry."))
                     }
@@ -1167,8 +1161,6 @@ class AccountSessionPlugin(private val firstActivity: Activity) : Plugin(firstAc
                             f.delete()
                         }
                     }
-                    lastDownloadedUrl = args.url
-                    lastDownloadedPath = targetFile.absolutePath
                 }
 
                 activity.runOnUiThread {
