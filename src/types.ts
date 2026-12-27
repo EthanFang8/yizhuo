@@ -262,6 +262,35 @@ export interface LocalMcpClient {
   lastSeenMs: number;
 }
 
+export interface PcAsk {
+  id: string;
+  act: string;
+  why: string;
+  name: string;
+  app: string;
+  text: string;
+  picture: string | null;
+}
+
+export interface PcView {
+  active: boolean;
+  member: string;
+  act: string;
+  name: string;
+  ask: PcAsk | null;
+}
+
+export interface PcStatus {
+  available: boolean;
+  enabled: boolean;
+  member: { providerId: string; uuid: string } | null;
+  askEveryStep: boolean;
+  choices: Array<{ providerId: string; uuid: string; name: string }>;
+  stopKey: string;
+  stopKeyOk: boolean;
+  view: PcView;
+}
+
 export interface LocalMcpStatus {
   supported: boolean;
   enabled: boolean;

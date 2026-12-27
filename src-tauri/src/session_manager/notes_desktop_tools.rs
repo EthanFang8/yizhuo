@@ -819,25 +819,9 @@ impl SessionManager {
     );
   }
 
-  pub(super) fn collect_online_remote_control_hosts(locked: &InnerState) -> Vec<(String, String, String)> {
-    let w = &locked.store.settings.webdav;
-    if w.provider != CloudSyncProvider::SelfHosted
-      || !w.auto_sync_enabled
-      || w.auth_token.trim().is_empty()
-      || !locked.self_hosted_sync_status.connected
-      || !crate::extensions::is_remote_control_sync_allowed(&w.url)
-    {
-      return Vec::new();
-    }
-    let now = now_ms();
-    let mut hosts: Vec<(String, String, String)> = locked
-      .remote_hosts
-      .values()
-      .filter(|h| h.remote_control_enabled && now.saturating_sub(h.last_seen_ms) <= 120_000)
-      .map(|h| (h.device_id.clone(), h.device_name.clone(), h.platform.clone()))
-      .collect();
-    hosts.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
-    hosts
+  /// 一桌：不让一台设备去控制另一台，所以永远没有
+  pub(super) fn collect_online_remote_control_hosts(_: &InnerState) -> Vec<(String, String, String)> {
+    Vec::new()
   }
 
   pub(super) fn resolve_remote_host_target(
@@ -1209,44 +1193,6 @@ impl SessionManager {
       return None;
     }
     if !local_enabled && remote_hosts.is_empty() {
-      let hint = "检测到电脑控制指令，但尚未开启「电脑控制」开关（请在 设置 → 电脑控制 中开启）".to_string();
-      let snap_opt = {
-        let mut locked = self.inner.lock().await;
-        let mut changed = false;
-        if is_group {
-          if let Some(g) = locked.store.group_chats.iter_mut().find(|g| g.id == target_id) {
-            if let Some(m) = g.messages.iter_mut().find(|m| m.id == msg_id) {
-              m.stage_label = Some(hint);
-              changed = true;
-            }
-          }
-        } else if let Some(c) = locked.store.cue_direct_chats.iter_mut().find(|c| {
-          c.provider_id.as_ref().unwrap_or(&ProviderId::cue()) == member_pid
-            && c.account_uuid == member_uuid
-        }) {
-          if let Some(m) = c.messages.iter_mut().find(|m| m.id == msg_id) {
-            m.stage_label = Some(hint);
-            changed = true;
-          } else {
-            for t in &mut c.archived_topics {
-              if let Some(m) = t.messages.iter_mut().find(|m| m.id == msg_id) {
-                m.stage_label = Some(hint);
-                changed = true;
-                break;
-              }
-            }
-          }
-        }
-        if changed {
-          let _ = locked.persist_metadata();
-          Some(Self::snapshot_from_locked(&locked))
-        } else {
-          None
-        }
-      };
-      if let Some(snap) = snap_opt {
-        self.emit_snapshot(app, &snap);
-      }
       return None;
     }
 

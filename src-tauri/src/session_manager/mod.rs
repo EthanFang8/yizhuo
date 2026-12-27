@@ -113,6 +113,8 @@ mod media_cache;
 mod notes_desktop_tools;
 #[cfg(desktop)]
 pub mod outside;
+#[cfg(desktop)]
+pub mod pc_task;
 mod quota_stand_in;
 mod round_summary;
 mod webview_lifecycle;
@@ -2460,25 +2462,7 @@ impl SessionManager {
 
   #[cfg(desktop)]
   pub(crate) fn register_desktop_stop_shortcut(app: &AppHandle) {
-    use tauri::Emitter;
-    use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
-
-    let gs = app.global_shortcut();
-    let _ = gs.on_shortcut("CommandOrControl+Shift+Escape", |app_cb, _hotkey, event| {
-      if event.state == ShortcutState::Pressed {
-        crate::desktop_tools::trigger_emergency_stop();
-        let _ = app_cb.emit(
-          "desktop-control-progress",
-          crate::desktop_tools::DesktopControlProgress {
-            active: false,
-            step: 0,
-            max_steps: 0,
-            action: "已触发急停".to_string(),
-            target_name: String::new(),
-          },
-        );
-      }
-    });
+    pc_task::register_stop_key(app);
   }
 
   #[cfg(desktop)]
@@ -3070,6 +3054,9 @@ impl SessionManager {
           let locked = self.inner.lock().await;
           locked.store.settings.local_mcp.clone()
         };
+        if self.inner.lock().await.store.settings.pc_control.enabled {
+          self.pc_stop_key(&app, true).await;
+        }
         if local_mcp_cfg.enabled {
           self
             .local_mcp

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-pc-control"
+description = "Enables the get_pc_control command without any pre-configured scope."
+commands.allow = ["get_pc_control"]
+
+[[permission]]
+identifier = "deny-get-pc-control"
+description = "Denies the get_pc_control command without any pre-configured scope."
+commands.deny = ["get_pc_control"]

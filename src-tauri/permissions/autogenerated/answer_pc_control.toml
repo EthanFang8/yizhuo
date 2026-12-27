@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-answer-pc-control"
+description = "Enables the answer_pc_control command without any pre-configured scope."
+commands.allow = ["answer_pc_control"]
+
+[[permission]]
+identifier = "deny-answer-pc-control"
+description = "Denies the answer_pc_control command without any pre-configured scope."
+commands.deny = ["answer_pc_control"]

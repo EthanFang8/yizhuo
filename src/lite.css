@@ -464,3 +464,17 @@ button.lite-blast-row:hover { background: rgba(59, 130, 246, 0.07); }
 :root[data-theme="dark"] .lite-mcp-note.ok { color: #4ade80; }
 /* 不是自己打的字，写明是谁替你发的 */
 .lite-sent-by { margin: 0 4px 3px; font-size: 11.5px; color: var(--text-muted); text-align: right; }
+
+/* 控制电脑 */
+.desktop-control-bar { display: block; border-radius: 14px; border-color: var(--border-strong); padding: 9px 10px 9px 14px; width: min(400px, calc(100vw - 32px)); }
+.pc-head { display: flex; align-items: center; gap: 9px; }
+.pc-head .desktop-control-text { flex: 1; }
+.pc-ask { margin-top: 9px; padding: 9px 4px 2px 0; border-top: 1px solid var(--border); }
+.pc-ask-title { font-size: 14.5px; font-weight: 600; overflow-wrap: anywhere; max-height: 132px; overflow-y: auto; }
+.pc-ask-note { margin-top: 3px; font-size: 12.5px; color: var(--text-sub); overflow-wrap: anywhere; }
+.pc-ask-text { margin: 8px 0 0; padding: 8px 10px; max-height: 160px; overflow: auto; border-radius: 8px; background: var(--bg-soft); font: inherit; font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pc-ask-pic { display: block; width: 100%; margin-top: 8px; border-radius: 8px; border: 1px solid var(--border); }
+.pc-ask-btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 11px; }
+.pc-btn { border: 0; border-radius: 9px; padding: 6px 15px; font: inherit; font-weight: 600; color: var(--text-main); background: var(--bg-soft); cursor: pointer; }
+.pc-btn.primary { color: #fff; background: var(--primary); }
+.lite-pc-strip { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 14px 6px; padding: 6px 12px; border-radius: 10px; font-size: 12.5px; color: var(--text-sub); background: var(--primary-soft); }

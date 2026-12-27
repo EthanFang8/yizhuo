@@ -352,4 +352,6 @@ export const backendEnglish: Readonly<Record<string, string>> = {
   "连不上电脑。看看手机和电脑是不是同一个 WiFi、二维码有没有过期；再到 iPhone 的「设置」里找到一桌，打开「本地网络」": "Can't reach the computer. Check that both are on the same Wi-Fi and the QR code hasn't expired, then find Yizhuo in iPhone Settings and turn on “Local Network”",
   "电脑给的内容读不懂，请把两边都更新到最新版": "Couldn't read what the computer sent. Update Yizhuo on both devices",
   "正在搬聊天和登录，等它完成再连别的设备": "Moving chats and sign-ins. Wait for it to finish before connecting another device",
+  "先选一个成员": "Choose a member first",
+  "控制电脑现在只有 Windows 上能用": "Computer control only works on Windows for now",
 };

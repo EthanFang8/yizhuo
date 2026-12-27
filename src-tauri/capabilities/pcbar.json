@@ -1,0 +1,15 @@
+{
+  "identifier": "pcbar-local-only",
+  "description": "控制电脑时的小窗：只能看进度、允许、不允许、停",
+  "local": true,
+  "windows": ["pcbar"],
+  "webviews": ["pcbar"],
+  "platforms": ["windows", "linux", "macOS"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-get-pc-control",
+    "allow-answer-pc-control",
+    "allow-fit-pc-bar"
+  ]
+}

@@ -2,6 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { newBlast, requeue, runBlast, type BlastJob, type BlastTarget } from "./blast";
+import { pcAskHtml, pcDoing } from "./pc-view";
 import { splitRelayScript } from "./relay";
 import { escapeHtml, getLanguage, isAppLanguage, localizeReleaseNotes, setLanguage, t, tBackend, tHtml } from "./i18n";
 
@@ -90,7 +91,8 @@ import type {
   ComputerUseApprovalMode,
   CueDirectChatRecord,
   CustomProviderRecord,
-  DesktopControlProgressPayload,
+  PcStatus,
+  PcView,
   DesktopPermissionStatus,
   DesktopQueueStatus,
   DiagnosticPreview,
@@ -7959,7 +7961,6 @@ let downloadToastTimer: number | undefined;
 let lastDesktopNoticeText: string | null = null;
 let desktopNoticeTimer: number | undefined;
 let desktopNoticeHovering = false;
-let desktopControlProgress: DesktopControlProgressPayload | null = null;
 let draggingAccountUuid: string | null = null;
 let draggingAccountProviderId: ProviderId | null = null;
 
@@ -14762,6 +14763,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       { id: "appearance", label: t("外观") },
       { id: "notifications", label: t("消息提醒") },
       ...(isMobile ? [] : [{ id: "mcp" as const, label: t("接 Codex、Claude") }]),
+      ...(litePc?.available ? [{ id: "computer" as const, label: t("控制电脑") }] : []),
       { id: "network" as const, label: t("关于与反馈") },
     ];
     const requestedTab = modal.tab;
@@ -15356,84 +15358,9 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       <div class="modal-hint">${tHtml("发送渠道与提示词自动保存在本地；点击「一键发送」后后台并发执行各账号回复。")}</div>
     `;
 
-    const macPermsHtml =
-      !isMobile && state.platform === "macos"
-        ? `
-          <div class="cu-perms-row">
-            <span class="cu-perm-pill ${modal.cuPerms?.screenRecording ? "ok" : "warn"}">${tHtml("屏幕录制")}: ${modal.cuPerms ? (modal.cuPerms.screenRecording ? tHtml("已授权") : tHtml("未授权")) : tHtml("检测中")}</span>
-            <span class="cu-perm-pill ${modal.cuPerms?.accessibility ? "ok" : "warn"}">${tHtml("辅助功能")}: ${modal.cuPerms ? (modal.cuPerms.accessibility ? tHtml("已授权") : tHtml("未授权")) : tHtml("检测中")}</span>
-            <button id="cu-refresh-perms-btn" class="mini-btn" type="button">${tHtml("刷新权限")}</button>
-            ${!modal.cuPerms?.screenRecording ? `<button id="cu-open-screen-perm-btn" class="mini-btn" type="button">${tHtml("授权录屏")}</button>` : ""}
-            ${!modal.cuPerms?.accessibility ? `<button id="cu-open-ax-perm-btn" class="mini-btn" type="button">${tHtml("授权辅助功能")}</button>` : ""}
-          </div>
-        `
-        : "";
-
-    const remoteAllowed = Boolean(snapshot?.remoteControlSyncAllowed);
-    const computerTabHtml = `
-      <label class="modal-check-row">
-        <input id="cu-enabled-checkbox" class="setting-checkbox" type="checkbox" ${modal.cuEnabledDraft ? "checked" : ""} ${saving ? "disabled" : ""} />
-        <span>${tHtml("允许一桌中的 AI 助手控制当前电脑（Muse / Hark / Cue / 内置大脑均可用，无需强制配置大脑）")}</span>
-      </label>
-      ${
-        remoteAllowed
-          ? `<label class="modal-check-row">
-        <input id="cu-remote-control-checkbox" class="setting-checkbox" type="checkbox" ${modal.cuAllowRemoteControlDraft ? "checked" : ""} ${saving ? "disabled" : ""} />
-        <span>${tHtml("允许已同步设备远程控制本机（默认关闭，需开启端到端加密实时同步）")}</span>
-      </label>`
-          : `<div class="modal-desc">${tHtml("当前同步服务暂不支持跨设备远程控制电脑；支持账号、Cookie、代理池、笔记与聊天记录同步。")}</div>`
-      }
-      ${macPermsHtml}
-      ${
-        !isMobile
-          ? `<div class="cu-perms-row">
-              <span class="cu-perm-pill ${modal.cuQueueStatus?.busy ? "warn" : "ok"}">${
-                modal.cuQueueStatus?.busy
-                  ? tHtml(
-                      "控制队列：执行中 {0} ({1}) · 排队 {2}",
-                      escapeHtml(modal.cuQueueStatus.activeTool || "desktop"),
-                      escapeHtml(modal.cuQueueStatus.activeCaller || "-"),
-                      modal.cuQueueStatus.waitingCount ?? 0
-                    )
-                  : tHtml("控制队列：空闲")
-              }</span>
-              <button id="cu-refresh-queue-btn" class="mini-btn" type="button">${tHtml("刷新队列")}</button>
-            </div>
-            <label class="modal-check-row">
-              <input id="cu-serialize-shell-file-checkbox" class="setting-checkbox" type="checkbox" ${modal.cuSerializeShellFileDraft ? "checked" : ""} ${saving ? "disabled" : ""} />
-              <span>${tHtml("Shell 与文件读写也加入全局串行队列（防止多成员并发跑命令抢资源）")}</span>
-            </label>`
-          : ""
-      }
-      <div class="cu-grid-row">
-        <div class="cu-field">
-          <label class="modal-desc" for="cu-approval-select">${tHtml("安全审批策略")}</label>
-          <select id="cu-approval-select" class="modal-input" ${saving ? "disabled" : ""}>
-            <option value="auto_gui_ask_shell" ${modal.cuApprovalModeDraft === "auto_gui_ask_shell" ? "selected" : ""}>${tHtml("键鼠自动 · Shell/写文件审批（推荐）")}</option>
-            <option value="always_ask" ${modal.cuApprovalModeDraft === "always_ask" ? "selected" : ""}>${tHtml("每步操作前都确认")}</option>
-            <option value="auto_all" ${modal.cuApprovalModeDraft === "auto_all" ? "selected" : ""}>${tHtml("全部自动执行（仅黑名单拦截）")}</option>
-          </select>
-        </div>
-        <div class="cu-field cu-field-sm">
-          <label class="modal-desc" for="cu-max-steps-input">${tHtml("单次最大轮次（0 = 不限）")}</label>
-          <input id="cu-max-steps-input" class="modal-input" type="number" min="0" max="100" list="cu-max-steps-presets" value="${modal.cuMaxStepsDraft}" ${saving ? "disabled" : ""} />
-          <datalist id="cu-max-steps-presets">
-            <option value="0"></option>
-            <option value="20"></option>
-            <option value="40"></option>
-            <option value="80"></option>
-          </datalist>
-        </div>
-      </div>
-      <div class="setting-field">
-        <label class="modal-desc" for="cu-blocklist-input">${tHtml("安全黑名单（禁止在这些前台应用内执行键鼠操作，每行一个）")}</label>
-        <textarea id="cu-blocklist-input" class="modal-input" rows="3" ${saving ? "disabled" : ""}>${escapeHtml(modal.cuBlocklistDraft)}</textarea>
-      </div>
-      <div class="modal-hint">${tHtml("急停快捷键：Cmd/Ctrl+Shift+Esc（执行中可随时一键中止）")}</div>
-    `;
-
     const sModal = modal;
     const mcpTabHtml = liteMcpTabHtml(sModal, saving);
+    const computerTabHtml = litePcTabHtml(saving);
 
     const gwSt = modal.gwStatus;
     const gwCfg = state.settings.localGateway;
@@ -15685,10 +15612,10 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                 </div>
                 ${modal.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(modal.error))}</div>` : ""}
                 <div class="settings-content-footer">
-                  <span class="modal-hint">${activeTab === "mcp" ? tHtml("这一页改了马上生效，不用点保存") : tHtml("外观与主题即时生效；其余选项点「保存」应用")}</span>
+                  <span class="modal-hint">${activeTab === "mcp" || activeTab === "computer" ? tHtml("这一页改了马上生效，不用点保存") : tHtml("外观与主题即时生效；其余选项点「保存」应用")}</span>
                   <div style="display:flex;gap:8px;flex-shrink:0;">
                     <button id="modal-cancel-btn" class="btn" type="button" ${saving ? "disabled" : ""}>${tHtml("关闭")}</button>
-                    ${activeTab === "mcp" ? "" : `<button id="modal-confirm-btn" class="btn primary" type="button" ${saving ? "disabled" : ""}>${saving ? t("保存中...") : t("保存")}</button>`}
+                    ${activeTab === "mcp" || activeTab === "computer" ? "" : `<button id="modal-confirm-btn" class="btn primary" type="button" ${saving ? "disabled" : ""}>${saving ? t("保存中...") : t("保存")}</button>`}
                   </div>
                 </div>
               </div>
@@ -19257,25 +19184,151 @@ function renderDownloadToast(): string {
   `;
 }
 
-function formatDesktopControlLabel(p: DesktopControlProgressPayload): string {
-  const name = p.targetName || t("助手");
-  const action = p.action || t("执行中");
-  return p.maxSteps > 0
-    ? t("正在控制电脑（{0} · 第 {1}/{2} 步）：{3}", name, p.step, p.maxSteps, action)
-    : t("正在控制电脑（{0} · 第 {1} 步）：{2}", name, p.step, action);
-}
+// 控制电脑：右下角有个小窗，主界面开着时上面也显示一份，两边都能点
+let litePc: PcStatus | null = null;
+let litePcBusy = false;
+let litePcError = "";
 
-function renderDesktopControlFloatingBar(): string {
-  const p = desktopControlProgress;
-  if (!p || !p.active) return "";
-  const label = formatDesktopControlLabel(p);
+function litePcBarHtml(): string {
+  const v = litePc?.view;
+  if (!v?.active) return "";
   return `
-    <div id="desktop-control-bar" class="desktop-control-bar" role="status" aria-live="polite">
-      <span class="desktop-control-dot" aria-hidden="true"></span>
-      <span class="desktop-control-text" title="${escapeHtml(label)}">${escapeHtml(label)}</span>
-      <button id="desktop-control-stop-btn" class="desktop-control-stop-btn" type="button">${tHtml("停止控制 (Cmd/Ctrl+Shift+Esc)")}</button>
+    <div id="desktop-control-bar" class="desktop-control-bar">
+      <div class="pc-head">
+        <span class="desktop-control-dot" aria-hidden="true"></span>
+        <span class="desktop-control-text" role="status">${escapeHtml(`${v.member} ${v.ask ? t("在等你") : pcDoing(v)}`)}</span>
+        <button class="desktop-control-stop-btn" type="button" data-pc-answer="stop">${tHtml("停")}</button>
+      </div>
+      ${v.ask ? pcAskHtml(v.ask, v.member) : ""}
     </div>
   `;
+}
+
+function litePcShow(view: PcView): void {
+  if (!litePc) return;
+  litePc.view = view;
+  const existing = document.querySelector("#desktop-control-bar");
+  if (existing) existing.outerHTML = litePcBarHtml();
+  else if (view.active) rerenderPreservingScroll();
+}
+
+document.addEventListener("click", (ev) => {
+  const what = (ev.target as Element | null)?.closest?.<HTMLElement>("[data-pc-answer]")?.dataset.pcAnswer;
+  if (!what) return;
+  const id = what === "stop" ? null : (litePc?.view.ask?.id ?? "");
+  void invoke("answer_pc_control", { id, yes: what === "yes" }).catch(() => {});
+});
+
+const litePcKey = (m: { providerId: string; uuid: string } | null | undefined): string => (m ? `${m.providerId}:${m.uuid}` : "");
+
+function litePcMember(providerId: string, uuid: string): boolean {
+  return Boolean(litePc?.available && litePc.enabled && litePcKey(litePc.member) === `${providerId}:${uuid}`);
+}
+
+async function litePcSave(change: Partial<Pick<PcStatus, "enabled" | "member" | "askEveryStep">>): Promise<void> {
+  if (!litePc || litePcBusy) return;
+  litePcBusy = true;
+  litePcError = "";
+  rerenderPreservingScroll();
+  try {
+    const { enabled, member, askEveryStep } = { ...litePc, ...change };
+    litePc = await invoke<PcStatus>("update_pc_control", { settings: { enabled, member, askEveryStep } });
+  } catch (err) {
+    litePcError = String(err);
+    litePc = await invoke<PcStatus>("get_pc_control").catch(() => litePc);
+  } finally {
+    litePcBusy = false;
+    rerenderPreservingScroll();
+  }
+}
+
+// 设置里「控制电脑」这一页。改一下就生效，不用点保存
+function litePcTabHtml(saving: boolean): string {
+  const pc = litePc;
+  if (!pc) return "";
+  const off = saving || litePcBusy ? "disabled" : "";
+  const now = litePcKey(pc.member);
+  const known = pc.choices.some((c) => litePcKey(c) === now);
+  if (!pc.choices.length) {
+    return `<div class="modal-hint">${tHtml("要先登录一个 Muse。登录好再来这里打开。")}</div>`;
+  }
+  return `
+    <label class="setting-row" for="lite-pc-member">
+      <span class="setting-label">${tHtml("让谁动电脑")}</span>
+      <select id="lite-pc-member" class="modal-input setting-select" ${off}>
+        ${known ? "" : `<option value="" selected>${tHtml("选一个")}</option>`}
+        ${pc.choices.map((c) => `<option value="${escapeHtml(litePcKey(c))}" ${litePcKey(c) === now ? "selected" : ""}>${escapeHtml(c.name)}</option>`).join("")}
+      </select>
+    </label>
+    <label class="setting-row" for="lite-pc-on">
+      <span class="setting-label">${tHtml("让它操作这台电脑")}</span>
+      <input id="lite-pc-on" class="setting-checkbox" type="checkbox" ${pc.enabled ? "checked" : ""} ${off || (known ? "" : "disabled")} />
+    </label>
+    <div class="modal-hint">${tHtml("只有你在它的私聊里打字，它才能动。群里的话、Codex 和 Claude 发来的话、手机上发的话都不行。它会看到你的屏幕截图，每走一步耗一次它的额度。")}</div>
+    ${litePcError ? `<div class="mcp-test-err" role="alert">${escapeHtml(tBackend(litePcError))}</div>` : ""}
+    ${pc.enabled ? `
+      <label class="setting-row" for="lite-pc-every">
+        <span class="setting-label">${tHtml("每一步都先问我")}</span>
+        <input id="lite-pc-every" class="setting-checkbox" type="checkbox" ${pc.askEveryStep ? "checked" : ""} ${off} />
+      </label>
+      <div class="modal-hint">${tHtml("不勾的话，打开东西、发送、删除、保存、读写文件、认不出的按钮，还是会一个一个先问你。付钱、填密码、命令行它一律碰不了。")}</div>
+      <div class="setting-row lite-mcp-row"><div class="setting-label">${tHtml("怎么停")}<div class="lite-mcp-note">${
+        pc.stopKeyOk ? tHtml("点右下角小窗上的「停」，或者按 {0}", escapeHtml(pc.stopKey)) : tHtml("点右下角小窗上的「停」。{0} 被别的软件占了，用不了", escapeHtml(pc.stopKey))
+      }</div></div></div>
+      <div class="setting-row lite-mcp-row"><div class="setting-label">${tHtml("试一句")}<div class="lite-mcp-note">${tHtml("跟它说「打开记事本，写一句你好」")}</div></div><button class="btn mini-test-btn" id="lite-pc-go" type="button" ${off}>${tHtml("去它的私聊")}</button></div>
+    ` : ""}
+  `;
+}
+
+async function litePcLoad(): Promise<void> {
+  if (isMobilePlatform(snapshot?.platform)) return;
+  const next = await invoke<PcStatus>("get_pc_control").catch(() => null);
+  if (!next || JSON.stringify(next) === JSON.stringify(litePc)) return;
+  litePc = next;
+  rerenderPreservingScroll();
+}
+
+async function litePcOpenChat(): Promise<void> {
+  const m = litePc?.member;
+  if (!m) return;
+  await setModal({ kind: "none" });
+  const acc = snapshot?.accounts.find((a) => a.providerId === m.providerId && a.uuid === m.uuid);
+  if (acc) return openLiteMember(acc);
+  viewMode = "provider";
+  await callCommand("switch_account", { providerId: m.providerId, uuid: m.uuid }, null);
+}
+
+function wireLitePcTab(): void {
+  const pick = document.querySelector<HTMLSelectElement>("#lite-pc-member");
+  if (!pick) return;
+  pick.addEventListener("change", () => {
+    const one = litePc?.choices.find((c) => litePcKey(c) === pick.value);
+    if (one) void litePcSave({ member: { providerId: one.providerId, uuid: one.uuid } });
+  });
+  document.querySelector<HTMLInputElement>("#lite-pc-on")?.addEventListener("change", (ev) => {
+    void litePcSave({ enabled: (ev.currentTarget as HTMLInputElement).checked });
+  });
+  document.querySelector<HTMLInputElement>("#lite-pc-every")?.addEventListener("change", (ev) => {
+    void litePcSave({ askEveryStep: (ev.currentTarget as HTMLInputElement).checked });
+  });
+  document.querySelector("#lite-pc-go")?.addEventListener("click", () => void litePcOpenChat());
+}
+
+// 它的私聊里，输入框上面写一行，免得忘了开着
+function litePcStripHtml(providerId: string, uuid: string): string {
+  if (!litePcMember(providerId, uuid)) return "";
+  return `<div class="lite-pc-strip"><span>${tHtml("它能操作这台电脑，直接说要做什么")}</span><button class="mini-link-btn" type="button" data-lite-pc-off>${tHtml("关掉")}</button></div>`;
+}
+
+document.addEventListener("click", (ev) => {
+  if ((ev.target as Element | null)?.closest?.("[data-lite-pc-off]")) void litePcSave({ enabled: false });
+});
+
+// 代码块是给一桌看的，人看这一句就行
+function litePcStrip(text: string): string {
+  if (!text.includes("```yizhuo-pc")) return text;
+  const rest = text.replace(/```yizhuo-pc[^\n]*(?:\n[\s\S]*?(?:\n[ \t]*```(?=\s|$)|$)|$)/, "").trim();
+  return rest || t("要在电脑上做一步");
 }
 
 function usesNativeDirectStage(acc: AccountRecord | undefined): boolean {
@@ -19406,7 +19459,7 @@ let cueRoleSessionDraft = "";
 let cueRolePromptDraft = "";
 
 function stripNoteActionBlocksForDisplay(text: string): string {
-  return text
+  return litePcStrip(text)
     .replace(/```\s*(?:note_action|note-action|noteaction)\b[^\n]*\r?\n[\s\S]*?```/gi, "")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
@@ -19978,6 +20031,7 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
       ${renderLiteFreshBtn("up")}
       <div class="group-messages" data-chat-scroll-key="direct:${escapeHtml(cfg.providerId)}:${escapeHtml(cfg.uuid)}">${renderHistory(page)}${msgsHtml}</div>
       ${renderLiteFreshBtn("down")}
+      ${litePcStripHtml(cfg.providerId, cfg.uuid)}
       <div class="group-composer cue-direct-composer">
         <input id="direct-file-input" type="file" multiple hidden />
         <div id="direct-slash-menu" class="group-mention-menu slash-menu" hidden></div>
@@ -21333,8 +21387,7 @@ function renderPlainTextSegmentWithMuseOptions(segment: string, memberAliases: s
 }
 
 function renderMessageTextWithMentions(content: string, memberAliases: string[]): string {
-  const normalized = content
-    .replace(/\r\n/g, "\n")
+  const normalized = litePcStrip(content.replace(/\r\n/g, "\n"))
     .replace(/\[\[hatch_widget:[A-Za-z0-9._:-]*\]?\]?/g, "");
   if (!normalized.includes("[[muse_options]]")) {
     const html = renderMarkdownWithFences(normalized, memberAliases);
@@ -22747,7 +22800,7 @@ function render(): void {
               : ""
           }
         </div>
-        ${renderDesktopControlFloatingBar()}
+        ${litePcBarHtml()}
         ${renderDesktopNoticeToast(snapshot)}
         ${renderDownloadToast()}
         ${renderLiteRowMenu(snapshot)}
@@ -26898,6 +26951,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       document.querySelector<HTMLElement>(`.settings-tabs [data-settings-tab="${resolvedTab}"]`)?.scrollIntoView({ block: "nearest", inline: "center" });
     });
     if (!isMobile) {
+      void litePcLoad();
       invoke<BrowserBridgeStatus>("get_browser_bridge_status")
         .then((st) => {
           if (modal === openingModal && modal.kind === "settings") {
@@ -32442,11 +32496,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     void invoke("open_desktop_permission_settings", { kind: "accessibility" }).catch(() => {});
   });
 
-  document.querySelector("#desktop-control-stop-btn")?.addEventListener("click", () => {
-    void invoke("stop_desktop_control").catch(() => {});
-  });
 
   wireLiteMcpTab(rerenderPreservingScroll);
+  wireLitePcTab();
 
   document.querySelectorAll<HTMLButtonElement>("[data-mcp-preset]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -35289,27 +35341,9 @@ async function bootstrap(): Promise<void> {
       "listen:ai-reply-notify"
     ),
     withBootTimeout(
-      listen<DesktopControlProgressPayload>("desktop-control-progress", (event) => {
-    const evt = event.payload;
-    desktopControlProgress = evt.active ? evt : null;
-    const existing = document.querySelector<HTMLElement>("#desktop-control-bar");
-    if (evt.active) {
-      if (existing) {
-        const textEl = existing.querySelector<HTMLElement>(".desktop-control-text");
-        if (textEl) {
-          const label = formatDesktopControlLabel(evt);
-          textEl.textContent = label;
-          textEl.title = label;
-        }
-      } else {
-        rerenderPreservingScroll();
-      }
-    } else if (existing) {
-      existing.remove();
-    }
-      }),
+      listen<PcView>("pc-control", (event) => litePcShow(event.payload)),
       3000,
-      "listen:desktop-control-progress"
+      "listen:pc-control"
     ),
     withBootTimeout(
       listen<UpdateProgressEvent>("update-progress", (event) => {

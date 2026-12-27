@@ -1066,6 +1066,9 @@ impl SessionManager {
     app: &AppHandle,
     mut next: crate::storage::ComputerUseSettings,
   ) -> Result<ManagerSnapshot, String> {
+    // 一桌：这套一开就让所有成员都能动电脑，不让开。控制电脑看 pc_task
+    next.enabled = false;
+    next.allow_remote_control = false;
     next.max_steps = next.max_steps.clamp(0, 100);
     next.app_blocklist = next
       .app_blocklist

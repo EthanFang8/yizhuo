@@ -1285,6 +1285,9 @@ impl SessionManager {
             cu.local_brain_agent_keys =
               crate::storage::normalize_local_brain_agent_keys(&cu.local_brain_agent_keys);
             cu.max_steps = cu.max_steps.clamp(1, 30);
+            // 一桌：这套不让开，备份里开着的也不算
+            cu.enabled = false;
+            cu.allow_remote_control = false;
             locked.store.settings.computer_use = cu;
             restored_app_config = true;
           }

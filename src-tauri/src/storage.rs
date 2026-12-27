@@ -670,6 +670,23 @@ pub struct McpServerConfig {
   pub bearer_token: String,
 }
 
+/// 一桌：让一个成员操作这台电脑。只存在这台电脑上，不进备份、不同步
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PcControlSettings {
+  #[serde(default)]
+  pub enabled: bool,
+  /// 只有这一个能动电脑
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub member: Option<AccountKey>,
+  /// 点一下、打几个字也都先问
+  #[serde(default)]
+  pub ask_every_step: bool,
+  /// 打开之前它的私聊是网页版，关掉时换回去
+  #[serde(default)]
+  pub was_web: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalMcpServerConfig {
@@ -850,6 +867,8 @@ pub struct AppSettings {
   #[serde(default)]
   pub local_mcp: LocalMcpServerConfig,
   #[serde(default)]
+  pub pc_control: PcControlSettings,
+  #[serde(default)]
   pub local_gateway: LocalGatewayConfig,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub provider_order: Vec<String>,
@@ -896,6 +915,7 @@ impl Default for AppSettings {
       im_channels: Vec::new(),
       mcp_servers: Vec::new(),
       local_mcp: LocalMcpServerConfig::default(),
+      pc_control: PcControlSettings::default(),
       local_gateway: LocalGatewayConfig::default(),
       provider_order: Vec::new(),
       translation_engine: default_translation_engine(),
@@ -2853,6 +2873,9 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
           .filter(|s| !s.is_empty())
           .collect();
         settings.computer_use = parsed_cu;
+        // 一桌：原来那套一开就让所有成员都能动电脑，不用它。控制电脑看 pc_control
+        settings.computer_use.enabled = false;
+        settings.computer_use.allow_remote_control = false;
         settings.computer_use.local_brain_agent_id = settings
           .computer_use
           .local_brain_agent_id
@@ -2894,6 +2917,9 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
         parsed_lm.token = parsed_lm.token.trim().to_string();
         settings.local_mcp = parsed_lm;
       }
+    }
+    if let Some(pc) = settings_obj.get("pcControl") {
+      settings.pc_control = serde_json::from_value(pc.clone()).unwrap_or_default();
     }
     if let Some(gw_val) = settings_obj
       .get("localGateway")
