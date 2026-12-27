@@ -9,7 +9,7 @@
 use super::chat_wire::*;
 use super::*;
 use super::chat_pair::PairView;
-use super::chat_quota::{drop_worn_out, has_quota, quota_to_say, take_quota};
+use super::chat_quota::{drop_worn_out, has_number, has_quota, quota_to_say, take_quota};
 use crate::chat_link::{ChatLink, Door, LinkError, PullResult, PulledItem, PushItem, PushResult, RelayClient, MAX_FILE_BYTES};
 use crate::lan_link::LanHost;
 use crate::lan_room::Room;
@@ -529,7 +529,7 @@ fn fill_quotas(store: &mut AccountsStoreFile, book: &Book, alias: &HashMap<Accou
   let mut filled = false;
   for acc in &mut store.accounts {
     filled |= drop_worn_out(acc);
-    if has_quota(acc) || acc.auth_state != AuthState::Authenticated {
+    if has_number(acc) || acc.auth_state != AuthState::Authenticated {
       continue;
     }
     let key = AccountKey { provider_id: acc.provider_id.clone(), uuid: acc.uuid.clone() };
@@ -1370,6 +1370,7 @@ impl SessionManager {
           "provider": a.provider_id.as_str(), "stored": stored, "fetched": said.get(&key),
           "sent": sent, "onOtherDevices": known_by,
           "quota": match (has_quota(a), a.quota_borrowed) { (false, _) => "nothing", (_, true) => "from another device", _ => "asked here" },
+          "quotaHasNumber": has_number(a),
           "quotaMinutesOld": (a.quota_at_ms > 0).then(|| now_ms().saturating_sub(a.quota_at_ms) / 60_000),
           "quotaSent": book.entries.contains_key(&quota_name(&book.config.dev, &key)),
         })
@@ -2416,6 +2417,50 @@ mod tests {
     let mut locked = mgr.inner.lock().await;
     locked.store.accounts.iter_mut().for_each(|a| a.auth_state = state);
     locked.persist().unwrap();
+  }
+
+  /// 手机自己问到的只有一句「额度充足」，没有数字：右边是空的，不能挡住电脑传来的
+  #[tokio::test]
+  async fn an_answer_without_a_number_does_not_block_the_computers() {
+    let relay = Relay::start().await;
+    let now = now_ms();
+    let pc = device(&[(1, "小缪", None), (2, "阿二", None)]).await;
+    let phone = device(&[(1, "小缪", None), (2, "阿二", None)]).await;
+    sign_in(&pc, AuthState::Authenticated).await;
+    sign_in(&phone, AuthState::Authenticated).await;
+    let vague = async |n: u32| {
+      let mut locked = phone.inner.lock().await;
+      let acc = account_of(&mut locked.store, &key(n)).unwrap();
+      acc.quota_detail = Some(QuotaDetail { plan_label: "基础额度".to_string(), plan_value: "额度充足".to_string(), ..Default::default() });
+      (acc.quota_text, acc.quota_at_ms, acc.quota_borrowed) = (Some("额度充足".to_string()), now_ms(), false);
+      locked.persist().unwrap();
+    };
+    vague(1).await;
+    ask(&pc, 1, 36, now - 60_000).await;
+    // 基础用完、额外还有，跟他电脑上那几个一样
+    {
+      let mut locked = pc.inner.lock().await;
+      let acc = account_of(&mut locked.store, &key(2)).unwrap();
+      acc.quota_detail = Some(QuotaDetail {
+        extra_label: Some("额外的使用额度".to_string()),
+        extra_value: Some("已使用 23%".to_string()),
+        extra_subtext: Some("从不过期".to_string()),
+        extra_used_percent: Some(23),
+        ..used(100)
+      });
+      acc.quota_at_ms = 0;
+      locked.persist().unwrap();
+    }
+    link(&relay, &pc, &phone).await;
+    settle(&pc, &phone).await;
+    assert_eq!(quota(&phone, 1).await, Some((36, true)));
+    assert_eq!(quota(&phone, 2).await, Some((100, true)));
+    // 手机开机又问了一次，还是没数字：把听来的补回去，不用等电脑再说
+    vague(1).await;
+    settle(&phone, &pc).await;
+    assert_eq!(quota(&phone, 1).await, Some((36, true)));
+    settle(&phone, &pc).await;
+    assert!(waiting(&pc).await.is_empty() && waiting(&phone).await.is_empty());
   }
 
   /// 12-26 真 iPhone 上 14 个 Muse 都没有额度：iPhone 自己问不到，扫码也没带

@@ -746,15 +746,26 @@ impl SessionManager {
     if cookie_header.trim().is_empty()
       && !(key.provider_id.is_dot() && crate::protocol_dot::has_oauth_credentials(&profile_dir))
     {
+      crate::observability::log_event("WARN", "quota", &format!("{}：没读到登录，没去问额度", key.provider_id.as_str()));
       return false;
     }
 
     let (qt, qp, qd) = if key.provider_id.is_muse() {
       match crate::protocol_muse::fetch_account_status(proxy_url.as_ref(), &cookie_header).await {
         crate::protocol_client::ProtocolOutcome::Ok(st) => {
+          if st.quota_detail.is_none() {
+            crate::observability::log_event("WARN", "quota", "Muse 回了，但里面没有额度");
+          }
           (st.quota_text, st.quota_percent, st.quota_detail)
         }
-        _ => return false,
+        crate::protocol_client::ProtocolOutcome::NeedsAuth(_) => {
+          crate::observability::log_event("WARN", "quota", "问 Muse 额度：说没登录");
+          return false;
+        }
+        _ => {
+          crate::observability::log_event("WARN", "quota", "问 Muse 额度：没问成");
+          return false;
+        }
       }
     } else if key.provider_id.is_hark() {
       match crate::protocol_hark::fetch_account_status(proxy_url.as_ref(), &cookie_header).await {

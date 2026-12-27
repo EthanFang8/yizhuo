@@ -1,6 +1,6 @@
 //! 一桌：额度跟着号到手机上。
 //!
-//! iPhone 上问不到额度（官网没有给人用的接口，电脑是在网页里问的），所以由电脑说给别的设备听。
+//! 手机上没点开过的号常常问不到额度（官网没有给人用的接口，要在网页里问），所以由电脑说给别的设备听。
 //! 只有电脑说；听来的不再往外传，也不盖掉这台自己刚问到的。不为这个多问官网一次。
 
 use super::*;
@@ -18,6 +18,12 @@ pub(super) fn has_quota(acc: &AccountRecord) -> bool {
 /// 网页还没问完时先写的占位字不算
 pub(super) fn says_something(text: &str) -> bool {
   !matches!(text.trim(), "" | "额度充足" | "正在同步额度…")
+}
+
+/// 有没有画得出来的数字。Muse 有时只回一句「额度充足」，那样右边是空的
+pub(super) fn has_number(acc: &AccountRecord) -> bool {
+  acc.quota_percent.is_some()
+    || acc.quota_detail.as_ref().is_some_and(|d| d.plan_used_percent.is_some() || d.extra_used_percent.is_some())
 }
 
 /// 这台自己问到的
@@ -68,11 +74,11 @@ pub(super) fn quota_to_say(acc: &AccountRecord, dev: &str, able: &[&str], before
   Some((wire, format!("{mark}|{}|{}", acc.quota_at_ms, able.join(","))))
 }
 
-/// 听来的额度放到号上。这台自己一小时内问到过的不动
+/// 听来的额度放到号上。这台自己一小时内问到过数字的不动
 pub(super) fn take_quota(acc: &mut AccountRecord, said: &WireQuota) -> bool {
   let at = said.at.min(now_ms());
   let newer = if acc.quota_borrowed { at > acc.quota_at_ms } else { at > acc.quota_at_ms.saturating_add(HOUR_MS) };
-  if acc.auth_state != AuthState::Authenticated || (has_quota(acc) && !newer) {
+  if acc.auth_state != AuthState::Authenticated {
     return false;
   }
   let mut next = acc.clone();
@@ -81,7 +87,9 @@ pub(super) fn take_quota(acc: &mut AccountRecord, said: &WireQuota) -> bool {
   next.quota_detail = said.detail.clone();
   next.quota_at_ms = at;
   next.quota_borrowed = true;
-  if !has_quota(&next) || worn_out(&next) {
+  // 自己手里只有一句没数字的，挡不住带数字的
+  let better = !has_number(acc) && has_number(&next);
+  if !has_quota(&next) || worn_out(&next) || (has_quota(acc) && !newer && !better) {
     return false;
   }
   *acc = next;
