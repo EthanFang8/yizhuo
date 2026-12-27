@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-local-mcp-how-to"
+description = "Enables the local_mcp_how_to command without any pre-configured scope."
+commands.allow = ["local_mcp_how_to"]
+
+[[permission]]
+identifier = "deny-local-mcp-how-to"
+description = "Denies the local_mcp_how_to command without any pre-configured scope."
+commands.deny = ["local_mcp_how_to"]

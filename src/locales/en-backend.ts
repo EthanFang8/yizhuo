@@ -1,5 +1,15 @@
 // 软件后端发来的提示的英文。{0}、{1} 是名字、编号或原因，按顺序对应。
 export const backendEnglish: Readonly<Record<string, string>> = {
+  // 接 Codex、Claude
+  "这台电脑上没找到 {0}，先装好、打开过一次再来接": "{0} wasn't found on this computer. Install it, open it once, then connect",
+  "Codex 自己的设置文件读不懂，没有动它。先打开 Codex 看看有没有报错，再来接": "Codex's own settings file couldn't be read, so it was left alone. Open Codex, check for errors, then try again",
+  "找到了 Claude Code 的设置，但没找到它的程序。用下面「更多」里的「复制接法」，贴给 Claude Code 让它自己接": "Claude Code's settings are here but the program wasn't found. Use Copy under More and paste it into Claude Code",
+  "Claude Code 没让断开，过一会儿再点一次": "Claude Code didn't disconnect. Try again in a moment",
+  "Claude Code 没接上，多半是版本太旧。更新 Claude Code 后再点一次「接上」": "Claude Code didn't connect, most likely because it's out of date. Update it and press Connect again",
+  "没开起来，多半是别的软件占了位置。把开关关掉再开一次，会自动换一个": "Couldn't start, most likely because another app is using the port. Turn the switch off and on to pick another",
+  "先把上面的开关打开": "Turn on the switch above first",
+  "这个文件夹打不开，换一个": "That folder can't be opened. Choose another",
+  "这个文件夹太大了，里面有你的登录和私人文件。另选一个只放要发的东西的文件夹": "That folder covers your sign-ins and private files. Choose one that only holds what you want to send",
   // 断线和分段接力
   "Muse 说连得太频繁了（HTTP 429），过一两分钟再试": "Muse says it's getting too many connections (HTTP 429). Try again in a minute or two",
   "Muse 说太频繁，要等 {0} 分钟。到时候再点重试": "Muse asks to wait {0} minutes. Press Retry after that",
@@ -342,4 +352,6 @@ export const backendEnglish: Readonly<Record<string, string>> = {
   "连不上电脑。看看手机和电脑是不是同一个 WiFi、二维码有没有过期；再到 iPhone 的「设置」里找到一桌，打开「本地网络」": "Can't reach the computer. Check that both are on the same Wi-Fi and the QR code hasn't expired, then find Yizhuo in iPhone Settings and turn on “Local Network”",
   "电脑给的内容读不懂，请把两边都更新到最新版": "Couldn't read what the computer sent. Update Yizhuo on both devices",
   "正在搬聊天和登录，等它完成再连别的设备": "Moving chats and sign-ins. Wait for it to finish before connecting another device",
+  "先选一个成员": "Choose a member first",
+  "控制电脑现在只有 Windows 上能用": "Computer control only works on Windows for now",
 };

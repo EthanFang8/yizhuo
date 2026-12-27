@@ -1,0 +1,21 @@
+:root { --bg: #ffffff; --line: #e6ebf2; --text: #111827; --sub: #64748b; --primary: #0064e0; --soft: #f2f5fa; --red: #ef4444; }
+:root[data-theme="dark"] { color-scheme: dark; --bg: #151b28; --line: #33415c; --text: #f1f5f9; --sub: #94a3b8; --primary: #3b82f6; --soft: #1b2334; --red: #f87171; }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); overflow: hidden; }
+body { color: var(--text); font: 13.5px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif; user-select: none; -webkit-user-select: none; cursor: default; }
+#bar { padding: 12px 14px; border: 1px solid var(--line); }
+.pc-head { display: flex; align-items: center; gap: 10px; }
+.pc-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: #10b981; animation: pc-pulse 1.4s ease-in-out infinite; }
+.pc-dot.wait { background: #f59e0b; }
+@keyframes pc-pulse { 50% { opacity: 0.35; } }
+.pc-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pc-key { margin: 4px 0 0 19px; font-size: 12px; color: var(--sub); }
+.pc-btn { flex: none; border: 0; border-radius: 9px; padding: 7px 16px; font: inherit; font-weight: 600; color: var(--text); background: var(--soft); cursor: pointer; }
+.pc-btn.primary { color: #fff; background: var(--primary); }
+.pc-btn.stop { padding: 5px 14px; color: #fff; background: var(--red); }
+.pc-ask { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.pc-ask-title { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; max-height: 132px; overflow-y: auto; }
+.pc-ask-note { margin-top: 3px; font-size: 12.5px; color: var(--sub); overflow-wrap: anywhere; }
+.pc-ask-text { margin: 8px 0 0; padding: 8px 10px; max-height: 120px; overflow: auto; border-radius: 8px; background: var(--soft); font: inherit; font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pc-ask-pic { display: block; width: 100%; margin-top: 8px; border-radius: 8px; border: 1px solid var(--line); }
+.pc-ask-btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }

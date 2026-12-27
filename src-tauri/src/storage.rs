@@ -533,8 +533,9 @@ pub struct RemoteHostPresence {
   pub last_seen_ms: u64,
 }
 
+/// 跟同类软件错开，装在一起也不抢
 pub fn default_local_mcp_port() -> u16 {
-  19732
+  19742
 }
 
 pub fn default_local_gateway_port() -> u16 {
@@ -669,6 +670,23 @@ pub struct McpServerConfig {
   pub bearer_token: String,
 }
 
+/// 一桌：让一个成员操作这台电脑。只存在这台电脑上，不进备份、不同步
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PcControlSettings {
+  #[serde(default)]
+  pub enabled: bool,
+  /// 只有这一个能动电脑
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub member: Option<AccountKey>,
+  /// 点一下、打几个字也都先问
+  #[serde(default)]
+  pub ask_every_step: bool,
+  /// 打开之前它的私聊是网页版，关掉时换回去
+  #[serde(default)]
+  pub was_web: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalMcpServerConfig {
@@ -678,6 +696,9 @@ pub struct LocalMcpServerConfig {
   pub port: u16,
   #[serde(default)]
   pub token: String,
+  /// 外面的程序只能发这个文件夹里的文件，空着就一个都不能发
+  #[serde(default)]
+  pub files_dir: String,
 }
 
 impl Default for LocalMcpServerConfig {
@@ -686,6 +707,7 @@ impl Default for LocalMcpServerConfig {
       enabled: false,
       port: default_local_mcp_port(),
       token: String::new(),
+      files_dir: String::new(),
     }
   }
 }
@@ -701,6 +723,19 @@ pub struct LocalMcpStatus {
   pub endpoint: String,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub last_error: Option<String>,
+  pub files_dir: String,
+  pub clients: Vec<LocalMcpClient>,
+}
+
+/// Codex 或 Claude Code 接上了没有
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalMcpClient {
+  pub id: String,
+  pub found: bool,
+  pub connected: bool,
+  /// 它上一次真的连过来是什么时候，零就是还没来过
+  pub last_seen_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -832,6 +867,8 @@ pub struct AppSettings {
   #[serde(default)]
   pub local_mcp: LocalMcpServerConfig,
   #[serde(default)]
+  pub pc_control: PcControlSettings,
+  #[serde(default)]
   pub local_gateway: LocalGatewayConfig,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub provider_order: Vec<String>,
@@ -878,6 +915,7 @@ impl Default for AppSettings {
       im_channels: Vec::new(),
       mcp_servers: Vec::new(),
       local_mcp: LocalMcpServerConfig::default(),
+      pc_control: PcControlSettings::default(),
       local_gateway: LocalGatewayConfig::default(),
       provider_order: Vec::new(),
       translation_engine: default_translation_engine(),
@@ -2835,6 +2873,9 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
           .filter(|s| !s.is_empty())
           .collect();
         settings.computer_use = parsed_cu;
+        // 一桌：原来那套一开就让所有成员都能动电脑，不用它。控制电脑看 pc_control
+        settings.computer_use.enabled = false;
+        settings.computer_use.allow_remote_control = false;
         settings.computer_use.local_brain_agent_id = settings
           .computer_use
           .local_brain_agent_id
@@ -2870,12 +2911,15 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
       .or_else(|| settings_obj.get("local_mcp"))
     {
       if let Ok(mut parsed_lm) = serde_json::from_value::<LocalMcpServerConfig>(lm_val.clone()) {
-        if parsed_lm.port < 1024 {
+        if parsed_lm.port < 1024 || (parsed_lm.port == 19732 && !parsed_lm.enabled) {
           parsed_lm.port = default_local_mcp_port();
         }
         parsed_lm.token = parsed_lm.token.trim().to_string();
         settings.local_mcp = parsed_lm;
       }
+    }
+    if let Some(pc) = settings_obj.get("pcControl") {
+      settings.pc_control = serde_json::from_value(pc.clone()).unwrap_or_default();
     }
     if let Some(gw_val) = settings_obj
       .get("localGateway")

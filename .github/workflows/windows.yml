@@ -197,6 +197,22 @@ jobs:
           node relay/test.mjs
           if ($LASTEXITCODE) { exit 1 }
           node scripts/sync-e2e.mjs "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
+      # 装上官方的 Codex 和 Claude Code，接到一桌上各问一句；谁的服务器都由测试冒充，不耗额度
+      - name: Codex and Claude Code use the accounts
+        shell: pwsh
+        timeout-minutes: 12
+        env:
+          SHOT_DIR: shots
+        run: |
+          npm install -g @openai/codex @anthropic-ai/claude-code
+          node scripts/mcp-e2e.mjs "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
+      # 选一个成员动电脑：先问、不同意就不做、急停，真的打开记事本打字；成员由测试冒充
+      - name: One member operates the computer
+        shell: pwsh
+        timeout-minutes: 10
+        env:
+          SHOT_DIR: shots
+        run: node scripts/pc-e2e.mjs "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
       # 同一个安装包换成 99.0.0 的版本号当「新版」，在软件里点一次更新
       - name: Pack a pretend newer version
         shell: pwsh

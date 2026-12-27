@@ -6,6 +6,8 @@ const host = process.env.TAURI_DEV_HOST;
 
 export default defineConfig({
   clearScreen: false,
+  // 主界面，和控制电脑时的小窗
+  build: { rollupOptions: { input: ["index.html", "pcbar.html"] } },
   define: { __APP_VERSION__: JSON.stringify(appVersion) },
   server: {
     port: 1420,

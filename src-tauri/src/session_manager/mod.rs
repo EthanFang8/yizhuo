@@ -111,6 +111,10 @@ pub use group_relay::RelayAction;
 mod link_health;
 mod media_cache;
 mod notes_desktop_tools;
+#[cfg(desktop)]
+pub mod outside;
+#[cfg(desktop)]
+pub mod pc_task;
 mod quota_stand_in;
 mod round_summary;
 mod webview_lifecycle;
@@ -1194,7 +1198,7 @@ pub struct SessionManager {
   #[cfg(desktop)]
   browser_bridge: Arc<crate::browser_bridge::BrowserBridgeRuntime>,
   #[cfg(desktop)]
-  local_mcp: Arc<crate::mcp_bridge::LocalMcpServerRuntime>,
+  local_mcp: Arc<crate::local_mcp::LocalMcpServerRuntime>,
   #[cfg(desktop)]
   #[cfg_attr(not(has_local_extensions), allow(dead_code))]
   pub(crate) im_channels: Arc<crate::im_channel::ImChannelRuntime>,
@@ -1327,7 +1331,7 @@ impl SessionManager {
       crate::browser_bridge::BrowserBridgeRuntime::new(app_data_dir.clone(), initial_bridge_cfg);
     #[cfg(desktop)]
     let local_mcp =
-      crate::mcp_bridge::LocalMcpServerRuntime::new(loaded.store.settings.local_mcp.clone());
+      crate::local_mcp::LocalMcpServerRuntime::new(loaded.store.settings.local_mcp.clone());
     #[cfg(desktop)]
     let im_channels = crate::im_channel::ImChannelRuntime::new();
     let self_hosted_rt = crate::self_hosted_sync::SelfHostedRealtimeRuntime::new();
@@ -2458,25 +2462,7 @@ impl SessionManager {
 
   #[cfg(desktop)]
   pub(crate) fn register_desktop_stop_shortcut(app: &AppHandle) {
-    use tauri::Emitter;
-    use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
-
-    let gs = app.global_shortcut();
-    let _ = gs.on_shortcut("CommandOrControl+Shift+Escape", |app_cb, _hotkey, event| {
-      if event.state == ShortcutState::Pressed {
-        crate::desktop_tools::trigger_emergency_stop();
-        let _ = app_cb.emit(
-          "desktop-control-progress",
-          crate::desktop_tools::DesktopControlProgress {
-            active: false,
-            step: 0,
-            max_steps: 0,
-            action: "已触发急停".to_string(),
-            target_name: String::new(),
-          },
-        );
-      }
-    });
+    pc_task::register_stop_key(app);
   }
 
   #[cfg(desktop)]
@@ -3068,6 +3054,9 @@ impl SessionManager {
           let locked = self.inner.lock().await;
           locked.store.settings.local_mcp.clone()
         };
+        if self.inner.lock().await.store.settings.pc_control.enabled {
+          self.pc_stop_key(&app, true).await;
+        }
         if local_mcp_cfg.enabled {
           self
             .local_mcp

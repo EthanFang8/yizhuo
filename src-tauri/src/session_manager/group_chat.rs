@@ -911,41 +911,77 @@ impl SessionManager {
   }
 
   #[cfg(desktop)]
-  pub fn get_local_mcp_status(&self) -> crate::storage::LocalMcpStatus {
-    self.local_mcp.status()
+  pub async fn get_local_mcp_status(&self) -> crate::storage::LocalMcpStatus {
+    let rt = Arc::clone(&self.local_mcp);
+    tokio::task::spawn_blocking(move || rt.status()).await.unwrap_or_else(|_| self.local_mcp.status())
   }
 
+  /// 改一处就存好、照着重开服务。换了密钥或位置，已经接上的 Codex、Claude 跟着换
   #[cfg(desktop)]
   pub async fn update_local_mcp_server(
     self: &Arc<Self>,
     app: &AppHandle,
-    enabled: bool,
-    port: u16,
-    regenerate_token: bool,
-  ) -> Result<(ManagerSnapshot, crate::storage::LocalMcpStatus), String> {
-    if port < 1024 {
-      return Err("端口号须在 1024 ~ 65535 之间".to_string());
+    enabled: Option<bool>,
+    files_dir: Option<String>,
+    new_token: bool,
+  ) -> Result<crate::storage::LocalMcpStatus, String> {
+    let files_dir = files_dir.map(|dir| crate::local_mcp::check_folder(app, &dir)).transpose()?;
+    let before = self.get_local_mcp_status().await;
+    let old = self.inner.lock().await.store.settings.local_mcp.clone();
+    let mut cfg = old.clone();
+    cfg.enabled = enabled.unwrap_or(cfg.enabled);
+    if let Some(dir) = files_dir {
+      cfg.files_dir = dir;
     }
-    let (next_cfg, snap) = {
+    if new_token || cfg.token.is_empty() {
+      cfg.token = crate::local_mcp::new_token();
+    }
+    if cfg.enabled {
+      cfg.port = self.local_mcp.free_port(cfg.port).await;
+    }
+    let snap = {
       let mut locked = self.inner.lock().await;
-      let mut cfg = locked.store.settings.local_mcp.clone();
-      cfg.enabled = enabled;
-      cfg.port = port;
-      if regenerate_token || cfg.token.trim().is_empty() {
-        cfg.token = crate::browser_bridge::generate_bridge_token();
-      }
       locked.store.settings.local_mcp = cfg.clone();
-      locked.persist_metadata()?;
+      if let Err(e) = locked.persist_metadata() {
+        locked.store.settings.local_mcp = old;
+        return Err(e);
+      }
       self.mark_store_dirty();
-      let snap = Self::snapshot_from_locked(&locked);
-      (cfg, snap)
+      Self::snapshot_from_locked(&locked)
     };
     self.emit_snapshot(app, &snap);
-    self
-      .local_mcp
-      .sync_with_config(app.clone(), Arc::clone(self), next_cfg)
-      .await;
-    Ok((snap, self.local_mcp.status()))
+    let moved = old.port != cfg.port || old.token != cfg.token;
+    self.local_mcp.sync_with_config(app.clone(), Arc::clone(self), cfg).await;
+    if moved {
+      for client in before.clients.iter().filter(|c| c.connected) {
+        self.link_local_mcp_client(&client.id, true).await?;
+      }
+    }
+    Ok(self.get_local_mcp_status().await)
+  }
+
+  /// 接上（或断开）Codex、Claude Code
+  #[cfg(desktop)]
+  pub async fn link_local_mcp_client(&self, id: &str, on: bool) -> Result<crate::storage::LocalMcpStatus, String> {
+    let id = crate::mcp_clients::IDS.into_iter().find(|x| *x == id).ok_or("不认识这个程序")?;
+    let cfg = self.inner.lock().await.store.settings.local_mcp.clone();
+    if on && !cfg.enabled {
+      return Err("先把上面的开关打开".to_string());
+    }
+    tokio::task::spawn_blocking(move || {
+      let endpoint = crate::local_mcp::endpoint(cfg.port);
+      crate::mcp_clients::set(id, &crate::mcp_clients::Link { endpoint: &endpoint, token: &cfg.token }, on)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    Ok(self.get_local_mcp_status().await)
+  }
+
+  #[cfg(desktop)]
+  pub async fn local_mcp_how_to(&self) -> String {
+    let cfg = self.inner.lock().await.store.settings.local_mcp.clone();
+    let endpoint = crate::local_mcp::endpoint(cfg.port);
+    crate::mcp_clients::how_to(&crate::mcp_clients::Link { endpoint: &endpoint, token: &cfg.token })
   }
 
   #[cfg(desktop)]
@@ -1030,6 +1066,9 @@ impl SessionManager {
     app: &AppHandle,
     mut next: crate::storage::ComputerUseSettings,
   ) -> Result<ManagerSnapshot, String> {
+    // 一桌：这套一开就让所有成员都能动电脑，不让开。控制电脑看 pc_task
+    next.enabled = false;
+    next.allow_remote_control = false;
     next.max_steps = next.max_steps.clamp(0, 100);
     next.app_blocklist = next
       .app_blocklist

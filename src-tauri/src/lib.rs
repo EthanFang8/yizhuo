@@ -14,6 +14,14 @@ mod group_transport;
 mod im_channel;
 #[cfg(desktop)]
 mod mcp_bridge;
+#[cfg(desktop)]
+mod local_mcp;
+#[cfg(desktop)]
+mod pc_control;
+#[cfg(desktop)]
+mod pc_screen;
+#[cfg(desktop)]
+mod mcp_clients;
 mod lan_link;
 mod lan_room;
 mod muse_pace;
@@ -2103,30 +2111,24 @@ async fn get_browser_bridge_status(
   }
 }
 
+#[cfg(not(desktop))]
+const ERR_MCP_DESKTOP: &str = "这个只有电脑上能用";
+
+fn only_manager(webview: &tauri::Webview) -> Result<(), String> {
+  if webview.label() == "manager" { Ok(()) } else { Err("只有一桌的主界面可以改这个".to_string()) }
+}
+
 #[tauri::command]
-async fn get_local_mcp_status(
-  mgr: State<'_, Arc<SessionManager>>,
-  webview: tauri::Webview,
-) -> Result<LocalMcpStatus, String> {
-  if webview.label() != "manager" {
-    return Err("仅账号管理页可以查看本地 MCP 状态".to_string());
-  }
+async fn get_local_mcp_status(mgr: State<'_, Arc<SessionManager>>, webview: tauri::Webview) -> Result<LocalMcpStatus, String> {
+  only_manager(&webview)?;
   #[cfg(desktop)]
   {
-    Ok(mgr.get_local_mcp_status())
+    Ok(mgr.get_local_mcp_status().await)
   }
   #[cfg(not(desktop))]
   {
     let _ = mgr;
-    Ok(LocalMcpStatus {
-      supported: false,
-      enabled: false,
-      running: false,
-      port: storage::default_local_mcp_port(),
-      token: String::new(),
-      endpoint: String::new(),
-      last_error: None,
-    })
+    Err(ERR_MCP_DESKTOP.to_string())
   }
 }
 
@@ -2135,24 +2137,121 @@ async fn update_local_mcp_server(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
   webview: tauri::Webview,
-  enabled: bool,
-  port: u16,
-  regenerate_token: Option<bool>,
+  enabled: Option<bool>,
+  files_dir: Option<String>,
+  new_token: Option<bool>,
 ) -> Result<LocalMcpStatus, String> {
-  if webview.label() != "manager" {
-    return Err("仅账号管理页可以配置本地 MCP Server".to_string());
-  }
+  only_manager(&webview)?;
   #[cfg(desktop)]
   {
-    let (_snap, status) = mgr
-      .update_local_mcp_server(&app, enabled, port, regenerate_token.unwrap_or(false))
-      .await?;
-    Ok(status)
+    mgr.update_local_mcp_server(&app, enabled, files_dir, new_token.unwrap_or(false)).await
   }
   #[cfg(not(desktop))]
   {
-    let _ = (app, mgr, enabled, port, regenerate_token);
-    Err("本地 MCP Server 仅支持桌面端".to_string())
+    let _ = (app, mgr, enabled, files_dir, new_token);
+    Err(ERR_MCP_DESKTOP.to_string())
+  }
+}
+
+#[tauri::command]
+async fn link_local_mcp_client(
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  client: String,
+  on: bool,
+) -> Result<LocalMcpStatus, String> {
+  only_manager(&webview)?;
+  #[cfg(desktop)]
+  {
+    mgr.link_local_mcp_client(&client, on).await
+  }
+  #[cfg(not(desktop))]
+  {
+    let _ = (mgr, client, on);
+    Err(ERR_MCP_DESKTOP.to_string())
+  }
+}
+
+#[cfg(not(desktop))]
+#[derive(serde::Serialize)]
+struct PcStatus {}
+#[cfg(desktop)]
+use session_manager::pc_task::PcStatus;
+
+#[tauri::command]
+async fn get_pc_control(mgr: State<'_, Arc<SessionManager>>, webview: tauri::Webview) -> Result<PcStatus, String> {
+  if webview.label() != "pcbar" {
+    only_manager(&webview)?;
+  }
+  #[cfg(desktop)]
+  {
+    Ok(mgr.pc_status().await)
+  }
+  #[cfg(not(desktop))]
+  {
+    let _ = mgr;
+    Err(ERR_MCP_DESKTOP.to_string())
+  }
+}
+
+#[tauri::command]
+async fn update_pc_control(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  settings: storage::PcControlSettings,
+) -> Result<PcStatus, String> {
+  only_manager(&webview)?;
+  #[cfg(desktop)]
+  {
+    mgr.pc_update(&app, settings).await
+  }
+  #[cfg(not(desktop))]
+  {
+    let _ = (app, mgr, settings);
+    Err(ERR_MCP_DESKTOP.to_string())
+  }
+}
+
+/// 小窗和主界面上的「允许」「不允许」「停」。`id` 空着就是停
+#[tauri::command]
+async fn answer_pc_control(webview: tauri::Webview, id: Option<String>, yes: bool) -> Result<(), String> {
+  if webview.label() != "pcbar" {
+    only_manager(&webview)?;
+  }
+  #[cfg(desktop)]
+  match id {
+    Some(id) => session_manager::pc_task::answer(&id, yes),
+    None => session_manager::pc_task::stop_now(),
+  }
+  #[cfg(not(desktop))]
+  let _ = (id, yes);
+  Ok(())
+}
+
+#[tauri::command]
+async fn fit_pc_bar(app: AppHandle, webview: tauri::Webview, height: f64) -> Result<(), String> {
+  if webview.label() != "pcbar" {
+    return Err("只有小窗自己能改大小".to_string());
+  }
+  #[cfg(desktop)]
+  session_manager::pc_task::fit_bar(&app, height);
+  #[cfg(not(desktop))]
+  let _ = (app, height);
+  Ok(())
+}
+
+#[tauri::command]
+async fn local_mcp_how_to(mgr: State<'_, Arc<SessionManager>>, webview: tauri::Webview) -> Result<String, String> {
+  only_manager(&webview)?;
+  #[cfg(desktop)]
+  {
+    Ok(mgr.local_mcp_how_to().await)
+  }
+  #[cfg(not(desktop))]
+  {
+    let _ = mgr;
+    Err(ERR_MCP_DESKTOP.to_string())
   }
 }
 
@@ -4727,6 +4826,12 @@ pub fn run() {
       resolve_desktop_approval,
       get_local_mcp_status,
       update_local_mcp_server,
+      link_local_mcp_client,
+      local_mcp_how_to,
+      get_pc_control,
+      update_pc_control,
+      answer_pc_control,
+      fit_pc_bar,
       upsert_mcp_server,
       delete_mcp_server,
       test_mcp_server,

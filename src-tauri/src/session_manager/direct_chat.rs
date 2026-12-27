@@ -1674,6 +1674,8 @@ impl SessionManager {
         && status == GroupReplyStatus::Done
         && msg.role == "assistant"
         && has_content
+        // 动电脑的中间步骤不提醒，做完那句才提醒
+        && !msg.content.contains("```yizhuo-pc")
       {
         let preview = Self::format_notification_preview(
           &msg.content, !msg.media.is_empty(), self.ui_english.load(Ordering::Relaxed),
@@ -1806,6 +1808,22 @@ impl SessionManager {
     raw_content: &str,
     attachments: Option<Vec<crate::protocol_client::DirectUploadAttachment>>,
   ) -> Result<ManagerSnapshot, String> {
+    self
+      .send_direct_message_from(app, raw_provider, raw_uuid, raw_content, attachments, None)
+      .await
+      .map(|(snap, _)| snap)
+  }
+
+  /// `from` 是谁替用户发的（Codex、Claude Code），空着就是用户自己。一起给回那条回答的 id
+  pub async fn send_direct_message_from(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    raw_provider: &str,
+    raw_uuid: &str,
+    raw_content: &str,
+    attachments: Option<Vec<crate::protocol_client::DirectUploadAttachment>>,
+    from: Option<&str>,
+  ) -> Result<(ManagerSnapshot, String), String> {
     let provider_id = ProviderId::parse(raw_provider).ok_or_else(|| "无效的服务标识".to_string())?;
     if !provider_id.is_cue()
       && !provider_id.is_hark()
@@ -1854,6 +1872,8 @@ impl SessionManager {
         crate::extensions::verify_remote_control_sync_access(app, &sync_url).await?;
       }
     }
+    #[cfg(desktop)]
+    let pc_member: Option<String>;
     let (remote_target_device_id, proxy_url, timezone, external_agent, brain_targets, bound_thread_url, last_remote_event_id, context_prompt, user_msg_id, assistant_msg_id, snap) = {
       let mut locked = self.inner.lock().await;
       let (alias, proxy_url, timezone, external_agent, brain_targets, active_cue_agent, remote_target_dev) = if provider_id.is_external() {
@@ -1951,7 +1971,7 @@ impl SessionManager {
         id: user_msg_id.clone(),
         role: "user".to_string(),
         sender: None,
-        sender_name: "我".to_string(),
+        sender_name: from.unwrap_or("我").to_string(),
         content: content.clone(),
         created_at_ms: now,
         status: GroupReplyStatus::Done,
@@ -2038,6 +2058,12 @@ impl SessionManager {
           }
         }
       }
+      #[cfg(desktop)]
+      {
+        // 不管这句要不要动电脑，又有新的话了，上一件就停
+        pc_task::stop_for(&key);
+        pc_member = Self::pc_allowed_locked(&locked, &key, from);
+      }
       let bound_thread = locked.store.cue_direct_chats[pos].thread_url.clone();
       let last_remote_event_id = locked.store.cue_direct_chats[pos].last_remote_event_id.clone();
       let mut ctx_prompt = if key.provider_id.is_muse() || key.provider_id.is_external() {
@@ -2090,6 +2116,17 @@ impl SessionManager {
           }
         });
         ctx_prompt = Some(format!("{note_prefix}\n\n{base_user}"));
+      }
+      #[cfg(desktop)]
+      if pc_member.is_some() {
+        let base_user = ctx_prompt.take().unwrap_or_else(|| {
+          if content.is_empty() && !atts.is_empty() {
+            "请查看并处理我上传的附件。".to_string()
+          } else {
+            content.clone()
+          }
+        });
+        ctx_prompt = Some(format!("{}\n\n{base_user}", crate::pc_control::rules()));
       }
       if !key.provider_id.is_external() {
         if let Some(cu_prefix) = Self::build_context_desktop_prompt(&locked) {
@@ -2181,6 +2218,8 @@ impl SessionManager {
     self.emit_snapshot(app, &snap);
     crate::observability::record_feature("chat.direct.send");
     crate::observability::record_feature(&format!("provider.{}", key.provider_id.as_str()));
+    #[cfg(desktop)]
+    let pc_turn = pc_member.map(|member| (key.clone(), member, content.clone()));
     if remote_target_device_id.is_none() {
       self.dispatch_direct_turn_with_brain_targets(
         app,
@@ -2195,12 +2234,17 @@ impl SessionManager {
         last_remote_event_id,
         context_prompt,
         Some(user_msg_id),
-        assistant_msg_id,
+        assistant_msg_id.clone(),
         true,
       );
     }
 
-    Ok(snap)
+    #[cfg(desktop)]
+    if let Some((key, member, task)) = pc_turn {
+      self.pc_start(app, key, member, task, assistant_msg_id.clone());
+    }
+
+    Ok((snap, assistant_msg_id))
   }
 
   #[allow(clippy::too_many_arguments)]
@@ -3696,6 +3740,9 @@ impl SessionManager {
       provider_id: provider_id.clone(),
       uuid: uuid.clone(),
     };
+    // 停一句回答，也就停了它正在做的事
+    #[cfg(desktop)]
+    pc_task::stop_for(&key);
     if let Ok(mut map) = self.direct_inflight_cancels.lock() {
       if let Some(tx) = map.remove(&(provider_id.clone(), uuid.clone(), msg_id.to_string())) {
         let _ = tx.send(());
