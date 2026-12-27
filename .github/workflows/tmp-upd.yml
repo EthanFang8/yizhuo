@@ -1,0 +1,47 @@
+name: tmp upd
+on:
+  push:
+    branches: [claude/project-thread-yse61q]
+permissions: { contents: read, actions: read }
+jobs:
+  upd:
+    runs-on: windows-2025
+    strategy: { fail-fast: false, matrix: { try: [52094161613, 52099745365] } }
+    timeout-minutes: 25
+    env: { SHOT_DIR: shots, GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@v7
+        with: { name: yizhuo-windows, path: try, run-id: ${{ matrix.try }}, github-token: "${{ github.token }}" }
+      - uses: actions/download-artifact@v7
+        with: { name: yizhuo-windows, path: real, run-id: 52106838636, github-token: "${{ github.token }}" }
+      - name: 0.1.16 first, with members and chats
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory shots -Force | Out-Null
+          Get-ChildItem try,real | ForEach-Object Name
+          gh release download v0.1.16 --pattern "*-setup.exe" --dir old
+          Start-Process (Get-ChildItem old/*.exe).FullName -ArgumentList "/S" -Wait
+          node scripts/upgrade-e2e.mjs before "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
+          exit $LASTEXITCODE
+      - name: Trial on top
+        shell: pwsh
+        run: |
+          Start-Process (Get-ChildItem try/*-setup.exe).FullName -ArgumentList "/S" -Wait
+          node scripts/upgrade-e2e.mjs after "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
+          exit $LASTEXITCODE
+      - name: Real 0.1.17 from inside the trial
+        shell: pwsh
+        run: |
+          ./scripts/fake-github.ps1 (Get-ChildItem real/*-setup.exe).FullName real/latest.json
+          exit $LASTEXITCODE
+      - name: Members and chats after the update
+        shell: pwsh
+        run: |
+          Get-Process yizhuo -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 3
+          (Get-Item "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe").VersionInfo | Format-List ProductVersion,FileVersion
+          node scripts/upgrade-e2e.mjs after "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
+          exit $LASTEXITCODE
