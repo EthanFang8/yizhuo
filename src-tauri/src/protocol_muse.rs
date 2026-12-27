@@ -1069,16 +1069,17 @@ pub fn pb_decode(buf: &[u8]) -> Result<Vec<PbField<'_>>, String> {
         out.push(PbField { field, int: Some(v), bytes: None });
       }
       2 => {
-        let len = read_varint(&mut pos)? as usize;
-        if pos + len > buf.len() {
+        let len = usize::try_from(read_varint(&mut pos)?).ok();
+        let end = len.and_then(|len| pos.checked_add(len)).filter(|end| *end <= buf.len());
+        let Some(end) = end else {
           return Err("pb: truncated bytes".to_string());
-        }
+        };
         out.push(PbField {
           field,
           int: None,
-          bytes: Some(&buf[pos..pos + len]),
+          bytes: Some(&buf[pos..end]),
         });
-        pos += len;
+        pos = end;
       }
       1 => pos = (pos + 8).min(buf.len()),
       5 => pos = (pos + 4).min(buf.len()),
@@ -11006,6 +11007,21 @@ mod tests {
     assert!(muse_is_busy(&connect_muse_noise(&client, Some(&proxy), &cookies[0]).await));
     assert!(muse_is_busy(&crate::muse_pace::urgent(connect_muse_noise(&client, Some(&proxy), &cookies[0])).await));
     assert_eq!(knocks.load(Ordering::SeqCst), before);
+  }
+
+  #[test]
+  fn a_broken_frame_is_an_error_not_a_crash() {
+    for len in [u64::MAX, u64::MAX - 3, 1 << 32, 5] {
+      let mut frame = vec![(1 << 3) | 2];
+      let mut left = len;
+      while left >= 0x80 {
+        frame.push((left as u8 & 0x7f) | 0x80);
+        left >>= 7;
+      }
+      frame.push(left as u8);
+      frame.extend_from_slice(b"abc");
+      assert!(pb_decode(&frame).is_err(), "{len}");
+    }
   }
 
   #[test]
