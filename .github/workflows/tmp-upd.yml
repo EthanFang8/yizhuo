@@ -15,7 +15,7 @@ jobs:
       - uses: actions/setup-node@v6
         with: { node-version: 22 }
       - uses: actions/download-artifact@v7
-        with: { name: yizhuo-windows, path: try, run-id: ${{ matrix.try }}, github-token: "${{ github.token }}" }
+        with: { name: yizhuo-windows, path: try, run-id: "${{ matrix.try }}", github-token: "${{ github.token }}" }
       - uses: actions/download-artifact@v7
         with: { name: yizhuo-windows, path: real, run-id: 52106838636, github-token: "${{ github.token }}" }
       - name: 0.1.16 first, with members and chats
