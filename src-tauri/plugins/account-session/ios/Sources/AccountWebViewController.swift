@@ -2220,7 +2220,12 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       }
       const rawVal = (typeof s.usageRowValueLabel === 'string' && s.usageRowValueLabel.trim()) || (typeof s.usage_row_value_label === 'string' && s.usage_row_value_label.trim()) || '';
       const planValue = rawVal || (u.state === 'UNLIMITED' ? '无限额度' : planUsedPercent !== null ? ('已使用 ' + planUsedPercent + '%') : qStatus === 'DEPLETED' ? '已用尽' : '额度充足');
-      let planSubtext = (typeof s.statusSubtitle === 'string' && s.statusSubtitle.trim()) || (typeof s.status_subtitle === 'string' && s.status_subtitle.trim()) || null;
+      let planSubtext = (typeof s.statusSubtitle === 'string' && s.statusSubtitle.trim()) || (typeof s.status_subtitle === 'string' && s.status_subtitle.trim()) || (typeof s.usageRowFooter === 'string' && s.usageRowFooter.trim()) || (typeof s.usage_row_footer === 'string' && s.usage_row_footer.trim()) || null;
+      const resetsAt = typeof u.resetsAt === 'number' ? u.resetsAt : u.resets_at;
+      if (!planSubtext && typeof resetsAt === 'number' && resetsAt > 1000000000) {
+        const d = new Date(resetsAt > 100000000000 ? resetsAt : resetsAt * 1000);
+        planSubtext = '将在 ' + (d.getMonth() + 1) + '月' + d.getDate() + '日重置';
+      }
       const topupVal = (typeof s.topupRowValueLabel === 'string' && s.topupRowValueLabel.trim()) || (typeof s.topup_row_value_label === 'string' && s.topup_row_value_label.trim()) || '';
       const topupBal = typeof s.topupBalance === 'number' ? s.topupBalance : s.topup_balance;
       const topupTot = typeof s.topupTotal === 'number' ? s.topupTotal : s.topup_total;
@@ -2320,6 +2325,60 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
         return p;
       };
     }
+    // 问 Muse 用掉了多少：调官网自己页面里的那个函数，跟安卓、电脑一样。问到了五分钟内不再问，没问到就越等越久
+    window.__maamAskMuseQuota = async () => {
+      const ask = window.__maamMuseAsk || (window.__maamMuseAsk = { busy: false, next: 0, missed: 0 });
+      if (!initHost.endsWith('muse.ai') || ask.busy || Date.now() < ask.next) return;
+      const tpGlobal = globalThis.TURBOPACK;
+      if (!tpGlobal || Array.isArray(tpGlobal) || typeof tpGlobal.push !== 'function') return;
+      ask.busy = true;
+      let got = false;
+      try {
+        if (!window.__maamTp) {
+          tpGlobal.push(['__maam_init__', 999999991, (ctx) => { window.__maamTp = ctx; }]);
+          tpGlobal.push(['__maam_run__', { otherChunks: [], runtimeModuleIds: [999999991] }]);
+        }
+        const tp = window.__maamTp;
+        if (!tp) return;
+        const findAction = (src) => {
+          const m = src.match(/createServerReference\)\("([0-9a-f]{32,64})"[^)]*"fetchSubscriptionAction"\)/);
+          if (m) window.__maamSubActionId = m[1];
+        };
+        if (!window.__maamSubActionId && !window.__maamScriptsScanned) {
+          window.__maamScriptsScanned = true;
+          for (const sc of document.querySelectorAll('script[src*="/_next/static/"]')) {
+            try {
+              const txt = await origFetch.call(window, sc.src, { cache: 'force-cache' }).then((r) => r.text());
+              const mPre = txt.match(/\.A\((\d+)\)\.then\(\(\{preloadHatchSettingsData\b/);
+              if (mPre) window.__maamPreloadModId = parseInt(mPre[1], 10);
+              findAction(txt);
+            } catch (_) {}
+          }
+        }
+        if (window.__maamPreloadModId && !window.__maamSubActionId && typeof tp.A === 'function') {
+          const push = tpGlobal.push;
+          tpGlobal.push = function(...items) {
+            for (const ch of items) if (Array.isArray(ch)) for (const part of ch) if (typeof part === 'function') findAction(String(part));
+            return push.apply(this, items);
+          };
+          try { await tp.A(window.__maamPreloadModId); } catch (_) {} finally { tpGlobal.push = push; }
+        }
+        let callServer = null;
+        if (tp.c && typeof tp.c.values === 'function') {
+          for (const m of tp.c.values()) {
+            if (m && m.exports && typeof m.exports.callServer === 'function') { callServer = m.exports.callServer; break; }
+          }
+        }
+        if (!callServer) return;
+        const mapped = mapSub(await callServer(window.__maamSubActionId || '40e0249eeae158685b6a8d0c3b203f53dd4f2c7d63', [{ includeAgreement: true }]));
+        if (mapped) { got = true; saveDetail(mapped); }
+      } catch (_) {
+      } finally {
+        ask.missed = got ? 0 : ask.missed + 1;
+        ask.next = Date.now() + (got ? 300000 : Math.min(900000, 30000 * 2 ** (ask.missed - 1)));
+        ask.busy = false;
+      }
+    };
     window.__maamVerifySession = async (force) => {
       if (authCheck.inflight || typeof origFetch !== 'function') return;
       const now = Date.now();
@@ -2484,6 +2543,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     if (!hasComposer && (!window.__maamAuthCheck || window.__maamAuthCheck.status !== 'ok')) {
       return JSON.stringify({ auth: false, loggedOut: false, staleSession: false, typed, email: '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null });
     }
+    if (typeof window.__maamAskMuseQuota === 'function') window.__maamAskMuseQuota();
     let detail = window.__maamQuotaDetail || null;
     if (!detail) {
       try { detail = JSON.parse(localStorage.getItem('__maam_cached_quota_detail_v2__') || 'null'); } catch (_) {}
