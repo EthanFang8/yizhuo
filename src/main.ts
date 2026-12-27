@@ -6920,7 +6920,7 @@ function renderDirectTopicList(state: ManagerSnapshot, owner: string, topics: Di
       <button class="direct-topic-pick" data-switch-topic-id="${id}" type="button">
         <div class="direct-topic-title">${q ? liteMark(x.title, q) : escapeHtml(x.title)}</div>
         ${line ? `<div class="direct-topic-line">${liteMark(line, q)}</div>` : ""}
-        <div class="direct-topic-meta">${tHtml("{0} · {1} 条消息", formatShortTime(x.updatedAtMs), count)}</div>
+        <div class="direct-topic-meta">${tHtml("{0} · {1} 条消息", formatChatDividerTime(x.updatedAtMs), count)}</div>
       </button>
       <button class="mini-link-btn danger" data-delete-topic-id="${id}" type="button" title="${tHtml("删除话题")}">${ask === x.id ? tHtml("确定删") : "×"}</button>
     </div>`;
