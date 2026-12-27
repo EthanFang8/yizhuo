@@ -93,6 +93,7 @@ jobs:
           key: gradle-${{ matrix.target }}-${{ hashFiles('src-tauri/plugins/account-session/android/build.gradle.kts', 'package-lock.json') }}
           restore-keys: gradle-
       - run: npm ci
+      - run: node scripts/ios-quota.mjs
       - run: npm run tauri -- android init --ci --skip-targets-install
       - run: python3 scripts/prepare-android.py
       - name: Build

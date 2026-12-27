@@ -1,34 +1,28 @@
 **这一版改了什么**
 
-修好手机上没有头像和额度，再加一个「群发」。
+两样刚推出的新东西，都是默认关着的，在电脑上的「设置」里打开。
 
-- 修好：电脑上看得到 Muse 的头像，手机上还是名字的首字。电脑以前有时只记下头像的网址，没有传过去；现在会先取成图片再传。**电脑要更新到 0.1.16**，手机是 0.1.15 或更新的就行，不用重新扫码。
-- 修好：iPhone 上的 Muse 没有额度进度条。现在由电脑把每个号用了多少、哪天重置告诉手机，不会多问 Muse 一次。电脑关着时，手机上写明是多久前的数据。**电脑和手机都要更新到 0.1.16**，不用重新扫码。
-- 群发：点聊天页的加号，勾选几个号，写一句话，每个号在自己的私聊里回答。隔几秒发一个，发到第几个看得到，中途能停。没发成的会写明原因，点一下只补这些，已经发出去的不重发。
-- 在群里长按头像就能 @ 那个号，电脑上点右键。点一下照旧打开它的私聊。
-- 私聊顶上有了那个号的头像。
-- 修好：设置里的「导出日志」点了没反应。日志里也写明每个头像走到了哪一步，不带名字、完整网址和登录信息。
-- 修好：有些旧的安卓手机上，删掉一个号会把语言这类设置一起清掉。
+- 接 Codex、Claude（电脑，刚推出）：在「设置 → 接 Codex、Claude」里打开开关，点「接上」，再重开 Codex 或 Claude Code，它们就能问一桌里的某个号、往群里发话、拿回答和做好的图。它们拿不到你的登录，也动不了电脑。每问一次耗一次那个号的额度，聊天里会写明是谁发的。
+- 控制电脑（只有 Windows，刚推出）：在「设置 → 控制电脑」里选一个 Muse、打开开关，在它的私聊里说要做什么，它看着屏幕帮你点、帮你打字。它只听你在这台电脑上、在它私聊里打的字。开始前先问你，打开东西、发送、删除、保存这些会一个一个再问；付钱、填密码、命令行一律不做。点「停」或按 Ctrl+Alt+Q 马上停。
+- 修好：手机上 Muse 的额度要等很久才出来，有时一小时。现在电脑一告诉手机就显示；在 iPhone 上点开一个 Muse 时，也会自己问一次。**电脑和手机都要更新到 0.1.17**，不用重新扫码。
+- 修好：跟 Muse 提到「图生视频」「工作流」时，回答会跑偏。
 
-群发会让每个号各用掉一点额度。
+控制电脑时，屏幕截图会发给你选的那个 Muse，每走一步用掉一点它的额度。屏幕上有不想给它看的东西，先关掉。
 
 **English**
 
-Fixes missing avatars and usage on the phone, and adds Send to many.
+Two brand-new features, both off by default. Turn them on in Settings on your computer.
 
-- Fixed: Muse avatars showed on the computer but the phone still had the first letter of the name. The computer sometimes kept only the picture's web address and never sent it. It now fetches the picture first. **Update the computer to 0.1.16**. A phone on 0.1.15 or later is fine, and there's no need to scan again.
-- Fixed: Muse accounts on iPhone had no usage bar. The computer now tells the phone how much each account has used and when it resets, without asking Muse again. If the computer is off, the phone shows how old the numbers are. **Update both the computer and the phone to 0.1.16**. No need to scan again.
-- Send to many: tap + on the Chats page, pick accounts and write one message. Each one answers in its own chat. Messages go out a few seconds apart, you can see the progress and stop at any time. Anything that wasn't sent shows why, and one tap sends only those.
-- Press and hold an avatar in a group to @ that account (right-click on a computer). A tap still opens its own chat.
-- Private chats now show the account's avatar at the top.
-- Fixed: "Export logs" in Settings did nothing. Logs now also show how far each avatar got, without names, full addresses or sign-in details.
-- Fixed: on some older Android phones, removing an account also cleared settings such as the language.
+- Connect Codex and Claude (computer, new): open Settings → Codex & Claude, turn it on, click Connect and restart Codex or Claude Code. They can then ask an account in Yizhuo, post to a group, and collect answers and pictures. They never get your sign-ins and can't control the computer. Each question uses that account's allowance, and the chat shows who sent it.
+- Control this computer (Windows only, new): choose one Muse in Settings → Computer control and tell it what to do in its private chat. It looks at the screen, clicks and types for you. It only listens to what you type in that chat on this computer. It asks before it starts, and again before opening, sending, deleting or saving things. It never pays, fills in passwords or uses a command line. Click Stop or press Ctrl+Alt+Q to stop at once.
+- Fixed: Muse usage could take up to an hour to appear on the phone. It now shows as soon as the computer passes it on, and on iPhone opening a Muse also checks its usage. **Update both the computer and the phone to 0.1.17**. No need to scan again.
+- Fixed: answers went off track when you mentioned image-to-video or workflows to Muse.
 
-Send to many uses a little of each account's allowance.
+While a Muse controls the computer, screenshots are sent to it and each step uses a little of its allowance. Close anything you don't want it to see first.
 
 **怎么装**
 
-1. 下载下面的 `yizhuo_0.1.16_x64-setup.exe`，双击安装。已经装了 0.1.4 或更新的，点右上角或左边窄栏下面的「有新版」就能更新，账号和聊天都会保留。
+1. 下载下面的 `yizhuo_0.1.17_x64-setup.exe`，双击安装。已经装了 0.1.4 或更新的，点右上角或左边窄栏下面的「有新版」就能更新，账号和聊天都会保留。
 2. 安装包没有代码签名，Windows 可能会弹出提醒。文件的校验值在 `SHA256.txt` 里。
 3. 打开后点搜索框旁边的 `+` 加账号，再建一个群。
 

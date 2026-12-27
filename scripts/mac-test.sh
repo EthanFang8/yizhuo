@@ -46,7 +46,12 @@ shot 1-main
 note "打开正常。对外连接：$(lsof -nP -a -p "$(pid)" -i 2>/dev/null | awk 'NR>1{print $9}' | grep -v 127.0.0.1 | sort -u | xargs)"
 grep -q "从叠号搬" "$shots/tree-main.txt" && fail "公开版出现了搬账号入口"
 
-ui press 设置 && ui press 关于与反馈 10 && sleep 1 && shot 1b-about
+# 接 Codex、Claude 有，默认关；控制电脑苹果上没有
+ui press 设置 && ui press "接 Codex、Claude" 10 && ui text "让 Codex、Claude Code 用一桌里的号" 10 || fail "设置里没有「接 Codex、Claude」"
+sleep 1; shot 1a-codex; ui tree > "$shots/tree-codex.txt"
+ui gone "控制电脑" || fail "苹果电脑上不该有「控制电脑」"
+grep -q "复制接法" "$shots/tree-codex.txt" && fail "「接 Codex、Claude」默认就开着"
+ui press 关于与反馈 10 && sleep 1 && shot 1b-about
 ui press 关闭 5 || ui press 完成 5 || osascript -e 'tell application "System Events" to key code 53'
 sleep 1
 ui press 建群 5 && sleep 1 && shot 1c-plus-menu
