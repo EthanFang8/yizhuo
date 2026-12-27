@@ -1,0 +1,69 @@
+name: tmp pc
+on:
+  push:
+    branches: [claude/local-mcp-server-0cxysl]
+    paths: ['.github/workflows/tmp-pc.yml']
+permissions: { contents: read }
+concurrency: { group: tmp-pc, cancel-in-progress: true }
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # 试用版比 0.1.16 新、比正式的 0.1.17 旧，正式版出来照样能点更新
+      - name: Trial version number
+        shell: bash
+        run: |
+          sed -i 's/"version": "0.1.16"/"version": "0.1.17-2"/' package.json src-tauri/tauri.conf.json
+          sed -i '0,/"version": "0.1.16"/s//"version": "0.1.17-2"/' package-lock.json
+          sed -i '0,/"version": "0.1.16"/s//"version": "0.1.17-2"/' package-lock.json
+          sed -i '0,/^version = "0.1.16"/s//version = "0.1.17-2"/' src-tauri/Cargo.toml
+          sed -i '/^name = "multi-agent-account-manager"$/{n;s/0.1.16/0.1.17-2/}' src-tauri/Cargo.lock
+          git diff --stat
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ./src-tauri -> target
+      - run: npm ci
+      - run: node scripts/check-i18n.mjs
+      - run: node scripts/check-commands.mjs
+      - run: npm run tauri -- build --target x86_64-pc-windows-msvc --bundles nsis --ci
+      - name: Collect installer
+        shell: pwsh
+        run: |
+          $v = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          New-Item -ItemType Directory out | Out-Null
+          $src = Get-ChildItem src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          Copy-Item $src.FullName "out/yizhuo_${v}_x64-setup.exe"
+          $hash = (Get-FileHash "out/yizhuo_${v}_x64-setup.exe" -Algorithm SHA256).Hash.ToLower()
+          "$hash  yizhuo_${v}_x64-setup.exe" | Set-Content out/SHA256.txt
+          Write-Output "::notice title=installer::yizhuo_${v}_x64-setup.exe $((Get-Item out/*.exe).Length) bytes sha256 $hash"
+      - name: Write the update feed
+        shell: pwsh
+        run: |
+          $v = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          node scripts/make-latest-json.mjs "out/yizhuo_${v}_x64-setup.exe" $v "v$v" out/latest.json
+          if ($LASTEXITCODE) { exit 1 }
+          Get-Content out/latest.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: yizhuo-windows
+          path: out/*
+          if-no-files-found: error
+      - name: One member operates the computer
+        shell: pwsh
+        timeout-minutes: 8
+        env: { SHOT_DIR: shots, SHOT_LOG: 1 }
+        run: |
+          New-Item -ItemType Directory shots -Force | Out-Null
+          Start-Process (Get-ChildItem out/*-setup.exe | Select-Object -First 1).FullName -ArgumentList "/S" -Wait
+          node scripts/pc-e2e.mjs "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
