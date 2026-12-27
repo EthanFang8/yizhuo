@@ -2660,7 +2660,7 @@ export const english = {
   "让谁动电脑": "Who can use it",
   "选一个": "Choose one",
   "让它操作这台电脑": "Let it operate this computer",
-  "只有你在它的私聊里打字，它才能动。群里的话、Codex 和 Claude 发来的话、手机上发的话都不行。它会看到你的屏幕截图，每走一步耗一次它的额度。": "It only acts on what you type in its private chat. Group messages, messages from Codex or Claude, and messages from your phone don't count. It sees screenshots of your screen, and each step uses one message of its quota.",
+  "只有你在它的私聊里打字，它才能动。群里的话、Codex 和 Claude 发来的话、手机上发的话都不行。它会看到你的屏幕截图，每走一步耗一次它的额度。打开后它的私聊换成一桌自己的聊天框，关掉再换回网页。": "It only acts on what you type in its private chat. Group messages, messages from Codex or Claude, and messages from your phone don't count. It sees screenshots of your screen, and each step uses one message of its quota. While this is on, its private chat uses Yizhuo's own chat box instead of the web page.",
   "每一步都先问我": "Ask me before every step",
   "不勾的话，打开东西、发送、删除、保存、读写文件、认不出的按钮，还是会一个一个先问你。付钱、填密码、命令行它一律碰不了。": "Even when this is off, it asks each time before opening things, sending, deleting, saving, reading or writing files, or pressing a button Yizhuo can't recognize. It can never pay, fill in passwords or use a command line.",
   "怎么停": "How to stop",

@@ -19264,7 +19264,7 @@ function litePcTabHtml(saving: boolean): string {
       <span class="setting-label">${tHtml("让它操作这台电脑")}</span>
       <input id="lite-pc-on" class="setting-checkbox" type="checkbox" ${pc.enabled ? "checked" : ""} ${off || (known ? "" : "disabled")} />
     </label>
-    <div class="modal-hint">${tHtml("只有你在它的私聊里打字，它才能动。群里的话、Codex 和 Claude 发来的话、手机上发的话都不行。它会看到你的屏幕截图，每走一步耗一次它的额度。")}</div>
+    <div class="modal-hint">${tHtml("只有你在它的私聊里打字，它才能动。群里的话、Codex 和 Claude 发来的话、手机上发的话都不行。它会看到你的屏幕截图，每走一步耗一次它的额度。打开后它的私聊换成一桌自己的聊天框，关掉再换回网页。")}</div>
     ${litePcError ? `<div class="mcp-test-err" role="alert">${escapeHtml(tBackend(litePcError))}</div>` : ""}
     ${pc.enabled ? `
       <label class="setting-row" for="lite-pc-every">

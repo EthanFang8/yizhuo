@@ -262,8 +262,9 @@ try {
 
     // 一桌自己的窗口（包括「允许」）它点不了
     script = [block({ do: "look" }), async () => {
-      ps(`Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class W{[DllImport("user32.dll")]public static extern bool ShowWindow(IntPtr h,int c);[DllImport("user32.dll")]public static extern bool SetForegroundWindow(IntPtr h);}'; Get-Process yizhuo | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { [void][W]::ShowWindow($_.MainWindowHandle, 3) }`);
-      await sleep(800);
+      // 再开一次一桌，原来那个会自己跳到最前面
+      spawn(appExe, [], { detached: true, stdio: "ignore" }).unref();
+      await sleep(2200);
       return block({ do: "click", x: 500, y: 400 });
     }, "点不了。"];
     await say("点一下一桌");
@@ -275,7 +276,7 @@ try {
   failed = e;
   console.log(`::error title=pc test::${e.message}`);
   console.log((await ui?.invoke("get_pc_control").then(JSON.stringify).catch(() => ""))?.slice(0, 1500));
-  console.log(last().slice(-2500));
+  console.log(last().replace(/data:image[^"]+/g, "（图）").slice(-2500));
   await ui?.shot("pc-failed").catch(() => {});
 } finally {
   ui?.close();
