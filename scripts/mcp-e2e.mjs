@@ -151,7 +151,8 @@ try {
     check((await tool(name)).refused?.includes("没有这个工具"), `${name} 用不了`);
   }
   const accounts = await tool("list_accounts");
-  check(accounts.accounts.length === 2 && accounts.accounts.every((a) => a.ready), "两个号都列得出来");
+  check(agents.every((a) => accounts.accounts.some((x) => x.id === a.id && x.ready)), "两个号都列得出来");
+  check(accounts.accounts.every((a) => a.ready || a.why_not), "用不了的写明为什么");
   const seen = JSON.stringify([accounts, await tool("list_groups")]);
   check(seen.includes("小快") && seen.includes("so…ng@gmail.com") && !seen.includes("someone.long") && !seen.includes("SECRET"), "看得到有哪些号，看不到邮箱全名和密钥");
 

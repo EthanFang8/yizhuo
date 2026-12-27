@@ -1,4 +1,4 @@
-name: tmp try 2
+name: tmp try 3
 on:
   push:
     branches: [claude/local-mcp-server-0cxysl]
@@ -83,52 +83,9 @@ jobs:
           node scripts/upgrade-e2e.mjs before $app
           if ($LASTEXITCODE) { exit 1 }
           Write-Output "::notice title=upgrade from::$($rel.tag_name), data files: $((Get-ChildItem $data -File | ForEach-Object Name) -join ', ')"
-      # 用户就是这么更新的：在上一个公开版里点「有新版」，装上这次要发的安装包
-      - name: Update the last published version from inside the app
+      - name: Install the trial over it
         shell: pwsh
-        timeout-minutes: 8
-        env:
-          SHOT_DIR: shots
-          FROM_OLD: 1
-        run: |
-          if (-not (Test-Path old)) { exit 0 }
-          New-Item -ItemType Directory shots -Force | Out-Null
-          ./scripts/fake-github.ps1 (Get-ChildItem out/*-setup.exe | Select-Object -First 1).FullName out/latest.json
-          exit $LASTEXITCODE
-      - name: Install and start it once
-        shell: pwsh
-        run: |
-          $exe = Get-ChildItem out/*-setup.exe | Select-Object -First 1
-          Start-Process $exe.FullName -ArgumentList "/S" -Wait
-          $dir = Get-ChildItem "$env:LOCALAPPDATA","$env:ProgramFiles" -Directory | Where-Object { Test-Path (Join-Path $_.FullName "yizhuo.exe") } | Select-Object -First 1
-          if (-not $dir) { throw "yizhuo.exe was not installed" }
-          Write-Output "::notice title=installed files::$((Get-ChildItem $dir.FullName -Recurse -File | ForEach-Object Name) -join ', ')"
-          foreach ($f in "LICENSE.txt","NOTICE.txt") { if (-not (Test-Path (Join-Path $dir.FullName $f))) { throw "$f missing" } }
-          Clear-DnsClientCache
-          $p = Start-Process (Join-Path $dir.FullName "yizhuo.exe") -PassThru
-          Start-Sleep 45
-          $p.Refresh()
-          if ($p.HasExited) { throw "yizhuo.exe exited with code $($p.ExitCode)" }
-          $names = (Get-DnsClientCache | Select-Object -ExpandProperty Entry -Unique | Sort-Object) -join ', '
-          $conns = (Get-NetTCPConnection -OwningProcess $p.Id -ErrorAction SilentlyContinue | Where-Object { $_.RemoteAddress -notin '0.0.0.0','::','127.0.0.1','::1' } | ForEach-Object { "$($_.RemoteAddress):$($_.RemotePort)" } | Sort-Object -Unique) -join ', '
-          Write-Output "::notice title=running::window '$($p.MainWindowTitle)' after 45s"
-          Write-Output "::notice title=app outbound connections::[$conns]"
-          Write-Output "::notice title=machine-wide DNS names::[$names]"
-          $log = Get-ChildItem "$env:APPDATA/com.ethanfang.yizhuo" -Filter *.log -ErrorAction SilentlyContinue | Select-Object -First 1
-          if ($log) { Write-Output "::notice title=log::$((Get-Content $log.FullName -Tail 15) -join ' | ')" }
-          if (Test-Path old) {
-            $data = "$env:APPDATA/com.ethanfang.yizhuo"
-            if (-not (Test-Path "$data/upgrade-check.txt")) { throw "data was lost in the upgrade" }
-            $entries = Get-ItemProperty "HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/*","HKLM:/Software/Microsoft/Windows/CurrentVersion/Uninstall/*" -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like "*一桌*" }
-            Write-Output "::notice title=after upgrade::data kept: $((Get-ChildItem $data -File | ForEach-Object Name) -join ', '); installed: $(($entries | ForEach-Object { "$($_.DisplayName) $($_.DisplayVersion)" }) -join ', ')"
-          }
-          Stop-Process -Id $p.Id -Force
-      # 以前和叠号装在同一个文件夹；确认现在搬走了、没碰叠号
-      - name: Check it has its own folder
-        shell: pwsh
-        run: |
-          if (-not (Test-Path "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe")) { throw "not in its own folder" }
-          if (Test-Path "$env:LOCALAPPDATA/Diehao/yizhuo.exe") { throw "old copy left behind" }
+        run: Start-Process (Get-ChildItem out/*-setup.exe | Select-Object -First 1).FullName -ArgumentList "/S" -Wait
       - name: Upgrade keeps members, chats and order
         shell: pwsh
         timeout-minutes: 5
@@ -137,67 +94,6 @@ jobs:
         run: |
           New-Item -ItemType Directory shots -Force | Out-Null
           node scripts/upgrade-e2e.mjs after "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
-      # 装上官方的 Claude Code，在群里 @ 一次；Claude 的服务器由测试冒充，不耗额度
-      - name: Claude in a real group
-        shell: pwsh
-        timeout-minutes: 12
-        env:
-          SHOT_DIR: shots
-        run: |
-          New-Item -ItemType Directory shots -Force | Out-Null
-          $dir = Get-ChildItem "$env:LOCALAPPDATA","$env:ProgramFiles" -Directory | Where-Object { Test-Path (Join-Path $_.FullName "yizhuo.exe") } | Select-Object -First 1
-          node scripts/claude-e2e.mjs (Join-Path $dir.FullName "yizhuo.exe")
-      # 装上官方的命令行 Grok，同样在群里 @ 一次；服务器由测试冒充，不耗额度
-      - name: Grok in a real group
-        shell: pwsh
-        timeout-minutes: 12
-        env:
-          SHOT_DIR: shots
-        run: |
-          New-Item -ItemType Directory shots -Force | Out-Null
-          $dir = Get-ChildItem "$env:LOCALAPPDATA","$env:ProgramFiles" -Directory | Where-Object { Test-Path (Join-Path $_.FullName "yizhuo.exe") } | Select-Object -First 1
-          node scripts/grok-e2e.mjs (Join-Path $dir.FullName "yizhuo.exe")
-      # 总结、常用话、谁收不到文件：成员由测试冒充，不耗额度
-      - name: Summary, saved lines and file notes
-        shell: pwsh
-        timeout-minutes: 10
-        env:
-          SHOT_DIR: shots
-        run: |
-          New-Item -ItemType Directory shots -Force | Out-Null
-          $dir = Get-ChildItem "$env:LOCALAPPDATA","$env:ProgramFiles" -Directory | Where-Object { Test-Path (Join-Path $_.FullName "yizhuo.exe") } | Select-Object -First 1
-          node scripts/useful-e2e.mjs (Join-Path $dir.FullName "yizhuo.exe")
-      # 几种聊法、群公告、搜索、图片文件、导出、笔记、排序、解散群
-      - name: Group chat tools
-        shell: pwsh
-        timeout-minutes: 12
-        env:
-          SHOT_DIR: shots
-        run: node scripts/groups-e2e.mjs "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
-      # 新界面：窄栏、成员页、右键菜单、引用、转发、免打扰、几条新消息、多图合成一张卡
-      - name: New layout
-        shell: pwsh
-        timeout-minutes: 12
-        env:
-          SHOT_DIR: shots
-        run: node scripts/look-e2e.mjs "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
-      # 分段接力、额度用完换人、断线后自动补答
-      - name: Relay and reconnect
-        shell: pwsh
-        timeout-minutes: 12
-        env:
-          SHOT_DIR: shots
-        run: node scripts/relay-e2e.mjs "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
-      # 连上本机起的中转，和一台「手机」互相同步；不碰谁的 Cloudflare
-      - name: Sync with a phone
-        shell: pwsh
-        timeout-minutes: 12
-        env:
-          SHOT_DIR: shots
-        run: |
-          node relay/test.mjs
-          if ($LASTEXITCODE) { exit 1 }
-          node scripts/sync-e2e.mjs "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
       # 装上官方的 Codex 和 Claude Code，接到一桌上各问一句；谁的服务器都由测试冒充，不耗额度
       - name: Codex and Claude Code use the accounts
         shell: pwsh
