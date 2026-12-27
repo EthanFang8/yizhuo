@@ -339,3 +339,20 @@
 .wx-desktop ::-webkit-scrollbar-thumb:hover { background: rgba(90, 110, 160, 0.48) content-box; }
 :root[data-theme="dark"] .wx-desktop ::-webkit-scrollbar-thumb { background: rgba(190, 205, 240, 0.2) content-box; }
 :root[data-theme="dark"] .wx-desktop ::-webkit-scrollbar-thumb:hover { background: rgba(190, 205, 240, 0.4) content-box; }
+
+/* 私聊的旧话题单子 */
+.cue-direct-header:has(.direct-topics-popover) { position: relative; z-index: 30; }
+.direct-topics-popover { padding: 10px; gap: 2px; border-radius: 18px; border-color: var(--lite-line); background: var(--lite-panel); backdrop-filter: none; box-shadow: 0 14px 40px rgba(40, 70, 150, 0.2); }
+.direct-topics-head { padding: 2px 8px 8px; border-bottom: 0; font-size: 12.5px; }
+.direct-topic-item { padding: 7px 8px; border-radius: 12px; }
+.direct-topic-item:hover { background: color-mix(in srgb, var(--wx-accent) 7%, transparent); }
+.direct-topic-item.active { background: color-mix(in srgb, var(--wx-accent) 12%, transparent); }
+.direct-topic-title { font-size: 13px; }
+.direct-topic-line, .direct-topic-meta { margin-top: 2px; font-size: 11.5px; }
+.direct-topic-search { box-sizing: border-box; width: 100%; height: 34px; margin: 6px 0; padding: 0 12px; border-radius: 12px; background: color-mix(in srgb, var(--wx-accent) 7%, transparent); font-size: 13px; }
+.lite-mobile .direct-topics-popover { width: min(340px, calc(100vw - 28px)); }
+.lite-mobile .direct-topic-item { padding: 10px; }
+.lite-mobile .direct-topic-title { font-size: 15.5px; }
+.lite-mobile .direct-topic-line, .lite-mobile .direct-topic-meta { font-size: 13px; }
+.lite-mobile .direct-topic-item .mini-link-btn { min-width: 40px; min-height: 40px; font-size: 14px; }
+.lite-mobile .direct-topic-search { height: 42px; font-size: 16px; }

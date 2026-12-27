@@ -24,7 +24,7 @@ use crate::storage::{
   RelayStepState, ExternalAgentKind, ExternalAgentRecord, GroupAttachment,
   GroupChatRecord, GroupMediaAttachment, GroupMemberRole, GroupRelayTemplate,
   GroupRelayTemplateStep, GroupReplyStatus, GroupReplyTask, GroupSharedSkill, GroupTaskCard,
-  GroupTaskCardStatus, GroupTaskKind, GroupWorkflowMode, MAX_GROUP_RELAY_HOPS, MessageWrites,
+  GroupTaskCardStatus, topic_owner, GroupTaskKind, GroupWorkflowMode, MAX_GROUP_RELAY_HOPS, MessageWrites,
   NoteRecord, PromptTemplate, ProxyPool, QuotaDetail, SubscriptionNode, TaskDeliverable,
 };
 #[cfg_attr(not(desktop), allow(unused_imports))]
@@ -42,6 +42,8 @@ use uuid::Uuid;
 
 pub const APP_TITLE: &str = "一桌";
 const MAX_GROUP_MEMBERS: usize = 30;
+/// 一个号的旧话题里，最近几段随时带着正文给界面
+const TOPICS_WITH_TEXT: usize = 10;
 const BROWSER_LOGIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
 const REVIEW_INLINE_CHAR_LIMIT: usize = 1200;
 const REVIEW_FALLBACK_CHAR_LIMIT: usize = 4500;
@@ -100,6 +102,7 @@ mod chat_quota;
 pub use chat_pair::PairOffer;
 mod chat_sync;
 mod chat_wire;
+use chat_wire::is_running;
 mod cloud_sync;
 mod direct_chat;
 #[cfg(has_local_extensions)]
@@ -2501,7 +2504,48 @@ impl SessionManager {
     .map_err(|e| format!("应用全局快捷键中断: {e}"))?
   }
 
+  /// 给界面的私聊。旧话题不限数量，所以只有最近的几段带上正文，其余只给标题和条数，点开那段时再带
+  fn chats_for_view(chats: &[CueDirectChatRecord], starts: &mut HashMap<String, usize>) -> Vec<CueDirectChatRecord> {
+    chats
+      .iter()
+      .map(|chat| {
+        let mut dates: Vec<u64> = chat.archived_topics.iter().map(|t| t.updated_at_ms).collect();
+        dates.sort_unstable_by(|a, b| b.cmp(a));
+        let since = dates.get(TOPICS_WITH_TEXT - 1).copied().unwrap_or(0);
+        let mut full = 0;
+        let topics = chat.archived_topics.iter().map(|t| {
+          let recent = t.updated_at_ms >= since && full < TOPICS_WITH_TEXT;
+          full += usize::from(recent);
+          if recent || t.messages.iter().any(|m| is_running(m.status) || m.status == GroupReplyStatus::WaitingApproval) {
+            return t.clone();
+          }
+          *starts.entry(topic_owner(chat, &t.id)).or_default() += t.messages.len();
+          DirectChatTopic {
+            id: t.id.clone(),
+            title: t.title.clone(),
+            thread_url: t.thread_url.clone(),
+            last_remote_event_id: t.last_remote_event_id.clone(),
+            updated_at_ms: t.updated_at_ms,
+            messages: Vec::new(),
+          }
+        });
+        CueDirectChatRecord {
+          provider_id: chat.provider_id.clone(),
+          account_uuid: chat.account_uuid.clone(),
+          thread_url: chat.thread_url.clone(),
+          last_remote_event_id: chat.last_remote_event_id.clone(),
+          active_topic_id: chat.active_topic_id.clone(),
+          active_topic_title: chat.active_topic_title.clone(),
+          archived_topics: topics.collect(),
+          messages: chat.messages.clone(),
+        }
+      })
+      .collect()
+  }
+
   pub(crate) fn snapshot_from_locked(locked: &InnerState) -> ManagerSnapshot {
+    let mut history_starts = locked.storage.history_starts();
+    let cue_direct_chats = Self::chats_for_view(&locked.store.cue_direct_chats, &mut history_starts);
     let (active_account, switching_account) = match &locked.active_slot {
       Some(slot) if slot.committed => (Some(slot.account_key.clone()), None),
       Some(slot) => (None, Some(slot.account_key.clone())),
@@ -2562,10 +2606,10 @@ impl SessionManager {
       global_shortcut_active: locked.global_shortcut_active,
       global_shortcut_error: locked.global_shortcut_error.clone(),
       group_chats: locked.store.group_chats.clone(),
-      history_starts: locked.storage.history_starts(),
+      history_starts,
       active_group_id: locked.active_group_id.clone(),
       external_agents: locked.store.external_agents.clone(),
-      cue_direct_chats: locked.store.cue_direct_chats.clone(),
+      cue_direct_chats,
       proxy_pools: locked.store.proxy_pools.clone(),
       account_errors,
       link_issues: Self::link_issues_locked(locked),
@@ -3013,9 +3057,9 @@ impl SessionManager {
       .await.map_err(|error| format!("读取历史消息失败：{error}"))?
   }
 
-  pub async fn search_chat_history(&self, query: String, limit: usize) -> Result<Vec<crate::storage::HistoryHit>, String> {
+  pub async fn search_chat_history(&self, query: String, limit: usize, within: Option<String>) -> Result<Vec<crate::storage::HistoryHit>, String> {
     let directory = self.app_data_dir().await;
-    tokio::task::spawn_blocking(move || AccountStorage::search_history(&directory, &query, limit.min(200)))
+    tokio::task::spawn_blocking(move || AccountStorage::search_history(&directory, &query, limit.min(200), within.as_deref().unwrap_or_default()))
       .await.map_err(|error| format!("读取历史消息失败：{error}"))?
   }
 

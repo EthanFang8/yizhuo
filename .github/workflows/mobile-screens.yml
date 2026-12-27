@@ -3,6 +3,10 @@ name: Mobile screens
 
 on:
   workflow_dispatch:
+    inputs:
+      only:
+        description: 只拍这几组，逗号隔开
+        default: ""
   push:
     branches: [claude/mobile-0r7vg0]
     paths: ["src/**", "index.html", "scripts/mobile-screens.mjs", "scripts/mobile-mock.js", ".github/workflows/mobile-screens.yml"]
@@ -32,5 +36,7 @@ jobs:
       - run: npm run build
       - run: sudo apt-get install -y fonts-noto-cjk >/dev/null
       - run: node scripts/mobile-screens.mjs
+        env:
+          ONLY: ${{ inputs.only }}
       - if: always()
         run: for f in shots/*.jpg; do echo "IMGSTART:$f"; base64 -w 4000 "$f" | sed "s/^/IMG:/"; done
