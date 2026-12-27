@@ -350,7 +350,9 @@
 .direct-topic-title { font-size: 13px; }
 .direct-topic-line, .direct-topic-meta { margin-top: 2px; font-size: 11.5px; }
 .direct-topic-search { box-sizing: border-box; width: 100%; height: 34px; margin: 6px 0; padding: 0 12px; border-radius: 12px; background: color-mix(in srgb, var(--wx-accent) 7%, transparent); font-size: 13px; }
-.lite-mobile .direct-topics-popover { width: min(340px, calc(100vw - 28px)); }
+.lite-mobile .direct-topics-wrap { position: static; }
+.lite-mobile .direct-topics-popover { top: calc(100% + 4px); left: 14px; right: 14px; width: auto; max-width: none; }
+.lite-mobile .direct-topics-head .mini-link-btn { min-width: 44px; min-height: 36px; font-size: 14px; }
 .lite-mobile .direct-topic-item { padding: 10px; }
 .lite-mobile .direct-topic-title { font-size: 15.5px; }
 .lite-mobile .direct-topic-line, .lite-mobile .direct-topic-meta { font-size: 13px; }
