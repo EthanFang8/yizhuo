@@ -1,4 +1,4 @@
-name: tmp try
+name: tmp try 2
 on:
   push:
     branches: [claude/local-mcp-server-0cxysl]
