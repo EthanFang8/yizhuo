@@ -3300,6 +3300,10 @@ $title = if ($win) {{ [string]$win.Current.Name }} else {{ '' }}
     settings: &ComputerUseSettings,
     caller: Option<&str>,
   ) -> Result<DesktopToolOutput, String> {
+    // 一桌没有打开这一套的地方。控制电脑看 pc_task
+    if !settings.enabled {
+      return Err("一桌没有这个功能".to_string());
+    }
     if is_emergency_stopped() {
       return Err("已触发急停，中止执行".to_string());
     }
