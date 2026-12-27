@@ -2438,9 +2438,7 @@ impl SessionManager {
         .host_str()
         .ok_or_else(|| "服务入口域名无效".to_string())?
         .to_string();
-      let effective_proxy_raw = Self::resolve_account_effective_proxy(&locked.store, account)
-        .ok()
-        .flatten()
+      let effective_proxy_raw = Self::account_proxy_or_closed(&locked.store, account)
         .and_then(|u| crate::proxy_bridge::resolve_local_http_proxy(&u).ok().or(Some(u)))
         .map(|u| u.to_string())
         .unwrap_or_default();

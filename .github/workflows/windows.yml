@@ -213,6 +213,20 @@ jobs:
         env:
           SHOT_DIR: shots
         run: node scripts/pc-e2e.mjs "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
+      # 给一个号填代理：测通不通、说清哪里不对、真的走它、断了不偷偷直连；代理是测试现开的
+      - name: One account uses its own proxy
+        shell: pwsh
+        timeout-minutes: 6
+        env:
+          SHOT_DIR: shots
+        run: node scripts/proxy-e2e.mjs "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
+      # 创作工作台从头做一个作品，答话的成员由本机冒充
+      - name: Make a story in the studio
+        shell: pwsh
+        timeout-minutes: 6
+        env:
+          SHOT_DIR: shots
+        run: node scripts/studio-e2e.mjs "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
       # 同一个安装包换成 99.0.0 的版本号当「新版」，在软件里点一次更新
       - name: Pack a pretend newer version
         shell: pwsh

@@ -3540,9 +3540,7 @@ impl SessionManager {
           provider_id: a.provider_id.clone(),
           uuid: a.uuid.clone(),
         };
-        let proxy = Self::resolve_account_effective_proxy(&locked.store, a)
-          .ok()
-          .flatten();
+        let proxy = Self::account_proxy_or_closed(&locked.store, a);
         let alias = if a.alias.trim().is_empty() {
           a.uuid.clone()
         } else {

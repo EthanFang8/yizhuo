@@ -845,7 +845,7 @@ impl SessionManager {
             }
         }) {
           if let Some(spec) = resolve_provider(&acc.provider_id) {
-            let proxy = Self::resolve_account_effective_proxy(&locked.store, acc).ok().flatten();
+            let proxy = Self::account_proxy_or_closed(&locked.store, acc);
             picked.push((
               acc.provider_id.clone(),
               acc.uuid.clone(),
@@ -2249,7 +2249,7 @@ impl SessionManager {
             let proxy_url = {
               let locked = self.inner.lock().await;
               Self::find_group_member_account_locked(&locked, member_key)
-                .and_then(|acc| Self::resolve_account_effective_proxy(&locked.store, acc).ok().flatten())
+                .and_then(|acc| Self::account_proxy_or_closed(&locked.store, acc))
             };
             let cookie_header = self
               .read_protocol_cookie_header_for_key(app, &base_key)

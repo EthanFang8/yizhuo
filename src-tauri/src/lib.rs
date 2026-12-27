@@ -2241,6 +2241,79 @@ async fn fit_pc_bar(app: AppHandle, webview: tauri::Webview, height: f64) -> Res
   Ok(())
 }
 
+// 创作工作台
+#[cfg(desktop)]
+use session_manager::studio::{Kind as StudioKind, StudioDo, StudioView};
+#[cfg(not(desktop))]
+type StudioDo = serde_json::Value;
+#[cfg(not(desktop))]
+type StudioKind = String;
+#[cfg(not(desktop))]
+type StudioView = serde_json::Value;
+
+#[tauri::command]
+async fn studio_works(mgr: State<'_, Arc<SessionManager>>, webview: tauri::Webview) -> Result<StudioView, String> {
+  only_manager(&webview)?;
+  #[cfg(desktop)]
+  {
+    Ok(mgr.studio_works())
+  }
+  #[cfg(not(desktop))]
+  {
+    let _ = mgr;
+    Err(ERR_MCP_DESKTOP.to_string())
+  }
+}
+
+#[tauri::command]
+async fn studio_do(app: AppHandle, mgr: State<'_, Arc<SessionManager>>, webview: tauri::Webview, id: String, action: StudioDo) -> Result<StudioView, String> {
+  only_manager(&webview)?;
+  #[cfg(desktop)]
+  {
+    mgr.studio_do(&app, id, action).await
+  }
+  #[cfg(not(desktop))]
+  {
+    let _ = (app, mgr, id, action);
+    Err(ERR_MCP_DESKTOP.to_string())
+  }
+}
+
+#[tauri::command]
+async fn studio_file(mgr: State<'_, Arc<SessionManager>>, webview: tauri::Webview, id: String, file: String) -> Result<tauri::ipc::Response, String> {
+  only_manager(&webview)?;
+  #[cfg(desktop)]
+  {
+    mgr.studio_file(&id, &file).map(tauri::ipc::Response::new)
+  }
+  #[cfg(not(desktop))]
+  {
+    let _ = (mgr, id, file);
+    Err(ERR_MCP_DESKTOP.to_string())
+  }
+}
+
+#[tauri::command]
+async fn studio_export(
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  id: String,
+  shot: Option<String>,
+  kind: Option<StudioKind>,
+  dir: String,
+) -> Result<String, String> {
+  only_manager(&webview)?;
+  #[cfg(desktop)]
+  {
+    mgr.studio_export(&id, shot.as_deref(), kind, &dir)
+  }
+  #[cfg(not(desktop))]
+  {
+    let _ = (mgr, id, shot, kind, dir);
+    Err(ERR_MCP_DESKTOP.to_string())
+  }
+}
+
 #[tauri::command]
 async fn local_mcp_how_to(mgr: State<'_, Arc<SessionManager>>, webview: tauri::Webview) -> Result<String, String> {
   only_manager(&webview)?;
@@ -4831,6 +4904,10 @@ pub fn run() {
       get_pc_control,
       update_pc_control,
       answer_pc_control,
+      studio_works,
+      studio_do,
+      studio_file,
+      studio_export,
       fit_pc_bar,
       upsert_mcp_server,
       delete_mcp_server,

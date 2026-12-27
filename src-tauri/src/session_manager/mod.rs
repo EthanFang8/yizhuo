@@ -116,6 +116,8 @@ pub mod outside;
 #[cfg(desktop)]
 pub mod pc_task;
 mod quota_stand_in;
+#[cfg(desktop)]
+pub mod studio;
 mod round_summary;
 mod webview_lifecycle;
 
@@ -1210,6 +1212,8 @@ pub struct SessionManager {
   look_back_seen: std::sync::Mutex<HashMap<String, String>>,
   relay_runners: std::sync::Mutex<HashSet<String>>,
   chat_sync: chat_sync::ChatSync,
+  #[cfg(desktop)]
+  studio: studio::Studio,
   pub(crate) inner: Mutex<InnerState>,
 }
 
@@ -1339,7 +1343,12 @@ impl SessionManager {
     let sync_wake = Arc::clone(&chat_sync.wake);
     let sync_view = chat_sync.first_view();
 
+    #[cfg(desktop)]
+    let studio = studio::Studio::new(&app_data_dir);
+
     Self {
+      #[cfg(desktop)]
+      studio,
       current_seq: Arc::new(AtomicU64::new(1)),
       active_view_id: Arc::new(AtomicU64::new(0)),
       #[cfg(desktop)]
@@ -2717,6 +2726,12 @@ impl SessionManager {
       return platform::parse_account_proxy(&expanded);
     }
     Ok(None)
+  }
+
+  /// 填了代理却读不出来时，给一个肯定连不上的地址。宁可连不上，也不悄悄改走电脑的网络
+  pub(crate) fn account_proxy_or_closed(store: &AccountsStoreFile, account: &AccountRecord) -> Option<Url> {
+    Self::resolve_account_effective_proxy(store, account)
+      .unwrap_or_else(|_| Url::parse("http://127.0.0.1:9").ok())
   }
 
   pub(crate) fn resolve_account_effective_proxy(
@@ -4393,9 +4408,7 @@ impl SessionManager {
           if locked.store.pending_cleanup.contains(&key) {
             return None;
           }
-          let proxy = Self::resolve_account_effective_proxy(&locked.store, a)
-            .ok()
-            .flatten();
+          let proxy = Self::account_proxy_or_closed(&locked.store, a);
           let pdir = locked.app_data_dir.join("profiles").join(&a.uuid);
           Some((key, proxy, pdir))
         })

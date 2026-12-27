@@ -138,8 +138,7 @@ impl SessionManager {
     for key in accounts.chain(agents) {
       let Some(url) = Self::probe_url(locked, &key) else { continue };
       let proxy = Self::find_group_member_account_locked(locked, &key)
-        .and_then(|acc| Self::resolve_account_effective_proxy(&locked.store, acc).ok())
-        .flatten();
+        .and_then(|acc| Self::account_proxy_or_closed(&locked.store, acc));
       match out.iter_mut().find(|(u, p, _)| *u == url && *p == proxy) {
         Some((_, _, keys)) => keys.push(key),
         None => out.push((url, proxy, vec![key])),
@@ -451,8 +450,7 @@ impl SessionManager {
 
   fn member_proxy_locked(locked: &InnerState, key: &AccountKey) -> Option<Url> {
     Self::find_group_member_account_locked(locked, key)
-      .and_then(|acc| Self::resolve_account_effective_proxy(&locked.store, acc).ok())
-      .flatten()
+      .and_then(|acc| Self::account_proxy_or_closed(&locked.store, acc))
   }
 
   /// 等到这个号连得上，或者对方说的「太频繁」过去了。用户按了停止、消息没了、等太久都返回 false
