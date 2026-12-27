@@ -671,9 +671,9 @@ type ModalMode =
       cuSerializeShellFileDraft: boolean;
       cuQueueStatus?: DesktopQueueStatus | null;
       cuPerms?: DesktopPermissionStatus | null;
-      localMcpEnabledDraft: boolean;
-      localMcpPortDraft: number;
       localMcpStatus?: LocalMcpStatus | null;
+      localMcpBusy?: string;
+      localMcpError?: string;
       mcpNameDraft: string;
       mcpTransportDraft: McpTransportKind;
       mcpCommandDraft: string;
@@ -4174,6 +4174,120 @@ const liteMoreOpen = new Set<string>();
 function liteMoreHtml(id: string, label: string, body: string): string {
   if (!body.trim()) return "";
   return `<details class="lite-more" data-lite-more="${id}" ${liteMoreOpen.has(id) ? "open" : ""}><summary>${escapeHtml(label)}</summary><div class="lite-more-body">${body}</div></details>`;
+}
+
+// 不是用户自己打的字（Codex、Claude Code 替他发的），在气泡上面写明是谁
+function liteSentByHtml(msg: { senderName?: string }): string {
+  const who = (msg.senderName ?? "").trim();
+  if (!who || who.startsWith("我")) return "";
+  return `<div class="lite-sent-by">${tHtml("{0} 发的", escapeHtml(who))}</div>`;
+}
+
+type SettingsModal = Extract<ModalMode, { kind: "settings" }>;
+const LITE_MCP_NAMES = { codex: "Codex", claude: "Claude Code" } as const;
+
+// 设置里「接 Codex、Claude」这一页。改一下就生效，不用点保存
+function liteMcpTabHtml(m: SettingsModal, saving: boolean): string {
+  const st = m.localMcpStatus;
+  const busy = m.localMcpBusy;
+  const off = saving || !st || busy ? "disabled" : "";
+  const row = (name: string, note: string, state: string, buttons: string) =>
+    `<div class="setting-row lite-mcp-row"><div class="setting-label">${name}<div class="lite-mcp-note ${state}">${note}</div></div>${buttons}</div>`;
+  const btn = (act: string, label: string) => `<button class="btn mini-test-btn" data-lite-mcp="${act}" type="button" ${off}>${label}</button>`;
+  const clients = (st?.clients ?? []).map((c) => {
+    const name = LITE_MCP_NAMES[c.id];
+    if (busy === c.id) return row(name, tHtml("稍等…"), "", "");
+    if (!c.found) return row(name, tHtml("这台电脑上没找到"), "", "");
+    if (!c.connected) return row(name, tHtml("还没接"), "", btn(`on:${c.id}`, tHtml("接上")));
+    return c.lastSeenMs
+      ? row(name, tHtml("能用了，它 {0} 来过", escapeHtml(formatShortTime(c.lastSeenMs))), "ok", btn(`off:${c.id}`, tHtml("断开")))
+      : row(name, tHtml("接上了。关掉 {0} 重开，跟它说「看看一桌里有哪些号」", name), "", btn(`off:${c.id}`, tHtml("断开")));
+  });
+  const files = st?.filesDir
+    ? row(tHtml("能发的文件"), tHtml("只能发这个文件夹里的：{0}", escapeHtml(st.filesDir)), "", btn("folder", tHtml("换一个")) + btn("no-folder", tHtml("不让发")))
+    : row(tHtml("能发的文件"), tHtml("现在只能发文字。要发图片、文档，选一个文件夹"), "", btn("folder", tHtml("选文件夹")));
+  const error = m.localMcpError || (st?.enabled ? st.lastError : "");
+  return `
+    <label class="setting-row" for="lite-mcp-on">
+      <span class="setting-label">${tHtml("让 Codex、Claude Code 用一桌里的号")}</span>
+      <input id="lite-mcp-on" class="setting-checkbox" type="checkbox" ${st?.enabled ? "checked" : ""} ${off} />
+    </label>
+    <div class="modal-hint">${tHtml("它们能看有哪些号、问某个号、往群里发、拿回答。拿不到你的登录，也动不了这台电脑。每问一次，耗一次那个号的额度。用的时候一桌要开着。")}</div>
+    ${error ? `<div class="mcp-test-err" role="alert">${escapeHtml(tBackend(error))}</div>` : ""}
+    ${st?.enabled ? `
+      ${clients.join("")}
+      ${files}
+      ${liteMoreHtml("mcp", t("更多"), `
+        ${row(tHtml("接到别的软件"), tHtml("复制一段话，贴给它，它会自己接。里面有密钥，只贴给你电脑上的软件"), "", btn("copy", tHtml("复制接法")))}
+        ${row(tHtml("换一把密钥"), tHtml("以前接过的都断开，上面接好的会自动换新的"), "", btn("token", tHtml("换")))}
+      `)}
+    ` : ""}
+  `;
+}
+
+function wireLiteMcpTab(redraw: () => void): void {
+  const cur = modal;
+  if (cur.kind !== "settings" || !document.querySelector("#lite-mcp-on")) return;
+  const run = async (busy: string, work: () => Promise<LocalMcpStatus | null>) => {
+    if (cur.localMcpBusy) return;
+    cur.localMcpBusy = busy;
+    cur.localMcpError = undefined;
+    redraw();
+    try {
+      cur.localMcpStatus = (await work()) ?? cur.localMcpStatus;
+    } catch (err) {
+      cur.localMcpError = String(err);
+      cur.localMcpStatus = await invoke<LocalMcpStatus>("get_local_mcp_status").catch(() => cur.localMcpStatus ?? null);
+    } finally {
+      cur.localMcpBusy = undefined;
+      if (modal === cur) redraw();
+    }
+  };
+  const update = (busy: string, change: { enabled?: boolean; filesDir?: string; newToken?: boolean }) =>
+    run(busy, () => invoke<LocalMcpStatus>("update_local_mcp_server", change));
+  document.querySelector<HTMLInputElement>("#lite-mcp-on")?.addEventListener("change", (ev) => {
+    void update("on", { enabled: (ev.currentTarget as HTMLInputElement).checked });
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-lite-mcp]").forEach((b) => {
+    b.addEventListener("click", () => {
+      const [act, client] = (b.dataset.liteMcp ?? "").split(":");
+      if (act === "on" || act === "off") {
+        void run(client, () => invoke<LocalMcpStatus>("link_local_mcp_client", { client, on: act === "on" }));
+      } else if (act === "folder") {
+        void run("folder", async () => {
+          const filesDir = await invoke<string | null>("pick_download_directory", { currentDirectory: cur.localMcpStatus?.filesDir || null });
+          return filesDir ? invoke<LocalMcpStatus>("update_local_mcp_server", { filesDir }) : null;
+        });
+      } else if (act === "no-folder") {
+        void update("folder", { filesDir: "" });
+      } else if (act === "token") {
+        void update("token", { newToken: true });
+      } else if (act === "copy") {
+        void invoke<string>("local_mcp_how_to").then((text) => copyTextWithFlash(text, b)).catch((err) => {
+          cur.localMcpError = String(err);
+          redraw();
+        });
+      }
+    });
+  });
+  watchLiteMcp(cur);
+}
+
+// 停在这一页时隔两秒看一眼：它们来过了，字马上变
+let liteMcpTimer = 0;
+function watchLiteMcp(cur: SettingsModal): void {
+  window.clearTimeout(liteMcpTimer);
+  liteMcpTimer = window.setTimeout(async () => {
+    if (modal !== cur || cur.tab !== "mcp") return;
+    const st = cur.localMcpBusy ? null : await invoke<LocalMcpStatus>("get_local_mcp_status").catch(() => null);
+    if (modal !== cur || cur.tab !== "mcp") return;
+    if (st && !cur.localMcpBusy && JSON.stringify(st) !== JSON.stringify(cur.localMcpStatus)) {
+      cur.localMcpStatus = st;
+      render();
+    } else {
+      watchLiteMcp(cur);
+    }
+  }, 2000);
 }
 
 // 错误后面的数字给日志看就行，不给人看
@@ -14647,6 +14761,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       { id: "general", label: t("常规") },
       { id: "appearance", label: t("外观") },
       { id: "notifications", label: t("消息提醒") },
+      ...(isMobile ? [] : [{ id: "mcp" as const, label: t("接 Codex、Claude") }]),
       { id: "network" as const, label: t("关于与反馈") },
     ];
     const requestedTab = modal.tab;
@@ -15318,122 +15433,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     `;
 
     const sModal = modal;
-    const localMcpSt = sModal.localMcpStatus;
-    const mcpServers = state.settings.mcpServers ?? [];
-    const mcpListHtml =
-      mcpServers.length === 0
-        ? `<div class="group-picker-empty">${tHtml("暂未接入外部 MCP 工具，可点击下方预设或手动添加。")}</div>`
-        : mcpServers
-            .map((srv) => {
-              const summary =
-                srv.transport === "stdio"
-                  ? `${srv.command} ${srv.args.join(" ")}`.trim()
-                  : srv.url;
-              const testing = sModal.mcpTestingId === srv.id;
-              const testRes = sModal.mcpTestResults[srv.id];
-              const testBadge = testRes
-                ? testRes.ok
-                  ? `<div class="mcp-test-ok">${tHtml("已发现 {0} 个工具：{1}", testRes.tools.length, escapeHtml(testRes.tools.map((x) => x.name).slice(0, 6).join(", ")))}</div>`
-                  : `<div class="mcp-test-err">${escapeHtml(testRes.error || t("连接失败"))}</div>`
-                : "";
-              return `
-                <div class="ext-agent-card mcp-server-row">
-                  <div class="ext-agent-main">
-                    <div class="ext-agent-meta">
-                      <div class="ext-agent-name">${escapeHtml(srv.name)} <span class="ext-cap-badge">${srv.transport === "http" ? "HTTP" : "Stdio"}</span></div>
-                      <div class="ext-agent-desc">${escapeHtml(summary)}</div>
-                      ${testBadge}
-                    </div>
-                  </div>
-                  <div class="ext-agent-actions">
-                    <label class="mcp-toggle-label">
-                      <input type="checkbox" class="setting-checkbox" data-mcp-toggle-id="${escapeHtml(srv.id)}" ${srv.enabled ? "checked" : ""} ${saving ? "disabled" : ""} />
-                      <span>${tHtml("启用")}</span>
-                    </label>
-                    <button class="mini-btn" data-mcp-test-id="${escapeHtml(srv.id)}" type="button" ${saving || testing ? "disabled" : ""}>${testing ? t("测试中...") : t("测试连接")}</button>
-                    <button class="mini-link-btn danger" data-mcp-del-id="${escapeHtml(srv.id)}" type="button" ${saving ? "disabled" : ""}>${tHtml("删除")}</button>
-                  </div>
-                </div>
-              `;
-            })
-            .join("");
-
-    const mcpTabHtml = `
-      <div class="mcp-section-box">
-        <div class="mcp-section-head">
-          <span class="mcp-section-title">${tHtml("本地 MCP Server（开放一桌能力给 Claude Code / Codex）")}</span>
-          <span class="cu-perm-pill ${localMcpSt?.running ? "ok" : "warn"}">${localMcpSt?.running ? tHtml("运行中") : tHtml("未启动")}</span>
-        </div>
-        <label class="modal-check-row">
-          <input id="mcp-local-enabled" class="setting-checkbox" type="checkbox" ${modal.localMcpEnabledDraft ? "checked" : ""} ${saving ? "disabled" : ""} />
-          <span>${tHtml("开启本地 HTTP MCP 服务（仅监听 127.0.0.1，支持外部 Agent 识别在线账号并调用多平台/群聊/笔记，不暴露 Cookie）")}</span>
-        </label>
-        <div class="cu-grid-row">
-          <div class="cu-field cu-field-sm">
-            <label class="modal-desc" for="mcp-local-port">${tHtml("监听端口")}</label>
-            <input id="mcp-local-port" class="modal-input" type="number" min="1024" max="65535" value="${modal.localMcpPortDraft}" ${saving ? "disabled" : ""} />
-          </div>
-          <div class="cu-field">
-            <label class="modal-desc">${tHtml("服务地址")}</label>
-            <input class="modal-input" readonly value="${escapeHtml(localMcpSt?.endpoint || `http://127.0.0.1:${modal.localMcpPortDraft}/mcp`)}" />
-          </div>
-        </div>
-        <div class="mcp-btn-row">
-          <button id="mcp-local-save-btn" class="mini-btn primary" type="button" ${saving ? "disabled" : ""}>${tHtml("保存本地服务")}</button>
-          <button id="mcp-local-regen-btn" class="mini-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("重置密钥")}</button>
-          <button id="mcp-local-copy-cfg-btn" class="mini-btn" type="button">${tHtml("复制 Claude / Codex 配置")}</button>
-        </div>
-        ${localMcpSt?.lastError ? `<div class="mcp-test-err">${escapeHtml(localMcpSt.lastError)}</div>` : ""}
-      </div>
-
-      <div class="mcp-section-box">
-        <div class="mcp-section-title">${tHtml("接入外部 MCP 工具（内置大脑自动调用）")}</div>
-        <div class="skill-presets-row">
-          <span class="skill-presets-label">${tHtml("预设：")}</span>
-          <button class="skill-preset-chip" data-mcp-preset="playwright" type="button">+ Playwright ${tHtml("浏览器")}</button>
-          <button class="skill-preset-chip" data-mcp-preset="filesystem" type="button">+ ${tHtml("桌面文件")}</button>
-          <button class="skill-preset-chip" data-mcp-preset="http" type="button">+ HTTP MCP</button>
-        </div>
-        <div class="cu-grid-row">
-          <div class="cu-field">
-            <input id="mcp-srv-name" class="modal-input" maxlength="40" placeholder="${tHtml("扩展名称（如：Playwright）")}" value="${escapeHtml(modal.mcpNameDraft)}" ${saving ? "disabled" : ""} />
-          </div>
-          <div class="cu-field cu-field-sm">
-            <select id="mcp-srv-transport" class="modal-input" ${saving ? "disabled" : ""}>
-              <option value="stdio" ${modal.mcpTransportDraft === "stdio" ? "selected" : ""}>Stdio</option>
-              <option value="http" ${modal.mcpTransportDraft === "http" ? "selected" : ""}>HTTP</option>
-            </select>
-          </div>
-        </div>
-        ${
-          modal.mcpTransportDraft === "stdio"
-            ? `
-              <div class="cu-grid-row">
-                <div class="cu-field cu-field-sm">
-                  <input id="mcp-srv-cmd" class="modal-input" placeholder="${tHtml("命令（如 npx）")}" value="${escapeHtml(modal.mcpCommandDraft)}" ${saving ? "disabled" : ""} />
-                </div>
-                <div class="cu-field">
-                  <input id="mcp-srv-args" class="modal-input" placeholder="${tHtml("参数（空格分隔，如 @playwright/mcp@latest）")}" value="${escapeHtml(modal.mcpArgsDraft)}" ${saving ? "disabled" : ""} />
-                </div>
-              </div>
-            `
-            : `
-              <div class="cu-grid-row">
-                <div class="cu-field">
-                  <input id="mcp-srv-url" class="modal-input" placeholder="http://127.0.0.1:8931/mcp" value="${escapeHtml(modal.mcpUrlDraft)}" ${saving ? "disabled" : ""} />
-                </div>
-                <div class="cu-field cu-field-sm">
-                  <input id="mcp-srv-token" class="modal-input" type="password" placeholder="${tHtml("Bearer Token（可选）")}" value="${escapeHtml(modal.mcpTokenDraft)}" ${saving ? "disabled" : ""} />
-                </div>
-              </div>
-            `
-        }
-        <div class="mcp-btn-row">
-          <button id="mcp-srv-add-btn" class="mini-btn primary" type="button" ${saving ? "disabled" : ""}>+ ${tHtml("添加 MCP 扩展")}</button>
-        </div>
-        <div class="mcp-list-wrap">${mcpListHtml}</div>
-      </div>
-    `;
+    const mcpTabHtml = liteMcpTabHtml(sModal, saving);
 
     const gwSt = modal.gwStatus;
     const gwCfg = state.settings.localGateway;
@@ -15685,10 +15685,10 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                 </div>
                 ${modal.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(modal.error))}</div>` : ""}
                 <div class="settings-content-footer">
-                  <span class="modal-hint">${tHtml("外观与主题即时生效；其余选项点「保存」应用")}</span>
+                  <span class="modal-hint">${activeTab === "mcp" ? tHtml("这一页改了马上生效，不用点保存") : tHtml("外观与主题即时生效；其余选项点「保存」应用")}</span>
                   <div style="display:flex;gap:8px;flex-shrink:0;">
                     <button id="modal-cancel-btn" class="btn" type="button" ${saving ? "disabled" : ""}>${tHtml("关闭")}</button>
-                    <button id="modal-confirm-btn" class="btn primary" type="button" ${saving ? "disabled" : ""}>${saving ? t("保存中...") : t("保存")}</button>
+                    ${activeTab === "mcp" ? "" : `<button id="modal-confirm-btn" class="btn primary" type="button" ${saving ? "disabled" : ""}>${saving ? t("保存中...") : t("保存")}</button>`}
                   </div>
                 </div>
               </div>
@@ -19764,6 +19764,7 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
                   ${timeDividerHtml}
                   <div class="group-msg user" data-msg-id="${escapeHtml(msg.id)}">
                     <div class="group-msg-user-col">
+                      ${liteSentByHtml(msg)}
                       <div class="group-bubble user">
                         ${userMediaHtml}
                         ${msg.content.trim() ? `<div class="group-msg-text md-rendered">${renderMessageTextWithMentions(msg.content, [])}</div>` : ""}
@@ -21796,6 +21797,7 @@ function renderGroupMessagesHtml(
                 ${timeDividerHtml}
                 <div class="group-msg user" data-msg-id="${escapeHtml(msg.id)}">
                   <div class="group-msg-user-col">
+                    ${liteSentByHtml(msg)}
                     <div class="group-bubble user">
                       ${targetSummary}
                       ${userTextHtml}
@@ -26773,7 +26775,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     if (modal.kind !== "none") return;
     const bridgeCfg = state.settings.browserBridge;
     const cu = state.settings.computerUse;
-    const lm = state.settings.localMcp;
     const gw = state.settings.localGateway;
     const isMobile = isMobilePlatform(state.platform);
     const resolvedTab: SettingsTab =
@@ -26868,8 +26869,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       cuSerializeShellFileDraft: Boolean(cu?.serializeShellAndFile),
       cuQueueStatus: null,
       cuPerms: null,
-      localMcpEnabledDraft: Boolean(lm?.enabled),
-      localMcpPortDraft: lm?.port ?? 19732,
       localMcpStatus: null,
       mcpNameDraft: "",
       mcpTransportDraft: "stdio",
@@ -26916,8 +26915,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         })
         .catch(() => {});
       startImStatusPolling(openingModal);
-      const initMcpEnabled = openingModal.localMcpEnabledDraft;
-      const initMcpPort = openingModal.localMcpPortDraft;
       const initGwEnabled = openingModal.gwEnabledDraft;
       const initGwPort = openingModal.gwPortDraft;
       const initGwAllowLan = openingModal.gwAllowLanDraft;
@@ -26938,12 +26935,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           if (queueSt) openingModal.cuQueueStatus = queueSt;
           if (mcpSt) {
             openingModal.localMcpStatus = mcpSt;
-            if (openingModal.localMcpEnabledDraft === initMcpEnabled) {
-              openingModal.localMcpEnabledDraft = mcpSt.enabled;
-            }
-            if (openingModal.localMcpPortDraft === initMcpPort) {
-              openingModal.localMcpPortDraft = mcpSt.port;
-            }
           }
           if (gwSt) {
             openingModal.gwStatus = gwSt;
@@ -32455,67 +32446,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     void invoke("stop_desktop_control").catch(() => {});
   });
 
-  document.querySelector<HTMLInputElement>("#mcp-local-enabled")?.addEventListener("change", (ev) => {
-    if (modal.kind !== "settings") return;
-    modal.localMcpEnabledDraft = (ev.currentTarget as HTMLInputElement).checked;
-  });
-  document.querySelector<HTMLInputElement>("#mcp-local-port")?.addEventListener("input", (ev) => {
-    if (modal.kind !== "settings") return;
-    const val = Number((ev.currentTarget as HTMLInputElement).value);
-    if (Number.isFinite(val)) modal.localMcpPortDraft = Math.round(val);
-  });
-  const saveLocalMcp = async (regenerateToken: boolean) => {
-    const cur = modal;
-    if (cur.kind !== "settings" || cur.saving) return;
-    cur.saving = true;
-    cur.error = undefined;
-    rerenderPreservingScroll();
-    try {
-      const st = await invoke<LocalMcpStatus>("update_local_mcp_server", {
-        enabled: cur.localMcpEnabledDraft,
-        port: Math.max(1024, Math.min(65535, cur.localMcpPortDraft || 19732)),
-        regenerateToken,
-      });
-      if (modal === cur) {
-        cur.localMcpStatus = st;
-        cur.localMcpEnabledDraft = st.enabled;
-        cur.localMcpPortDraft = st.port;
-        showInlineNotice(regenerateToken ? t("本地 MCP 密钥已重置") : t("本地 MCP 服务配置已保存"));
-      }
-    } catch (err) {
-      if (modal === cur) cur.error = String(err);
-    } finally {
-      cur.saving = false;
-      if (modal === cur) rerenderPreservingScroll();
-    }
-  };
-  document.querySelector("#mcp-local-save-btn")?.addEventListener("click", () => {
-    void saveLocalMcp(false);
-  });
-  document.querySelector("#mcp-local-regen-btn")?.addEventListener("click", () => {
-    void saveLocalMcp(true);
-  });
-  document.querySelector("#mcp-local-copy-cfg-btn")?.addEventListener("click", (ev) => {
-    if (modal.kind !== "settings") return;
-    const st = modal.localMcpStatus;
-    const endpoint = st?.endpoint || `http://127.0.0.1:${modal.localMcpPortDraft || 19732}/mcp`;
-    const token = st?.token || "";
-    const jsonSnippet = JSON.stringify(
-      {
-        mcpServers: {
-          "diehao-desktop": {
-            type: "http",
-            url: endpoint,
-            headers: token ? { Authorization: `Bearer ${token}` } : {},
-          },
-        },
-      },
-      null,
-      2
-    );
-    void copyTextWithFlash(jsonSnippet, ev.currentTarget as HTMLButtonElement);
-    showInlineNotice(t("已复制 MCP 配置 JSON"));
-  });
+  wireLiteMcpTab(rerenderPreservingScroll);
 
   document.querySelectorAll<HTMLButtonElement>("[data-mcp-preset]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -33425,29 +33356,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
               }
             } catch (cuErr) {
               currentModal.error = String(cuErr);
-              saved = false;
-            }
-          }
-        }
-        if (saved && !isMobilePlatform(state.platform)) {
-          const prevMcp = snapshot?.settings.localMcp;
-          const nextMcpPort = Math.max(1024, Math.min(65535, currentModal.localMcpPortDraft || 19732));
-          const mcpChanged =
-            Boolean(currentModal.localMcpEnabledDraft) !== Boolean(prevMcp?.enabled) ||
-            nextMcpPort !== (prevMcp?.port ?? 19732);
-          if (mcpChanged) {
-            try {
-              const mcpSt = await invoke<LocalMcpStatus>("update_local_mcp_server", {
-                enabled: currentModal.localMcpEnabledDraft,
-                port: nextMcpPort,
-                regenerateToken: false,
-              });
-              currentModal.localMcpStatus = mcpSt;
-              currentModal.localMcpEnabledDraft = mcpSt.enabled;
-              currentModal.localMcpPortDraft = mcpSt.port;
-              snapshot = await invoke<ManagerSnapshot>("get_manager_state");
-            } catch (mcpErr) {
-              currentModal.error = String(mcpErr);
               saved = false;
             }
           }

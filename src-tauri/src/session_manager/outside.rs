@@ -100,23 +100,23 @@ impl SessionManager {
         }
       })
       .collect();
-    out.extend(locked.store.external_agents.iter().filter(|e| e.host_device_id.is_none()).filter_map(|e| {
+    out.extend(locked.store.external_agents.iter().filter(|e| !e.enable_computer_use && Self::resolve_remote_target_for_external(&locked, e).is_none()).map(|e| {
       let service = if crate::claude_code::is_claude(e) {
         "Claude"
       } else if crate::grok_cli::is_grok(e) {
         "Grok"
       } else {
-        return None;
+        "API"
       };
       let key = e.account_key();
-      Some(OutsideAccount {
+      OutsideAccount {
         busy: Self::outside_busy_locked(&locked, &key),
         name: e.name.clone(),
         service,
         why_not: None,
         quota_left: None,
         key,
-      })
+      }
     }));
     out
   }

@@ -225,7 +225,7 @@ fn read_files(args: &Value, folder: &str) -> Result<Option<Vec<DirectUploadAttac
     return Err(format!("一次最多发 {MAX_FILES} 个文件"));
   }
   if folder.trim().is_empty() {
-    return Err("主人还没选能发哪个文件夹里的文件。请他打开一桌的「设置 → 给 Codex、Claude 用」，在「能发的文件」那里选一个".to_string());
+    return Err("主人还没选能发哪个文件夹里的文件。请他打开一桌的「设置 → 接 Codex、Claude」，在「能发的文件」那里选一个".to_string());
   }
   let root = std::fs::canonicalize(folder).map_err(|_| format!("选好的文件夹不在了：{folder}。请主人在一桌的设置里重选"))?;
   let mut out = Vec::with_capacity(list.len());

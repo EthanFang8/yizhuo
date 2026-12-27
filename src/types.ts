@@ -251,6 +251,15 @@ export interface LocalMcpServerConfig {
   enabled: boolean;
   port: number;
   token: string;
+  filesDir?: string;
+}
+
+/** Codex 或 Claude Code 接上了没有 */
+export interface LocalMcpClient {
+  id: "codex" | "claude";
+  found: boolean;
+  connected: boolean;
+  lastSeenMs: number;
 }
 
 export interface LocalMcpStatus {
@@ -261,6 +270,8 @@ export interface LocalMcpStatus {
   token: string;
   endpoint: string;
   lastError?: string | null;
+  filesDir: string;
+  clients: LocalMcpClient[];
 }
 
 export interface McpDiscoveredToolInfo {

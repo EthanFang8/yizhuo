@@ -456,3 +456,11 @@ button.lite-blast-row:hover { background: rgba(59, 130, 246, 0.07); }
 :root[data-theme="dark"] .lite-direct-face > .wx-hdr-presence { box-shadow: 0 0 0 2px #1b2233; }
 .lite-direct-face > img, .lite-direct-face > .cue-direct-logo { width: 30px; height: 30px; margin: 0; border-radius: 9px; object-fit: cover; overflow: hidden; }
 .group-msg-avatar-btn { -webkit-touch-callout: none; }
+
+/* 设置里「接 Codex、Claude」 */
+.lite-mcp-row { cursor: default; }
+.lite-mcp-note { margin-top: 2px; font-size: 12px; font-weight: 400; line-height: 1.5; color: var(--text-muted); overflow-wrap: anywhere; }
+.lite-mcp-note.ok { color: #16a34a; }
+:root[data-theme="dark"] .lite-mcp-note.ok { color: #4ade80; }
+/* 不是自己打的字，写明是谁替你发的 */
+.lite-sent-by { margin: 0 4px 3px; font-size: 11.5px; color: var(--text-muted); text-align: right; }
