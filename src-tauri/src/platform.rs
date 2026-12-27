@@ -491,7 +491,7 @@ pub fn parse_account_proxy(raw: &str) -> Result<Option<url::Url>, String> {
   if !SUPPORTS_ACCOUNT_PROXY {
     return Err("当前平台不支持账号代理".to_string());
   }
-  let invalid = || "请输入有效的代理地址（http://、https:// 或 socks5://，支持 user:pass@主机:端口）".to_string();
+  let invalid = || "代理地址不对。要带端口，像 http://1.2.3.4:8080 或 socks5://1.2.3.4:1080".to_string();
   if raw.bytes().any(|byte| byte.is_ascii_whitespace()) {
     return Err(invalid());
   }
@@ -6379,107 +6379,15 @@ pub async fn probe_proxy_exit_ip(raw_proxy: &str) -> Option<(String, Option<Stri
   }
   let client = builder.build().ok()?;
 
-  let mut set: tokio::task::JoinSet<Option<(String, Option<String>)>> = tokio::task::JoinSet::new();
-
-  {
-    let c = client.clone();
-    set.spawn(async move {
-      let resp = c.get("https://ipinfo.io/json").send().await.ok()?;
-      if !resp.status().is_success() {
-        return None;
-      }
-      let val = resp.json::<serde_json::Value>().await.ok()?;
-      let ip = parse_valid_exit_ip(val.get("ip")?.as_str()?)?;
-      let country = val.get("country").and_then(|v| v.as_str()).unwrap_or("");
-      let city = val.get("city").and_then(|v| v.as_str()).unwrap_or("");
-      Some((ip, format_exit_location(country, city)))
-    });
-  }
-
-  {
-    let c = client.clone();
-    set.spawn(async move {
-      let resp = c.get("https://1.1.1.1/cdn-cgi/trace").send().await.ok()?;
-      if !resp.status().is_success() {
-        return None;
-      }
-      let body = resp.text().await.ok()?;
-      let mut ip: Option<String> = None;
-      let mut loc: Option<String> = None;
-      for line in body.lines() {
-        if let Some(v) = line.strip_prefix("ip=") {
-          ip = parse_valid_exit_ip(v);
-        } else if let Some(v) = line.strip_prefix("loc=") {
-          let trimmed = v.trim();
-          if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("XX") {
-            loc = Some(trimmed.to_string());
-          }
-        }
-      }
-      ip.map(|addr| (addr, loc))
-    });
-  }
-
-  {
-    let c = client.clone();
-    set.spawn(async move {
-      let resp = c.get("https://api.ipify.org?format=json").send().await.ok()?;
-      if !resp.status().is_success() {
-        return None;
-      }
-      let val = resp.json::<serde_json::Value>().await.ok()?;
-      let ip = parse_valid_exit_ip(val.get("ip")?.as_str()?)?;
-      Some((ip, None))
-    });
-  }
-
-  let mut fallback_ip: Option<(String, Option<String>)> = None;
-  let mut grace_deadline: Option<tokio::time::Instant> = None;
-
-  while !set.is_empty() {
-    let next_res = if let Some(deadline) = grace_deadline {
-      match tokio::time::timeout_at(deadline, set.join_next()).await {
-        Ok(item) => item,
-        Err(_) => break,
-      }
-    } else {
-      set.join_next().await
-    };
-    let Some(joined) = next_res else {
-      break;
-    };
-    if let Ok(Some((ip, loc))) = joined {
-      if loc.is_some() {
-        set.abort_all();
-        return Some((ip, loc));
-      }
-      if fallback_ip.is_none() {
-        fallback_ip = Some((ip, None));
-        grace_deadline = Some(tokio::time::Instant::now() + std::time::Duration::from_millis(800));
-      }
-    }
-  }
-  set.abort_all();
-  if fallback_ip.is_some() {
-    return fallback_ip;
-  }
-
-  let resp = client
-    .get("http://ip-api.com/json/?fields=status,query,countryCode,city")
-    .send()
-    .await
-    .ok()?;
+  // 只问 Cloudflare 一家，而且是从代理里问
+  let resp = client.get("https://1.1.1.1/cdn-cgi/trace").send().await.ok()?;
   if !resp.status().is_success() {
     return None;
   }
-  let val = resp.json::<serde_json::Value>().await.ok()?;
-  if val.get("status").and_then(|v| v.as_str()) != Some("success") {
-    return None;
-  }
-  let ip = parse_valid_exit_ip(val.get("query")?.as_str()?)?;
-  let country = val.get("countryCode").and_then(|v| v.as_str()).unwrap_or("");
-  let city = val.get("city").and_then(|v| v.as_str()).unwrap_or("");
-  Some((ip, format_exit_location(country, city)))
+  let body = resp.text().await.ok()?;
+  let field = |name: &str| body.lines().find_map(|line| line.strip_prefix(name)).map(str::trim);
+  let ip = parse_valid_exit_ip(field("ip=")?)?;
+  Some((ip, format_exit_location(field("loc=").unwrap_or(""), "")))
 }
 
 #[cfg(windows)]

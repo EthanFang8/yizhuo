@@ -2765,3 +2765,16 @@
     drop(locked);
     let _ = std::fs::remove_dir_all(&temp_dir);
   }
+
+  #[test]
+  fn a_filled_in_proxy_never_turns_into_a_direct_connection() {
+    let store = AccountsStoreFile::default();
+    let mut acc = make_test_account(ProviderId::muse(), "11111111-1111-4111-8111-111111111111", "a");
+    assert_eq!(SessionManager::account_proxy_or_closed(&store, &acc), None);
+    acc.proxy_url = Some("socks5://u:p@10.0.0.2:1080".into());
+    assert_eq!(SessionManager::account_proxy_or_closed(&store, &acc).unwrap().host_str(), Some("10.0.0.2"));
+    // 存的代理坏了：给一个连不上的地址，不能是空的
+    acc.proxy_url = Some("ftp://坏掉的".into());
+    assert!(SessionManager::resolve_account_effective_proxy(&store, &acc).is_err());
+    assert_eq!(SessionManager::account_proxy_or_closed(&store, &acc).unwrap().port(), Some(9));
+  }

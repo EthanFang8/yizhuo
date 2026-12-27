@@ -2719,6 +2719,12 @@ impl SessionManager {
     Ok(None)
   }
 
+  /// 填了代理却读不出来时，给一个肯定连不上的地址。宁可连不上，也不悄悄改走电脑的网络
+  pub(crate) fn account_proxy_or_closed(store: &AccountsStoreFile, account: &AccountRecord) -> Option<Url> {
+    Self::resolve_account_effective_proxy(store, account)
+      .unwrap_or_else(|_| Url::parse("http://127.0.0.1:9").ok())
+  }
+
   pub(crate) fn resolve_account_effective_proxy(
     store: &AccountsStoreFile,
     account: &AccountRecord,

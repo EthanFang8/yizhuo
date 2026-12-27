@@ -59,7 +59,7 @@ impl SessionManager {
     let acc = store.accounts.iter().find(|a| {
       a.provider_id == pid && a.uuid == norm_uuid && a.auth_state != AuthState::LoggedOut
     })?;
-    let proxy_url = Self::resolve_account_effective_proxy(store, acc).ok().flatten();
+    let proxy_url = Self::account_proxy_or_closed(store, acc);
     let timezone = acc.timezone.clone().or_else(|| {
       acc.proxy_pool_id.as_deref().and_then(|pool_id| {
         store

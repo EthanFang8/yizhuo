@@ -300,7 +300,6 @@ function parseBatchCookieItems(
 type AccountDraft = {
   draft: string;
   proxyDraft: string;
-  proxyViaRelayDraft?: boolean;
   proxyPoolIdDraft: string;
   proxyPoolNodeIdDraft: string;
   timezoneDraft: string;
@@ -313,7 +312,6 @@ type AccountDraft = {
   error?: string;
   saving?: boolean;
   proxyTesting?: boolean;
-  proxyRotating?: boolean;
   proxyTestResult?: ProxyTestResult | null;
   confirmClear?: boolean;
   lightweightChat?: boolean;
@@ -3909,7 +3907,7 @@ function liteAccountStatus(state: ManagerSnapshot, acc: AccountRecord): LiteRowS
   );
   if (waitingInGroup || waitingDirect) return { text: t("等审批"), tone: "wait" };
   const link = liteLinkKind(state, acc);
-  if (link === "offline") return { text: t("连不上"), title: t("网络恢复后自动重连"), tone: "warn" };
+  if (link === "offline") return { text: t("连不上"), title: acc.proxyUrl ? t("这个号填了代理，去它的「名字和设置」里测一下") : t("网络恢复后自动重连"), tone: "warn" };
   if (link === "blocked") return { text: t("被限制"), title: t("被平台限制了，去它的主聊天看看"), tone: "warn" };
   const presence = resolveAccountPresence(state, acc);
   if (presence.state === "offline" || acc.authState !== "authenticated") {
@@ -4183,6 +4181,39 @@ function liteSentByHtml(msg: { senderName?: string }): string {
   const who = (msg.senderName ?? "").trim();
   if (!who || who.startsWith("我")) return "";
   return `<div class="lite-sent-by">${tHtml("{0} 发的", escapeHtml(who))}</div>`;
+}
+
+// 代理测完，用一句话说通不通、为什么
+function liteProxyResultText(res: ProxyTestResult, site: string): string {
+  const sec = Math.max(0.1, res.latencyMs / 1000).toFixed(1);
+  if (res.ok) {
+    if (!res.usedProxy) return t("没填代理，用电脑的网络能连上 {0}，{1} 秒。", site, sec);
+    if (!res.exitIp) return t("通了，能连上 {0}，{1} 秒。", site, sec);
+    const place = liteCountryName(res.exitLocation);
+    return t("通了，能连上 {0}，{1} 秒。对方看到的地址是 {2}。", site, sec, place ? `${res.exitIp}（${place}）` : res.exitIp);
+  }
+  const why = res.message;
+  if (res.statusCode === 407 || /407|认证|鉴权|用户名或密码/.test(why)) return t("没通：代理的用户名或密码不对。");
+  if (res.statusCode) {
+    return res.usedProxy
+      ? t("代理是通的，但 {0} 没让进（{1}），这个号用它可能连不上。", site, res.statusCode)
+      : t("网络是通的，但 {0} 没让进（{1}）。", site, res.statusCode);
+  }
+  if (!res.usedProxy) return t("没填代理，用电脑的网络连不上 {0}。", site);
+  if (/DNS|lookup|No such host|不知道这样的主机|11001/i.test(why)) return t("没通：找不到这个代理地址，看看有没有写错。");
+  if (/超时/.test(why)) return t("没通：等了很久没回应，代理可能没开，或者地址不对。");
+  if (/拒绝连接|refused|积极拒绝|10061/i.test(why)) return t("没通：代理没开，或者端口写错了。");
+  if (/CONNECT 失败|拒绝 CONNECT|HTTP 50\d|建连失败/i.test(why)) return t("没通：代理能连上，但从它那儿到不了 {0}。", site);
+  return t("没通：代理连上了又断开，看看开头是不是写对了（http:// 还是 socks5://）。");
+}
+
+function liteCountryName(code: string | null | undefined): string {
+  if (!code || !/^[A-Z]{2}$/.test(code)) return "";
+  try {
+    return new Intl.DisplayNames([getLanguage()], { type: "region" }).of(code) ?? "";
+  } catch {
+    return "";
+  }
 }
 
 type SettingsModal = Extract<ModalMode, { kind: "settings" }>;
@@ -5886,11 +5917,13 @@ function liteWaitingLinkText(msg: GroupChatMessage): string {
 }
 
 function renderLiteOfflineBar(state: ManagerSnapshot, group: GroupChatRecord): string {
-  const names = group.members.filter((m) => liteLinkKind(state, m) === "offline").map((m) => resolveMemberMeta(state, m).alias);
+  const down = group.members.filter((m) => liteLinkKind(state, m) === "offline");
+  const names = down.map((m) => resolveMemberMeta(state, m).alias);
   if (names.length === 0) return "";
+  const proxied = down.some((m) => state.accounts.some((a) => sameAccountKey(a, m) && a.proxyUrl));
   const who = names.length > 3 ? t("{0} 等 {1} 个", names.slice(0, 3).join(t("、")), names.length) : names.join(t("、"));
   return `<div class="lite-live-bar offline" role="status">
-    <span>${tHtml("{0} 连不上，网络恢复后自动重连", escapeHtml(who))}</span>
+    <span>${proxied ? tHtml("{0} 连不上，会自动重连。填了代理的，去它的「名字和设置」里测一下", escapeHtml(who)) : tHtml("{0} 连不上，网络恢复后自动重连", escapeHtml(who))}</span>
     <button class="mini-btn" data-lite-do="check-links" type="button" ${liteCheckingLinks ? "disabled" : ""}>${liteCheckingLinks ? tHtml("正在试…") : tHtml("现在试试")}</button>
   </div>`;
 }
@@ -15669,7 +15702,6 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       ? t("备注名称（留空则自动获取登录邮箱）")
       : t("备注名称（留空保留原备注）");
     const testRes = modal.proxyTestResult;
-    const proxyRotating = Boolean(modal.proxyRotating);
     const renameAcc = modal.kind === "rename" ? modal.account : null;
     const currentAcc = renameAcc
       ? (state.accounts.find(
@@ -15686,9 +15718,6 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const selectedPool = accountModal.proxyPoolIdDraft
       ? pools.find((pl) => pl.id === accountModal.proxyPoolIdDraft) ?? null
       : null;
-    const hasSessionTemplate = selectedPool
-      ? selectedPool.proxies.some((p) => /\{session\}|%7bsession%7d/i.test(p))
-      : /\{session\}|%7bsession%7d/i.test(modal.proxyDraft);
     const poolNodeOptions = selectedPool
       ? [
           ...(selectedPool.subscriptionNodes ?? [])
@@ -15722,8 +15751,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             </label>
           ` : ""}
           ${cookieInfo ? `<div class="cookie-detail-box ${cookieInfo.tone}" title="${escapeHtml(cookieInfo.tooltip)}"><span class="cookie-expiry-dot"></span><span>${escapeHtml(cookieInfo.detailText)}</span></div>` : ""}
-          ${liteMobileAccount ? "" : liteMoreHtml("account", t("更多（一般不用动）"), `
-          ${supportsProxy ? `
+          ${supportsProxy ? liteMoreHtml("proxy", currentAcc?.proxyUrl ? t("代理（已填）") : t("代理（可以不填）"), `
             ${pools.length > 0 ? `
               <label class="modal-desc" for="modal-proxy-pool-select">${tHtml("代理方式（绑定代理池或使用独立代理）")}</label>
               <select id="modal-proxy-pool-select" class="modal-input modal-select" ${saving || proxyTesting ? "disabled" : ""}>
@@ -15750,52 +15778,20 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                         )
                         .join("")}
                     </select>
-                    ${!creating && hasSessionTemplate ? `<button id="proxy-rotate-session-btn" class="btn mini-test-btn" type="button" ${saving || proxyTesting || proxyRotating ? "disabled" : ""}>${proxyRotating ? t("切换中...") : t("换 IP")}</button>` : ""}
-                    <button id="proxy-test-btn" class="btn mini-test-btn" type="button" ${saving || proxyTesting || proxyRotating ? "disabled" : ""}>${proxyTesting ? t("探测中...") : t("测速查IP")}</button>
+                    <button id="proxy-test-btn" class="btn mini-test-btn" type="button" ${saving || proxyTesting ? "disabled" : ""}>${proxyTesting ? t("正在测…") : t("测一下")}</button>
                   </div>
                 `
                 : `
-                  <label class="modal-desc" for="modal-proxy-input">${tHtml("独立代理（HTTP / HTTPS / SOCKS5，留空使用系统网络）")}</label>
                   <div class="proxy-input-row">
-                    <input id="modal-proxy-input" class="modal-input" maxlength="512" placeholder="${tHtml("http:// / https:// / socks5://user:pass@ip:port")}" value="${escapeHtml(modal.proxyDraft)}" autocomplete="off" spellcheck="false" ${saving ? "disabled" : ""} />
-                    ${!creating && hasSessionTemplate ? `<button id="proxy-rotate-session-btn" class="btn mini-test-btn" type="button" ${saving || proxyTesting || proxyRotating ? "disabled" : ""}>${proxyRotating ? t("切换中...") : t("换 IP")}</button>` : ""}
-                    <button id="proxy-test-btn" class="btn mini-test-btn" type="button" ${saving || proxyTesting || proxyRotating ? "disabled" : ""}>${proxyTesting ? t("探测中...") : t("测速查IP")}</button>
+                    <input id="modal-proxy-input" class="modal-input" maxlength="512" placeholder="${tHtml("例如 http://1.2.3.4:8080")}" aria-label="${tHtml("代理地址")}" value="${escapeHtml(modal.proxyDraft)}" autocomplete="off" spellcheck="false" ${saving ? "disabled" : ""} />
+                    <button id="proxy-test-btn" class="btn mini-test-btn" type="button" ${saving || proxyTesting ? "disabled" : ""}>${proxyTesting ? t("正在测…") : t("测一下")}</button>
                   </div>
-                  ${
-                    !LITE_NO_UPDATES && !isMobilePlatform(state.platform)
-                      ? `
-                        <label class="modal-check-row">
-                          <input id="modal-proxy-via-relay-toggle" class="setting-checkbox" type="checkbox" ${modal.proxyViaRelayDraft ? "checked" : ""} ${saving || proxyTesting ? "disabled" : ""} />
-                          <span>${tHtml("经全局前置线路中转（二级链式代理：前置线路 → 落地 IP）")}</span>
-                        </label>
-                        ${
-                          modal.proxyViaRelayDraft
-                            ? `<div class="modal-hint">${
-                                state.settings.relayProxy?.enabled
-                                  ? tHtml("当前已启用前置线路；开启后本机无需运行 Clash / 小火箭即可完成「前置线路 → 落地 IP」双层链式访问。")
-                                  : tHtml("尚未在「代理池」中启用全局前置线路；SOCKS5 模式将自动回退经系统代理连接落地 SOCKS5，也可在「代理池」配置专用前置。")
-                              }</div>`
-                            : /^\s*socks5h?:\/\//i.test(modal.proxyDraft || "")
-                              ? `<div class="modal-hint">${tHtml("SOCKS5 模式默认先经系统代理连接 SOCKS5 服务器，最终出口 IP 为 SOCKS5 配置；如需指定专用前置线路，可勾选上方前置中转。")}</div>`
-                              : ""
-                        }
-                      `
-                      : ""
-                  }
                 `
             }
-            ${testRes ? `<div id="proxy-test-result" class="proxy-test-box ${testRes.ok ? "ok" : "err"}">${escapeHtml(testRes.message)}</div>` : ""}
-            <div class="modal-hint">${
-              selectedPool
-                ? tHtml("固定节点后该账号优先走所选节点；若全部池节点挂掉则拦截直连。点击「测速查IP」可实时验证命中节点与出口 IP。")
-                : tHtml(
-                    "仅作用于内嵌页面与协议直连（外部浏览器与更新检查不走此代理）；支持 Resin 粘性模板 {0}、{1}、{2}。",
-                    "<code>{account}</code>",
-                    "<code>{provider}</code>",
-                    "<code>{short_uuid}</code>"
-                  )
-            }</div>
-          ` : ""}
+            ${testRes ? `<div id="proxy-test-result" class="proxy-test-box ${testRes.ok ? "ok" : "err"}" role="status">${escapeHtml(liteProxyResultText(testRes, liteProviderName(targetProvider)))}</div>` : ""}
+            <div class="modal-hint">${tHtml("填你自己的代理，只管这个号，空着就用电脑的网络。要用户名和密码的，写成 http://用户名:密码@地址:端口，也可以用 socks5:// 开头的。")}</div>
+          `) : ""}
+          ${liteMobileAccount ? "" : liteMoreHtml("account", t("更多（一般不用动）"), `
           <label class="modal-desc" for="modal-timezone-input">${tHtml("自定义时区（留空跟随系统）")}</label>
           <input id="modal-timezone-input" class="modal-input" maxlength="64" placeholder="${tHtml("IANA 时区（例如 America/New_York、Asia/Tokyo）")}" value="${escapeHtml(modal.timezoneDraft)}" autocomplete="off" spellcheck="false" ${saving ? "disabled" : ""} />
           <div class="preset-chips">
@@ -23620,7 +23616,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       providerId: targetPid,
       draft: "",
       proxyDraft: "",
-      proxyViaRelayDraft: false,
       proxyPoolIdDraft: "",
       proxyPoolNodeIdDraft: "",
       timezoneDraft: "",
@@ -29245,7 +29240,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   });
 
   const openAddModal = async () => {
-    await setModal({ kind: "add", providerId: provider.id, draft: "", proxyDraft: "", proxyViaRelayDraft: false, proxyPoolIdDraft: "", proxyPoolNodeIdDraft: "", timezoneDraft: "", cookieDraft: "" });
+    await setModal({ kind: "add", providerId: provider.id, draft: "", proxyDraft: "", proxyPoolIdDraft: "", proxyPoolNodeIdDraft: "", timezoneDraft: "", cookieDraft: "" });
   };
   document.querySelector("#add-account-btn")?.addEventListener("click", openAddModal);
   document.querySelector("#stage-add-btn")?.addEventListener("click", openAddModal);
@@ -30275,12 +30270,13 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const targetPid = resolveElementProviderId(btn, provider.id);
       const acc = state.accounts.find((a) => a.providerId === targetPid && a.uuid === uuid);
       if (acc) {
+        if (acc.proxyUrl) liteMoreOpen.add("proxy");
+        else liteMoreOpen.delete("proxy");
         await setModal({
           kind: "rename",
           account: acc,
           draft: acc.autoAlias ? "" : acc.alias,
           proxyDraft: acc.proxyUrl ?? "",
-          proxyViaRelayDraft: Boolean(acc.proxyViaRelay),
           proxyPoolIdDraft: acc.proxyPoolId ?? "",
           proxyPoolNodeIdDraft: acc.proxyPoolNodeId ?? "",
           timezoneDraft: acc.timezone ?? "",
@@ -30756,52 +30752,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     render();
   });
 
-  document.querySelector<HTMLInputElement>("#modal-proxy-via-relay-toggle")?.addEventListener("change", (ev) => {
-    if (modal.kind !== "add" && modal.kind !== "rename") return;
-    modal.proxyViaRelayDraft = (ev.currentTarget as HTMLInputElement).checked;
-    modal.proxyTestResult = null;
-    modal.error = undefined;
-    render();
-  });
-
-  document.querySelector("#proxy-rotate-session-btn")?.addEventListener("click", async () => {
-    const currentModal = modal;
-    if (currentModal.kind !== "rename" || currentModal.saving || currentModal.proxyTesting || currentModal.proxyRotating) {
-      return;
-    }
-    currentModal.proxyRotating = true;
-    currentModal.proxyTestResult = null;
-    currentModal.error = undefined;
-    render();
-    try {
-      const nextState = await invoke<ManagerSnapshot>("rotate_account_proxy_session", {
-        providerId: currentModal.account.providerId,
-        uuid: currentModal.account.uuid,
-      });
-      snapshot = nextState;
-      syncViewModeFromSnapshot(snapshot);
-      if (modal === currentModal) {
-        currentModal.proxyTestResult = {
-          ok: true,
-          latencyMs: 0,
-          statusCode: null,
-          targetHost: "",
-          usedProxy: true,
-          message: t("已为当前账号分配新会话标识，可点击「测速查IP」验证新出口"),
-        };
-      }
-    } catch (err) {
-      if (modal === currentModal) {
-        currentModal.error = String(err);
-      }
-    } finally {
-      currentModal.proxyRotating = false;
-      if (modal === currentModal) {
-        render();
-      }
-    }
-  });
-
   document.querySelector("#proxy-test-btn")?.addEventListener("click", async () => {
     const currentModal = modal;
     if (currentModal.kind !== "add" && currentModal.kind !== "rename") return;
@@ -30819,7 +30769,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         accountUuid: currentModal.kind === "rename" ? currentModal.account.uuid : null,
         proxyPoolId: currentModal.proxyPoolIdDraft.trim() || null,
         proxyPoolNodeId: currentModal.proxyPoolNodeIdDraft.trim() || null,
-        proxyViaRelay: Boolean(currentModal.proxyViaRelayDraft),
+        proxyViaRelay: false,
       });
       if (modal === currentModal) {
         currentModal.proxyTestResult = res;
@@ -33166,7 +33116,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         currentModal.batchResult = null;
         currentModal.saving = true;
         render();
-        const proxyViaRelay = supportsProxy && !proxyPoolId ? Boolean(currentModal.proxyViaRelayDraft) : undefined;
+        const proxyViaRelay = supportsProxy && !proxyPoolId ? false : undefined;
         let done = false;
         try {
           const res = await invoke<BatchImportAccountsUiResult & { snapshot: ManagerSnapshot }>(
@@ -33214,7 +33164,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       let saved = false;
       try {
         const rawCookies = (currentModal.cookieDraft ?? "").trim();
-        const proxyViaRelay = supportsProxy && !proxyPoolId ? Boolean(currentModal.proxyViaRelayDraft) : undefined;
+        const proxyViaRelay = supportsProxy && !proxyPoolId ? false : undefined;
         saved = currentModal.kind === "add"
           ? await callCommand("add_account", {
             providerId: currentModal.providerId,

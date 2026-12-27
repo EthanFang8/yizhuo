@@ -1682,9 +1682,7 @@ impl SessionManager {
           .find(|a| a.provider_id == pid && a.uuid == uid)
           .cloned()
         {
-          proxy_url = Self::resolve_account_effective_proxy(&locked.store, &acc)
-            .ok()
-            .flatten();
+          proxy_url = Self::account_proxy_or_closed(&locked.store, &acc);
           base_key = Some(base_account_key(&AccountKey {
             provider_id: pid,
             uuid: uid.to_string(),

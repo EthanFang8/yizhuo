@@ -667,7 +667,7 @@ impl SessionManager {
         .accounts
         .iter()
         .find(|a| a.provider_id.is_hark() && a.uuid == uuid)
-        .and_then(|acc| Self::resolve_account_effective_proxy(&locked.store, acc).ok().flatten())
+        .and_then(|acc| Self::account_proxy_or_closed(&locked.store, acc))
     };
 
     let mgr_cb = Arc::clone(self);
