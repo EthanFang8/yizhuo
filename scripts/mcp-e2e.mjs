@@ -96,6 +96,10 @@ try {
   ui = await open(appExe);
   const state = () => ui.invoke("get_manager_state");
   const status = () => ui.invoke("get_local_mcp_status");
+  // 前面的测试留下的号和群先清掉，这里只看自己的
+  const before = await state();
+  for (const g of before.groupChats) await ui.invoke("delete_group_chat", { groupId: g.id });
+  for (const a of before.externalAgents) await ui.invoke("delete_external_agent", { id: a.id });
   for (const name of ["小快", "someone.long@gmail.com"]) {
     await ui.invoke("upsert_external_agent", {
       id: null, kind: "openai_api", name, baseUrl: "http://127.0.0.1:8941/v1", apiKey: "SECRET-KEY-1", model: name === "小快" ? "kuai" : "you",
