@@ -8,6 +8,11 @@ use std::io::{Cursor, Read};
 use zip::ZipArchive;
 
 const MAX_READ_BYTES: usize = 50 * 1024 * 1024;
+/// 只要里面的文字，展开后最多看这么多，后面的不看
+const MAX_XML_BYTES: u64 = 48 * 1024 * 1024;
+const MAX_PDF_STREAM_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_PDF_BYTES: usize = 512 * 1024 * 1024;
+const MAX_SHEET_BYTES: u64 = 300 * 1024 * 1024;
 const MAX_CHARS_PER_DOC: usize = 36_000;
 const MAX_CHARS_TOTAL: usize = 60_000;
 const MAX_SHEETS: usize = 20;
@@ -264,10 +269,12 @@ fn extract_docx_text(bytes: &[u8]) -> Option<String> {
     }
   });
   let mut sections = Vec::new();
+  let mut left = MAX_XML_BYTES;
   for name in part_names {
-    if let Ok(mut entry) = archive.by_name(&name) {
+    if let Ok(entry) = archive.by_name(&name) {
       let mut xml_bytes = Vec::new();
-      if entry.read_to_end(&mut xml_bytes).is_ok() {
+      if entry.take(left).read_to_end(&mut xml_bytes).is_ok() {
+        left -= xml_bytes.len() as u64;
         let part = parse_docx_xml_part(&xml_bytes);
         if !part.is_empty() {
           sections.push(part);
@@ -369,7 +376,27 @@ fn format_excel_cell(cell: &Data) -> String {
   }
 }
 
+/// 表格要整个展开才能读，太大的就不读里面的字，文件照样发
+fn sheet_fits(bytes: &[u8]) -> bool {
+  let Ok(mut archive) = ZipArchive::new(Cursor::new(bytes)) else { return true };
+  let mut seen = 0u64;
+  let mut buf = vec![0u8; 64 * 1024];
+  for i in 0..archive.len() {
+    let Ok(mut entry) = archive.by_index(i) else { continue };
+    while let Ok(n @ 1..) = entry.read(&mut buf) {
+      seen += n as u64;
+      if seen > MAX_SHEET_BYTES {
+        return false;
+      }
+    }
+  }
+  true
+}
+
 fn extract_excel_text(bytes: &[u8]) -> Option<String> {
+  if !sheet_fits(bytes) {
+    return None;
+  }
   let cursor = Cursor::new(bytes);
   let mut wb = calamine::open_workbook_auto_from_rs(cursor).ok()?;
   let names = wb.sheet_names();
@@ -582,6 +609,7 @@ fn extract_pdf_fallback_text(bytes: &[u8]) -> Option<String> {
   }
   let mut parts: Vec<String> = Vec::new();
   let mut pos = 0usize;
+  let mut seen = 0usize;
   while let Some(stream_idx) = find_bytes(bytes, b"stream", pos) {
     let after = stream_idx + 6;
     let content_start = if bytes[after..].starts_with(b"\r\n") {
@@ -597,7 +625,12 @@ fn extract_pdf_fallback_text(bytes: &[u8]) -> Option<String> {
     };
     let raw_stream = &bytes[content_start..end_idx];
     let mut inflated = Vec::new();
-    let decoded = if ZlibDecoder::new(raw_stream).read_to_end(&mut inflated).is_ok() && !inflated.is_empty() {
+    let whole = ZlibDecoder::new(raw_stream).take(MAX_PDF_STREAM_BYTES).read_to_end(&mut inflated).is_ok();
+    seen += inflated.len();
+    if seen > MAX_PDF_BYTES {
+      break;
+    }
+    let decoded = if whole && !inflated.is_empty() {
       &inflated[..]
     } else {
       raw_stream
@@ -812,5 +845,44 @@ mod tests {
     };
     let res = extract_attachment_text(&att).expect("prefer extracted_text");
     assert!(res.contains("内容过长已截断"));
+  }
+
+  #[test]
+  fn huge_documents_are_read_only_up_to_a_limit() {
+    use std::io::Write;
+    let attach = |name: &str, bytes: Vec<u8>| DirectUploadAttachment {
+      name: name.to_string(),
+      mime_type: String::new(),
+      data_base64: base64::engine::general_purpose::STANDARD.encode(&bytes),
+      size: bytes.len(),
+      local_path: None,
+      extracted_text: None,
+    };
+    let zip = |name: &str, head: &str, size: u64| {
+      let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+      out.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+      out.write_all(head.as_bytes()).unwrap();
+      std::io::copy(&mut std::io::repeat(b' ').take(size), &mut out).unwrap();
+      out.finish().unwrap().into_inner()
+    };
+    let doc = zip("word/document.xml", "<w:document><w:body><w:p><w:r><w:t>开头</w:t></w:r></w:p>", MAX_XML_BYTES * 2);
+    assert!(doc.len() < 2_000_000);
+    assert_eq!(extract_attachment_text(&attach("a.docx", doc)).as_deref(), Some("开头"), "前面的字照样读得到");
+    assert!(!sheet_fits(&zip("xl/worksheets/sheet1.xml", "", MAX_SHEET_BYTES + 1)));
+    assert!(sheet_fits(&zip("xl/worksheets/sheet1.xml", "", 1_000_000)));
+
+    let deflate = |head: &[u8], size: u64| {
+      let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+      z.write_all(head).unwrap();
+      std::io::copy(&mut std::io::repeat(b' ').take(size), &mut z).unwrap();
+      z.finish().unwrap()
+    };
+    let mut pdf = b"%PDF-1.4\n".to_vec();
+    for part in [deflate(b"", MAX_PDF_STREAM_BYTES * 3), deflate(b"BT (hello) Tj ET", 10)] {
+      pdf.extend_from_slice(b"stream\n");
+      pdf.extend_from_slice(&part);
+      pdf.extend_from_slice(b"\nendstream\n");
+    }
+    assert!(extract_attachment_text(&attach("a.pdf", pdf)).is_some_and(|t| t.contains("hello")), "大的跳过，后面的字还读得到");
   }
 }
