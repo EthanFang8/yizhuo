@@ -29983,13 +29983,17 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         })
         .join("\n\n");
       const text = [baseText, attachBlock].filter(Boolean).join("\n\n");
-      const uploadAttachments = await buildUploadAttachmentsWithPdfText(binFiles);
       const directScrollKey = `direct:${activeDirectPid}:${activeCueUuid}`;
       cueDirectSending = true;
       cueStageError = "";
       forceChatScrollBottomKeys.add(directScrollKey);
+      // 先清空再发，等的时候新打的字不会被清掉；没发出去就放回来
+      cueDirectDrafts[activeDraftKey] = "";
+      directAttachedFiles[activeDraftKey] = [];
+      if (cueDirectInput) cueDirectInput.value = "";
       rerenderPreservingScroll();
       try {
+        const uploadAttachments = await buildUploadAttachmentsWithPdfText(binFiles);
         snapshot = await invoke<ManagerSnapshot>("send_direct_message", {
           providerId: activeDirectPid,
           uuid: activeCueUuid,
@@ -29997,10 +30001,10 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           attachments: uploadAttachments.length > 0 ? uploadAttachments : undefined,
         });
         forceChatScrollBottomKeys.add(directScrollKey);
-        cueDirectDrafts[activeDraftKey] = "";
-        directAttachedFiles[activeDraftKey] = [];
       } catch (err) {
         cueStageError = String(err);
+        cueDirectDrafts[activeDraftKey] = [baseText, cueDirectDrafts[activeDraftKey]?.trim()].filter(Boolean).join("\n\n");
+        directAttachedFiles[activeDraftKey] = [...files, ...(directAttachedFiles[activeDraftKey] ?? [])];
       } finally {
         cueDirectSending = false;
         rerenderPreservingScroll();
