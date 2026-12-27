@@ -2021,7 +2021,8 @@ function incrementUnreadForTarget(key: string): void {
 }
 
 function clearUnreadForActiveSelection(state: ManagerSnapshot | null): boolean {
-  if (!state) return false;
+  // 「创作」占着右边时看不到聊天，不算看过
+  if (!state || liteTab === "studio") return false;
   if (viewMode === "groups" && state.activeGroupId) {
     return clearUnreadForTarget(unreadKeyForGroup(state.activeGroupId));
   }
@@ -3376,7 +3377,9 @@ function setLiteTab(tab: "chats" | "members" | "studio"): void {
     mobileMessagesQuery = "";
     queueLiteSearch("");
   }
+  const back = liteTab === "studio" && tab !== "studio";
   liteTab = tab;
+  if (back) clearUnreadForActiveSelection(snapshot);
   liteRowMenu = null;
   if (!isMobilePlatform(snapshot?.platform) && !desktopSidebarLayout.listVisible) {
     desktopSidebarLayout.listVisible = true;
@@ -35203,6 +35206,7 @@ async function bootstrap(): Promise<void> {
     if (modal.kind !== "none") {
       await setModal({ kind: "none" });
     }
+    if (liteTab === "studio") setLiteTab("chats");
     if (target.kind === "group" && target.groupId) {
       clearUnreadForTarget(unreadKeyForGroup(target.groupId));
       viewMode = "groups";
@@ -35257,6 +35261,7 @@ async function bootstrap(): Promise<void> {
       snapshot &&
         p.kind === "group" &&
         p.groupId &&
+        liteTab !== "studio" &&
         viewMode === "groups" &&
         snapshot.activeGroupId === p.groupId &&
         (!isMobilePlatform(snapshot.platform) || !mobileGroupListOpen)
@@ -35266,6 +35271,7 @@ async function bootstrap(): Promise<void> {
         p.kind === "direct" &&
         p.providerId &&
         p.accountUuid &&
+        liteTab !== "studio" &&
         viewMode === "provider" &&
         snapshot.activeAccount?.providerId === p.providerId &&
         snapshot.activeAccount?.uuid === p.accountUuid &&

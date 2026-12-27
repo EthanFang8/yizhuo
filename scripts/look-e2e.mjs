@@ -139,6 +139,14 @@ try {
 
   // 5. 转发给另一个群：只放进输入框
   await ui.click(row(main));
+  // 在「创作」里看不到聊天：开着的那个群有新回答，也要在「聊天」上写数字，回来就没了
+  await until(async () => !(await has(ui, ".lite-rail .wx-unread-badge")), "点开群，数字没了");
+  await ui.click('[data-lite-tab="studio"]');
+  await until(() => has(ui, ".studio-stage"), "到创作");
+  await send(main, "@小助手 在创作里时说的");
+  await until(async () => (await ui.text(".lite-rail .wx-unread-badge")) === "1", "在创作里也看得到有新回答", 30);
+  await ui.click('[data-lite-tab="chats"]');
+  await until(async () => !(await has(ui, ".lite-rail .wx-unread-badge")) && !(await has(ui, ".studio-stage")), "回到聊天，数字没了");
   const tail = (await group()).messages.at(-1);
   await until(() => visible(tail.id), "回到选题会");
   await ui.rightClick(`.group-msg[data-msg-id="${tail.id}"] .group-bubble`);

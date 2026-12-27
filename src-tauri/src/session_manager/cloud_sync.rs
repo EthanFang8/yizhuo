@@ -1561,7 +1561,7 @@ impl SessionManager {
           .accounts
           .iter()
           .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
-          .and_then(|acc| Self::resolve_account_effective_proxy(&locked.store, acc).ok().flatten())
+          .and_then(|acc| Self::account_proxy_or_closed(&locked.store, acc))
           .and_then(|u| crate::proxy_bridge::resolve_local_http_proxy(&u).ok().or(Some(u)))
           .map(|u| u.to_string())
           .unwrap_or_default()
