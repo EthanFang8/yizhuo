@@ -84,9 +84,11 @@ try {
   await until(async () => (await text(".studio-paste")).includes("小二"), "两个成员都列出来");
   const chosen = () => ui.js(`[...document.querySelectorAll(".studio-paste .group-target-chip.active")].map((e) => e.textContent.trim()).join()`);
   check((await chosen()) === "小一,小二", "默认都来做");
-  await ui.click(".studio-paste .group-target-chip");
+  // 软件里可能还有别的测试留下的号，按名字找
+  const one = `[data-studio-do="draft-who"][data-key="api:${(await ui.invoke("get_manager_state")).externalAgents.find((a) => a.name === "小一").id}"]`;
+  await ui.click(one);
   check((await chosen()) === "小二", "能去掉一个");
-  await ui.click(".studio-paste .group-target-chip");
+  await ui.click(one);
   await ui.shot("studio-1-start");
   await type(ui, "#studio-idea", "保洁阿姨其实是公司老板，3 个镜头");
   check((await text("#studio-split")).includes("耗 1 次额度"), "拆镜头写明耗几次额度");
@@ -264,7 +266,7 @@ try {
   console.log("创作工作台：都过了");
 } catch (err) {
   failed = err;
-  console.error("work", JSON.stringify((await ui?.invoke("studio_works").catch(() => null))?.works[0]?.shots.map((s) => [s.imageJob, s.videoJob])).slice(0, 1500));
+  console.error("work", JSON.stringify((await ui?.invoke("studio_works").catch(() => null))?.works[0]?.shots.map((s) => [s.imageJob, s.videoJob]) ?? null).slice(0, 1500));
   console.error("asked", JSON.stringify(asked.map((a) => ({ who: a.who, text: a.text.slice(0, 90), pics: a.pics.length }))));
   await ui?.shot("studio-failed").catch(() => {});
 } finally {

@@ -1,0 +1,23 @@
+name: tmp st
+on:
+  push:
+    branches: [claude/local-mcp-server-0cxysl]
+    paths: ['.github/workflows/tmp-st.yml', 'scripts/studio-e2e.mjs']
+permissions: { contents: read, actions: read }
+concurrency: { group: tmp-st, cancel-in-progress: true }
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: 22 }
+      - shell: pwsh
+        env: { GH_TOKEN: '${{ github.token }}', SHOT_DIR: shots, SHOT_LOG: 1 }
+        run: |
+          New-Item -ItemType Directory shots -Force | Out-Null
+          gh run download 52117395323 -n yizhuo-windows -D out -R $env:GITHUB_REPOSITORY
+          Start-Process (Get-ChildItem out/*-setup.exe | Select-Object -First 1).FullName -ArgumentList "/S" -Wait
+          node scripts/studio-e2e.mjs "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
