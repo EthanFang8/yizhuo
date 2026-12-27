@@ -254,9 +254,14 @@ pub fn read_status() -> ClaudeStatus {
 }
 
 fn run_auth_status(program: &Path) -> Result<String, String> {
+  run_once(program, &["auth", "status"]).map(|(_, out)| out)
+}
+
+/// 跑一条马上就完的命令，给回成没成、说了什么。不耗额度
+pub(crate) fn run_once(program: &Path, args: &[&str]) -> Result<(bool, String), String> {
   let dir = prepare_work_dir()?;
   let mut child = command(program, &dir.cwd)
-    .args(["auth", "status"])
+    .args(args)
     .stdin(Stdio::null())
     .spawn()
     .map_err(|e| format!("Claude Code 打不开: {e}"))?;
@@ -271,15 +276,16 @@ fn run_auth_status(program: &Path) -> Result<String, String> {
     String::from_utf8_lossy(&text).into_owned()
   });
   let deadline = Instant::now() + STATUS_TIMEOUT;
-  loop {
+  let ok = loop {
     match guard.0.try_wait() {
-      Ok(Some(_)) => break,
+      Ok(Some(status)) => break status.success(),
       Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(60)),
       _ => return Err("Claude Code 没有反应，过一会儿再检查一次".to_string()),
     }
-  }
+  };
   reader
     .join()
+    .map(|out| (ok, out))
     .map_err(|_| "Claude Code 没有反应，过一会儿再检查一次".to_string())
 }
 

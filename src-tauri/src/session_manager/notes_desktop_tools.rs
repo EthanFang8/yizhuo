@@ -898,7 +898,8 @@ impl SessionManager {
     current_text: &str,
     recent_user_texts: &[&str],
   ) -> bool {
-    if current_text.contains("diehao-workflow") {
+    // 一桌没有画布。以前一提「图生视频」「工作流」就叫对方交画布代码，答案全跑偏
+    if !cfg!(has_local_extensions) || current_text.contains("diehao-workflow") {
       return false;
     }
     let mut combined = String::with_capacity(current_text.len() + 256);

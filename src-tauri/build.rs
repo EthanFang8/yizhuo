@@ -192,6 +192,8 @@ const APP_COMMANDS: &[&str] = &[
   "resolve_desktop_approval",
   "get_local_mcp_status",
   "update_local_mcp_server",
+  "link_local_mcp_client",
+  "local_mcp_how_to",
   "upsert_mcp_server",
   "delete_mcp_server",
   "test_mcp_server",

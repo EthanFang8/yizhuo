@@ -533,8 +533,9 @@ pub struct RemoteHostPresence {
   pub last_seen_ms: u64,
 }
 
+/// 跟同类软件错开，装在一起也不抢
 pub fn default_local_mcp_port() -> u16 {
-  19732
+  19742
 }
 
 pub fn default_local_gateway_port() -> u16 {
@@ -678,6 +679,9 @@ pub struct LocalMcpServerConfig {
   pub port: u16,
   #[serde(default)]
   pub token: String,
+  /// 外面的程序只能发这个文件夹里的文件，空着就一个都不能发
+  #[serde(default)]
+  pub files_dir: String,
 }
 
 impl Default for LocalMcpServerConfig {
@@ -686,6 +690,7 @@ impl Default for LocalMcpServerConfig {
       enabled: false,
       port: default_local_mcp_port(),
       token: String::new(),
+      files_dir: String::new(),
     }
   }
 }
@@ -701,6 +706,19 @@ pub struct LocalMcpStatus {
   pub endpoint: String,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub last_error: Option<String>,
+  pub files_dir: String,
+  pub clients: Vec<LocalMcpClient>,
+}
+
+/// Codex 或 Claude Code 接上了没有
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalMcpClient {
+  pub id: String,
+  pub found: bool,
+  pub connected: bool,
+  /// 它上一次真的连过来是什么时候，零就是还没来过
+  pub last_seen_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2870,7 +2888,7 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
       .or_else(|| settings_obj.get("local_mcp"))
     {
       if let Ok(mut parsed_lm) = serde_json::from_value::<LocalMcpServerConfig>(lm_val.clone()) {
-        if parsed_lm.port < 1024 {
+        if parsed_lm.port < 1024 || (parsed_lm.port == 19732 && !parsed_lm.enabled) {
           parsed_lm.port = default_local_mcp_port();
         }
         parsed_lm.token = parsed_lm.token.trim().to_string();

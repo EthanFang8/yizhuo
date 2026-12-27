@@ -1795,6 +1795,22 @@ impl SessionManager {
     raw_content: &str,
     attachments: Option<Vec<crate::protocol_client::DirectUploadAttachment>>,
   ) -> Result<ManagerSnapshot, String> {
+    self
+      .send_direct_message_from(app, raw_provider, raw_uuid, raw_content, attachments, None)
+      .await
+      .map(|(snap, _)| snap)
+  }
+
+  /// `from` 是谁替用户发的（Codex、Claude Code），空着就是用户自己。一起给回那条回答的 id
+  pub async fn send_direct_message_from(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    raw_provider: &str,
+    raw_uuid: &str,
+    raw_content: &str,
+    attachments: Option<Vec<crate::protocol_client::DirectUploadAttachment>>,
+    from: Option<&str>,
+  ) -> Result<(ManagerSnapshot, String), String> {
     let provider_id = ProviderId::parse(raw_provider).ok_or_else(|| "无效的服务标识".to_string())?;
     if !provider_id.is_cue()
       && !provider_id.is_hark()
@@ -1940,7 +1956,7 @@ impl SessionManager {
         id: user_msg_id.clone(),
         role: "user".to_string(),
         sender: None,
-        sender_name: "我".to_string(),
+        sender_name: from.unwrap_or("我").to_string(),
         content: content.clone(),
         created_at_ms: now,
         status: GroupReplyStatus::Done,
@@ -2184,12 +2200,12 @@ impl SessionManager {
         last_remote_event_id,
         context_prompt,
         Some(user_msg_id),
-        assistant_msg_id,
+        assistant_msg_id.clone(),
         true,
       );
     }
 
-    Ok(snap)
+    Ok((snap, assistant_msg_id))
   }
 
   #[allow(clippy::too_many_arguments)]

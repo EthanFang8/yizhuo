@@ -111,6 +111,8 @@ pub use group_relay::RelayAction;
 mod link_health;
 mod media_cache;
 mod notes_desktop_tools;
+#[cfg(desktop)]
+pub mod outside;
 mod quota_stand_in;
 mod round_summary;
 mod webview_lifecycle;
@@ -1194,7 +1196,7 @@ pub struct SessionManager {
   #[cfg(desktop)]
   browser_bridge: Arc<crate::browser_bridge::BrowserBridgeRuntime>,
   #[cfg(desktop)]
-  local_mcp: Arc<crate::mcp_bridge::LocalMcpServerRuntime>,
+  local_mcp: Arc<crate::local_mcp::LocalMcpServerRuntime>,
   #[cfg(desktop)]
   #[cfg_attr(not(has_local_extensions), allow(dead_code))]
   pub(crate) im_channels: Arc<crate::im_channel::ImChannelRuntime>,
@@ -1327,7 +1329,7 @@ impl SessionManager {
       crate::browser_bridge::BrowserBridgeRuntime::new(app_data_dir.clone(), initial_bridge_cfg);
     #[cfg(desktop)]
     let local_mcp =
-      crate::mcp_bridge::LocalMcpServerRuntime::new(loaded.store.settings.local_mcp.clone());
+      crate::local_mcp::LocalMcpServerRuntime::new(loaded.store.settings.local_mcp.clone());
     #[cfg(desktop)]
     let im_channels = crate::im_channel::ImChannelRuntime::new();
     let self_hosted_rt = crate::self_hosted_sync::SelfHostedRealtimeRuntime::new();

@@ -208,7 +208,8 @@ impl SessionManager {
         Some(crate::sync_bundle::SyncAppConfigBundle {
           computer_use: Some(s.computer_use.clone()),
           mcp_servers: s.mcp_servers.clone(),
-          local_mcp: Some(s.local_mcp.clone()),
+          // 钥匙只认这台电脑，不进备份
+          local_mcp: None,
           local_gateway: Some(s.local_gateway.clone()),
           im_channels: s.im_channels.clone(),
           browser_bridge: Some(s.browser_bridge.clone()),
@@ -1307,13 +1308,6 @@ impl SessionManager {
             merged_mcp_servers += 1;
             restored_app_config = true;
           }
-          if let Some(mut lmcp) = app_cfg.local_mcp {
-            if lmcp.port < 1024 {
-              lmcp.port = crate::storage::default_local_mcp_port();
-            }
-            locked.store.settings.local_mcp = lmcp;
-            restored_app_config = true;
-          }
           if let Some(mut gw) = app_cfg.local_gateway {
             if gw.port < 1024 {
               gw.port = crate::storage::default_local_gateway_port();
@@ -1770,11 +1764,10 @@ impl SessionManager {
 
     #[cfg(desktop)]
     if restored_app_config {
-      let (bridge_cfg, local_mcp_cfg, im_cfgs, gateway_enabled) = {
+      let (bridge_cfg, im_cfgs, gateway_enabled) = {
         let locked = self.inner.lock().await;
         (
           locked.store.settings.browser_bridge.clone(),
-          locked.store.settings.local_mcp.clone(),
           locked.store.settings.im_channels.clone(),
           locked.store.settings.local_gateway.enabled,
         )
@@ -1782,10 +1775,6 @@ impl SessionManager {
       self
         .browser_bridge
         .sync_with_config(Arc::clone(self), app.clone(), bridge_cfg)
-        .await;
-      self
-        .local_mcp
-        .sync_with_config(app.clone(), Arc::clone(self), local_mcp_cfg)
         .await;
       self
         .im_channels

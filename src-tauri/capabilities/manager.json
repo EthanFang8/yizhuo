@@ -194,6 +194,8 @@
     "allow-resolve-desktop-approval",
     "allow-get-local-mcp-status",
     "allow-update-local-mcp-server",
+    "allow-link-local-mcp-client",
+    "allow-local-mcp-how-to",
     "allow-upsert-mcp-server",
     "allow-delete-mcp-server",
     "allow-test-mcp-server",
