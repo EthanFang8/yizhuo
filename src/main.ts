@@ -57,6 +57,8 @@ import "./styles.css";
 import "./lite.css";
 import "./lite-mobile.css";
 import "./lite-look.css";
+import "./studio.css";
+import { initStudio, mountStudio, openStudio, STUDIO_ICON, studioListHtml, studioStageHtml, studioWillRender, type StudioMember } from "./studio";
 import {
   attachLiquidLens,
   animateModalMorphClose,
@@ -3365,9 +3367,9 @@ const LITE_ICON = {
 };
 
 // 窄栏和手机底栏共用：在看聊天还是成员
-let liteTab: "chats" | "members" = "chats";
+let liteTab: "chats" | "members" | "studio" = "chats";
 
-function setLiteTab(tab: "chats" | "members"): void {
+function setLiteTab(tab: "chats" | "members" | "studio"): void {
   saveScrollPosition();
   if (liteTab !== tab) {
     desktopSearchQuery = "";
@@ -3380,7 +3382,30 @@ function setLiteTab(tab: "chats" | "members"): void {
     desktopSidebarLayout.listVisible = true;
     saveDesktopSidebarLayout();
   }
+  if (tab === "studio") openStudio();
   rerenderPreservingScroll();
+  // 「创作」占着右边，账号的网页先藏起来
+  syncDesktopOverlayActive();
+}
+
+// 能在「创作」里干活的号
+function liteStudioMembers(): StudioMember[] {
+  const state = snapshot;
+  if (!state) return [];
+  const face = (name: string, src: string | null) =>
+    `<span class="studio-face" title="${escapeHtml(name)}">${src ? `<img src="${escapeHtml(src)}" alt="" />` : escapeHtml(name.trim().slice(0, 1))}</span>`;
+  const muses = state.accounts
+    .filter((a) => a.providerId === "muse")
+    .map((a) => {
+      const name = localizeAccountAlias(a.alias);
+      const st = liteAccountStatus(state, a);
+      const out = a.authState !== "authenticated" || st.text === t("额度用完") || st.text === t("被限制");
+      return { key: { providerId: a.providerId, uuid: a.uuid }, name, face: face(name, resolveAccountAvatarUrl(a) ?? null), why: out ? st.text : "" };
+    });
+  const own = state.externalAgents
+    .filter((e) => e.kind === "openai_api" && e.supportsVision)
+    .map((e) => ({ key: { providerId: "api" as ProviderId, uuid: e.id }, name: e.name, face: face(e.name, null), why: "" }));
+  return [...muses, ...own];
 }
 
 function liteNavBtn(cls: string, icon: string, label: string, attrs: string, opts: { on?: boolean; badge?: string; title?: string } = {}): string {
@@ -3400,6 +3425,7 @@ function renderLiteRail(state: ManagerSnapshot): string {
     ${liteNavBtn("lite-nav", LITE_ICON.chat, t("聊天"), 'data-lite-tab="chats"', { on: liteTab === "chats", badge: liteChatsBadge() })}
     ${liteNavBtn("lite-nav", LITE_ICON.people, t("成员"), 'data-lite-tab="members"', { on: liteTab === "members" })}
     ${(state.notes ?? []).length ? liteNavBtn("lite-nav", LITE_ICON.note, t("笔记"), 'data-lite-do="notes"') : ""}
+    ${liteNavBtn("lite-nav", STUDIO_ICON, t("创作"), 'data-lite-tab="studio"', { on: liteTab === "studio" })}
     <span class="lite-rail-gap" data-wx-drag="1"></span>
     ${renderUpdatePill(true)}
     ${liteNavBtn(`lite-nav lite-sync-pill ${sync}`, LITE_ICON.phone, t("连手机"), 'data-lite-do="sync-open"')}
@@ -6903,7 +6929,7 @@ function initLiteActions(): void {
       return;
     }
     const tab = el?.closest<HTMLElement>("[data-lite-tab]")?.dataset.liteTab;
-    if (tab === "chats" || tab === "members") return setLiteTab(tab);
+    if (tab === "chats" || tab === "members" || tab === "studio") return setLiteTab(tab);
     const fold = el?.closest<HTMLElement>("[data-lite-fold]")?.dataset.liteFold;
     if (fold) {
       toggleDesktopCollapsedGroup(fold);
@@ -7749,6 +7775,7 @@ function computeDesktopOverlayShouldHide(): boolean {
     modal.kind !== "none" ||
     hasActiveExtensionModal() ||
     Boolean(findDesktopExtensionTab(desktopTab)?.hidesNativeWebview) ||
+    liteTab === "studio" ||
     !isDesktopSplitLeftVisible()
   );
 }
@@ -11023,6 +11050,9 @@ function renderDesktopNotesTab(state: ManagerSnapshot, query: string): string {
 }
 
 function renderDesktopMiddleColumn(state: ManagerSnapshot, provider: ProviderInfo): string {
+  if (liteTab === "studio") {
+    return `<section class="middle-column wx-middle-col">${studioListHtml()}<div id="wx-list-resizer" class="wx-col-resizer wx-list-resizer" title="${tHtml("拖拽缩放账号列表宽度（双击恢复默认，拖至最左收起）")}"></div></section>`;
+  }
   const extTab = findDesktopExtensionTab(desktopTab);
   const extCtx = extTab ? buildDesktopExtensionContext(state) : null;
   let bodyHtml = "";
@@ -11430,6 +11460,9 @@ function renderDesktopStageArea(
   provider: ProviderInfo,
   isGroupsView: boolean
 ): string {
+  if (liteTab === "studio") {
+    return `<main class="wx-stage">${renderWindowsCaptionControls(state.platform)}<div class="wx-stage-split"><div class="wx-stage-primary">${studioStageHtml()}</div></div></main>`;
+  }
   const extTab = findDesktopExtensionTab(desktopTab);
   if (extTab) {
     const extCtx = buildDesktopExtensionContext(state);
@@ -22551,6 +22584,7 @@ function render(): void {
   document.documentElement.dataset.platform = snapshot.platform;
   const sameModal = modal.kind !== "none" && modal.kind === lastRenderedModalKind;
   saveScrollPosition(sameModal);
+  studioWillRender();
 
   const focusedInput = document.activeElement;
   const preservedInputIds = new Set([
@@ -22807,6 +22841,7 @@ function render(): void {
         ${renderModal(snapshot, provider)}
       </div>
     `;
+    mountStudio();
     applyDesktopSidebarDom(false);
     syncDesktopLeftPaneWidthToBackend(false);
   }
@@ -34868,6 +34903,7 @@ function renderFatalBootstrapError(error: unknown): void {
 }
 
 async function bootstrap(): Promise<void> {
+  initStudio(liteStudioMembers);
   try {
   document.addEventListener(
     "compositionstart",

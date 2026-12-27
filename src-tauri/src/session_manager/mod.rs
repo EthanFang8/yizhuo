@@ -116,6 +116,8 @@ pub mod outside;
 #[cfg(desktop)]
 pub mod pc_task;
 mod quota_stand_in;
+#[cfg(desktop)]
+pub mod studio;
 mod round_summary;
 mod webview_lifecycle;
 
@@ -1210,6 +1212,8 @@ pub struct SessionManager {
   look_back_seen: std::sync::Mutex<HashMap<String, String>>,
   relay_runners: std::sync::Mutex<HashSet<String>>,
   chat_sync: chat_sync::ChatSync,
+  #[cfg(desktop)]
+  studio: studio::Studio,
   pub(crate) inner: Mutex<InnerState>,
 }
 
@@ -1339,7 +1343,12 @@ impl SessionManager {
     let sync_wake = Arc::clone(&chat_sync.wake);
     let sync_view = chat_sync.first_view();
 
+    #[cfg(desktop)]
+    let studio = studio::Studio::new(&app_data_dir);
+
     Self {
+      #[cfg(desktop)]
+      studio,
       current_seq: Arc::new(AtomicU64::new(1)),
       active_view_id: Arc::new(AtomicU64::new(0)),
       #[cfg(desktop)]

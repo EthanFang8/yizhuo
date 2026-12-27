@@ -120,8 +120,16 @@ pub fn is_studio_manual_approval(approval_id: &str, session_id: Option<&str>) ->
   }
   #[cfg(not(has_local_extensions))]
   {
-    let _ = (approval_id, session_id);
-    false
+    let _ = approval_id;
+    #[cfg(desktop)]
+    {
+      crate::session_manager::studio::is_asking(session_id)
+    }
+    #[cfg(not(desktop))]
+    {
+      let _ = session_id;
+      false
+    }
   }
 }
 
