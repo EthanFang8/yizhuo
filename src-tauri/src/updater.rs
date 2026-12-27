@@ -930,11 +930,12 @@ pub async fn download_and_install_update(
 
   #[cfg(target_os = "android")]
   {
-    let sha = extract_sha256_digest(req.sha256.as_deref());
+    let sha = extract_sha256_digest(req.sha256.as_deref())
+      .ok_or_else(|| "这个新版没有附校验值，没有下载".to_string())?;
     let res = crate::platform::mobile::download_and_install_apk(
       app,
       validated_url.as_str(),
-      sha.as_deref(),
+      Some(&sha),
       &filename,
       &user_agent,
     )

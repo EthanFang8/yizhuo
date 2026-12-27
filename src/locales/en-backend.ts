@@ -374,4 +374,5 @@ export const backendEnglish: Readonly<Record<string, string>> = {
   "这个镜头已经删掉了": "That shot was deleted",
   "这张图已经没有了": "That image is gone",
   "这种文件用不了，换 PNG 或 JPG": "Can't use this kind of file. Use PNG or JPG",
+  "这个新版没有附校验值，没有下载": "This version has no checksum, so it was not downloaded",
 };
