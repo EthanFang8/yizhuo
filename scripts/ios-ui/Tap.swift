@@ -82,6 +82,14 @@ final class Tap: XCTestCase {
     let field = app.webViews.textViews.firstMatch
     if !field.waitForExistence(timeout: 5) { print(app.webViews.firstMatch.debugDescription); XCTFail("没有贴连接码的框"); return }
     field.tap(); sleep(1); field.typeText(code); sleep(1)
+    // 模拟器打长字偶尔会错一个，错了就连不上：核对过再点
+    for _ in 0..<3 {
+      let typed = (field.value as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      if typed == code.trimmingCharacters(in: .whitespacesAndNewlines) { break }
+      print("连接码打错了，重打一次：\(typed.count) / \(code.count)")
+      field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: typed.count + 4)); sleep(1)
+      field.typeText(code); sleep(1)
+    }
     tap("用连接码连上"); sleep(12); shot("9-linked")
     let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
     if allow.exists { allow.buttons.element(boundBy: allow.buttons.count - 1).tap(); sleep(8) }

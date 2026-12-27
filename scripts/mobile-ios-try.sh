@@ -38,7 +38,7 @@ xcrun simctl terminate "$DEV" "$ID" 2>/dev/null; sleep 2
 find "$(data)" -name accounts.db -exec sqlite3 {} "UPDATE accounts SET payload=json_set(payload,'\$.authState','authenticated') WHERE id LIKE 'muse:%0000000000c_'; SELECT '改成登录好的 '||changes();" \;
 walk -only-testing:YizhuoUI/Tap/test8Quota || code=1
 cat /tmp/faces.log
-grep -E "error:|Test Case|没有|退出|Executed" /tmp/ui.log | tail -40
+grep -E "error:|Test Case|没有|退出|打错了|Executed" /tmp/ui.log | tail -40
 [ $code -eq 0 ] || tail -30 /tmp/ui.log
 for f in /tmp/yizhuo-ios/*.png; do sips -s format jpeg -s formatOptions 60 --resampleWidth 590 "$f" --out "shots/$(basename "${f%.png}").jpg" >/dev/null; done
 [ $code -eq 0 ] || { echo "::error title=ios::点一遍时有问题"; exit 1; }
