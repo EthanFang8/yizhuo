@@ -191,6 +191,8 @@ try {
     const now = await page();
     console.log("滑一下", dir < 0 ? "向左" : "向右", now);
     if (now !== want) fail(`左右滑应该到${want}，现在是${now}`);
+    // 接 Codex、控制电脑只有电脑上有
+    if (now === "设置" && (await js("/Codex|控制电脑/.test(document.querySelector('.settings-modal-card').textContent)"))) fail("手机的设置里不该有电脑才有的功能");
   }
   await click('[data-lite-tab="chats"]');
   await click("#mobile-quick-menu-btn"); await click('[data-quick-action="create-group"]'); shot("d2-newgroup");
