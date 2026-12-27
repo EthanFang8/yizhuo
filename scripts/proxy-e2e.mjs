@@ -120,6 +120,7 @@ try {
   // 3. 存下来，这个号的网页和聊天都走它
   seen.http.length = 0;
   await save();
+  check(!(await has(ui, ".lite-menu")), "关掉设置后右键菜单不再冒出来");
   check((await accounts()).find((a) => a.uuid === uuid).proxyUrl === `http://yi:zhuo@127.0.0.1:${HTTP}`, "代理存下来了");
   await ui.invoke("switch_account", { providerId: "muse", uuid }).catch(() => {});
   await until(() => seen.http.some((u) => u.startsWith("muse.ai:")), "存好以后走代理", 25).catch(async (e) => {

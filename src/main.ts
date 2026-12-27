@@ -6929,8 +6929,11 @@ function initLiteActions(): void {
       queueLiteSearch("");
       rerenderPreservingScroll();
     }
-    if (el?.closest("[data-rename-uuid],[data-remove-uuid]")) liteRowMenu = null;
   });
+  // 这两个按钮会拦住点击，所以抢在前面收菜单，不然关掉设置后菜单又冒出来
+  document.addEventListener("click", (ev) => {
+    if ((ev.target as HTMLElement | null)?.closest?.("[data-rename-uuid],[data-remove-uuid]")) liteRowMenu = null;
+  }, true);
   document.addEventListener("change", (ev) => {
     const el = ev.target;
     if (el instanceof HTMLSelectElement && el.dataset.liteSyncMatch) return void matchLiteSync(el);
