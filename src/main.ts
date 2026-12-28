@@ -30135,6 +30135,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     const topicBox = document.querySelector<HTMLElement>(".direct-topics-popover");
     if (topicBox) {
       topicBox.scrollTop = directTopics.top;
+      // 窗口小的时候单子左边会被切掉，往右挪到看得全
+      const cut = (topicBox.closest(".cue-direct-header")?.getBoundingClientRect().left ?? 0) + 10 - topicBox.getBoundingClientRect().left;
+      if (cut > 0) topicBox.style.right = `${-cut}px`;
       topicBox.addEventListener("scroll", () => (directTopics.top = topicBox.scrollTop), { passive: true });
     }
     document.querySelector<HTMLInputElement>("#direct-topic-search")?.addEventListener("input", (ev) => {
