@@ -83,6 +83,7 @@
 .studio-why, .studio-ask { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; line-height: 1.45; overflow-wrap: anywhere; }
 .studio-over .studio-why, .studio-ask { -webkit-line-clamp: 2; }
 .studio-why { color: var(--lite-warn); }
+.studio-again { font-size: 11.5px; line-height: 1.45; color: var(--lite-dim); }
 .studio-btns { display: flex; flex-wrap: wrap; justify-content: center; gap: 5px; }
 .studio-btns .mini-btn { padding: 3px 8px; font-size: 11.5px; min-height: 0; }
 .studio-stage .mini-btn.ok { color: var(--wx-accent, var(--primary)); font-weight: 600; }

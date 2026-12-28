@@ -127,6 +127,11 @@ pub fn cooling(proxy_url: Option<&url::Url>) -> Duration {
   exit(proxy_url).pace().cooling(Instant::now())
 }
 
+/// 刚被说过太频繁不久，要慢慢来
+pub fn slow(proxy_url: Option<&url::Url>) -> bool {
+  exit(proxy_url).pace().slow(Instant::now())
+}
+
 /// 没有人在连、在排队，也没被说过太频繁，后台才好去看一眼
 pub fn quiet(proxy_url: Option<&url::Url>) -> bool {
   let exit = exit(proxy_url);
