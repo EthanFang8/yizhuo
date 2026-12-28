@@ -1,6 +1,6 @@
 // 从上一版更新上来，成员、群、聊天、排序、常用话都要在。先对旧版跑 before，装上新版再跑 after。
 // 用法：node scripts/upgrade-e2e.mjs before|after <yizhuo.exe>
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { join } from "node:path";
@@ -13,6 +13,10 @@ const API_PORT = 8934;
 const OLD_TOPICS = 14;
 // 每个号的登录信息都在自己的文件夹里
 const loginMark = (uuid) => join(process.env.APPDATA, "com.ethanfang.yizhuo", "profiles", uuid, "upgrade-check.txt");
+// 0.1.18 里真有人碰到：Muse 说完「直接拿你这张图动起来做」就被当成没做成，其实那边还在做
+const worksFile = join(process.env.APPDATA, "com.ethanfang.yizhuo", "studio", "works.json");
+const SAID = "直接拿你这张图动起来做 9:16，不问了。";
+let stuck = null;
 const accountNames = ["旧版的 Muse", "旧版的小豆"];
 const accountsKept = (s) => accountNames.every((name) => {
   const a = s.accounts.find((x) => x.alias === name);
@@ -81,6 +85,12 @@ try {
       await ui.js('localStorage.setItem("upgrade-relay", "1")');
       check(true, "旧版里占好自己的中转");
     }
+    const muse = (await state()).accounts.find((x) => x.alias === accountNames[0]).uuid;
+    await ui.js('localStorage.setItem("upgrade-studio", "1")');
+    stuck = [{
+      id: "upgrade-work", name: "旧版的片子", members: [{ providerId: "muse", uuid: muse }],
+      shots: [{ id: "shot-1", text: "走廊里，阿姨在拖地", videoJob: { id: "job-1", state: "failed", why: "said", said: SAID, by: { providerId: "muse", uuid: muse }, byName: accountNames[0], sent: { session: "old-session", node: "old-node" } } }],
+    }];
     await sleep(2000);
   } else if (await ui.js(`Boolean(localStorage.getItem("upgrade-check"))`)) {
     const s = await state();
@@ -104,6 +114,17 @@ try {
       check(true, "更新后还连着自己的中转，不用重新占");
       await ui.invoke("chat_sync_leave", { everywhere: true });
     }
+    if (existsSync(worksFile) && readFileSync(worksFile, "utf8").includes("upgrade-work")) {
+      const job = async () => (await ui.invoke("studio_works")).works.find((w) => w.id === "upgrade-work")?.shots[0].videoJob;
+      check((await job())?.sent?.session === "old-session", "旧版停住的那段视频还记着交到哪了");
+      await ui.click('[data-lite-tab="studio"]');
+      await until(() => has(ui, '[data-studio-do="fetch"][data-kind="video"], [data-kind="video"] [data-studio-do="fetch"]'), "停住的那段视频能「去取回来」");
+      await ui.shot("upgrade-fetch");
+      await sleep(3000);
+      check((await job()).state === "failed" && !(await job()).fetching, "没点之前自己不会去做，不花额度");
+      await ui.invoke("studio_do", { id: "upgrade-work", action: { do: "delete" } });
+      await ui.click('[data-lite-tab="chats"]');
+    } else if (await ui.js(`Boolean(localStorage.getItem("upgrade-studio"))`)) throw new Error("更新后创作里的作品没了");
     await ui.click(`[data-chat-entry-id="group:${old.id}"]`);
     await until(() => has(ui, ".lite-mode-chip"), "打开旧群");
     await ui.shot("upgrade-after");
@@ -111,7 +132,7 @@ try {
     for (const g of s.groupChats) await ui.invoke("delete_group_chat", { groupId: g.id });
     for (const a of s.externalAgents) await ui.invoke("delete_external_agent", { id: a.id });
     for (const p of s.promptTemplates.filter((x) => !x.id.startsWith("builtin-"))) await ui.invoke("delete_prompt_template", { id: p.id });
-    await ui.js(`["upgrade-check", "maam.desktop.chatOrder", "maam.desktop.pinnedIds", "upgrade-relay"].forEach((k) => localStorage.removeItem(k))`);
+    await ui.js(`["upgrade-check", "maam.desktop.chatOrder", "maam.desktop.pinnedIds", "upgrade-relay", "upgrade-studio"].forEach((k) => localStorage.removeItem(k))`);
   } else {
     console.log("::notice title=upgrade::没有上一版，跳过");
   }
@@ -122,6 +143,10 @@ try {
   console.log(await ui?.invoke("get_manager_state").then((s) => JSON.stringify(s.groupChats)).catch(String));
 }
 await stopApp();
+if (stuck && !failed) {
+  mkdirSync(join(worksFile, ".."), { recursive: true });
+  writeFileSync(worksFile, JSON.stringify(stuck));
+}
 relay.kill();
 closePolicy();
 api.closeAllConnections();

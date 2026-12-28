@@ -121,6 +121,7 @@ pub mod pc_task;
 mod quota_stand_in;
 #[cfg(desktop)]
 pub mod studio;
+mod studio_line;
 mod round_summary;
 mod webview_lifecycle;
 

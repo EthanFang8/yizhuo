@@ -3,6 +3,7 @@ use crate::protocol_client::DirectUploadAttachment;
 use crate::protocol_muse::{MuseStudioMediaItem, MuseStudioOutcome, MuseStudioSendParams};
 use crate::turn_failure::{classify, reply_says_quota_out, says_video_limit, FailKind};
 use base64::Engine as _;
+use super::studio_line::{api_wait, is_busy, let_next, Doors, Line, Sign, StillBusy};
 use std::sync::{Mutex, MutexGuard};
 use tauri::Emitter;
 
@@ -22,8 +23,14 @@ const MAX_MEDIA: usize = 200 * 1024 * 1024;
 const IMAGE_SECS: u64 = 6 * 60;
 const VIDEO_SECS: u64 = 14 * 60;
 const TEXT_SECS: u64 = 3 * 60;
-/// 连不上、说太频繁时，等一等再来几次
-const TRIES: usize = 3;
+/// 交完一件，隔几秒再交下一件。带图的视频传得多，隔久一点
+const GAP_TEXT: u64 = 2;
+const GAP_IMAGE: u64 = 4;
+const GAP_VIDEO: u64 = 10;
+/// 原来的对话还在，话也送到了，只是还没有成品
+const STILL_THERE: &str = "远端会话已有";
+/// 用户叫去取回来的，那边还在做就再等这么久
+const FETCH_SECS: u64 = 6 * 60;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -104,6 +111,8 @@ pub enum Why {
   Blocked,
   /// 等了很久没等到
   Late,
+  /// 去取了，那边还没有成品
+  NotYet,
   /// 做到一半一桌关了
   Closed,
   /// 没有号可以做
@@ -135,6 +144,15 @@ pub struct Job {
   #[serde(skip_serializing_if = "Vec::is_empty")]
   pub tried: Vec<AccountKey>,
   pub approval: Option<DirectApprovalRequest>,
+  /// 有号接了，还在排队没交出去，这时停掉不耗额度
+  #[serde(skip_serializing_if = "std::ops::Not::not")]
+  pub in_line: bool,
+  /// 只是去原来的对话里取，不重新做，不耗额度
+  #[serde(skip_serializing_if = "std::ops::Not::not")]
+  pub fetching: bool,
+  /// 被说太频繁，大约这个时候自动再试
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub again_at_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -162,6 +180,8 @@ pub enum StudioDo {
   MoveShot { shot: String, up: bool },
   Text { shot: String, text: String },
   Make { shot: String, kind: Kind, note: String, from: String },
+  /// 交出去过、没等到的，去原来的对话里取回来
+  Fetch { shot: String, kind: Kind },
   /// 没图的都去做图；图都有了，就把没视频的都做成视频
   MakeRest { kind: Kind },
   Stop { shot: String, kind: Kind },
@@ -189,6 +209,7 @@ pub struct StudioView {
 pub struct Studio {
   dir: PathBuf,
   desk: Mutex<Desk>,
+  doors: Doors,
 }
 
 /// 等用户点头的那些对话，别的地方不要替用户点
@@ -389,7 +410,7 @@ impl Studio {
         }
       }
     }
-    Self { dir, desk: Mutex::new(Desk { works, ..Default::default() }) }
+    Self { dir, desk: Mutex::new(Desk { works, ..Default::default() }), doors: Doors::default() }
   }
 
   fn desk(&self) -> MutexGuard<'_, Desk> {
@@ -451,7 +472,7 @@ impl Studio {
       let free = |j: &Option<Job>| {
         j.as_ref().is_some_and(|j| {
           // 上次交给谁的，就由谁去要回来
-          let mine = j.sent.is_none() || j.by.as_ref().is_none_or(|by| by == key || !work.members.contains(by));
+          let mine = !j.fetching || j.by.as_ref() == Some(key);
           j.state == JobState::Waiting && !j.tried.contains(key) && mine
         })
       };
@@ -520,7 +541,9 @@ impl Studio {
         if !job.tried.contains(key) {
           job.tried.push(key.clone());
         }
-        if members.iter().all(|m| job.tried.contains(m)) {
+        // 等着它去取的，别人代不了
+        let only_it = job.fetching && job.by.as_ref() == Some(key);
+        if only_it || members.iter().all(|m| job.tried.contains(m)) {
           job.state = JobState::Failed;
           job.why = Why::Blocked;
         }
@@ -595,8 +618,7 @@ impl Studio {
       StudioDo::New { .. } | StudioDo::Delete | StudioDo::Answer { .. } => {}
       StudioDo::Split => {
         if work.shots.is_empty() && work.split.as_ref().is_none_or(|j| j.state == JobState::Failed) {
-          let sent = work.split.take().and_then(|j| j.sent.zip(j.by));
-          work.split = Some(again(sent, String::new(), String::new()));
+          work.split = Some(Job { id: new_id(), ..Default::default() });
           go = true;
         }
       }
@@ -616,6 +638,11 @@ impl Studio {
         let members = work.members.clone();
         for job in work.waiting().filter(|j| members.iter().all(|m| j.tried.contains(m))) {
           job.tried.clear();
+        }
+        // 做它的那个号不来了，没人能去取
+        for job in work.waiting().filter(|j| j.fetching && j.by.as_ref().is_none_or(|by| !members.contains(by))) {
+          job.state = JobState::Failed;
+          job.why = Why::NotYet;
         }
         go = true;
       }
@@ -663,6 +690,13 @@ impl Studio {
         }
         go = ask_for(work, &shot, kind, clip(&note, MAX_TEXT), from);
       }
+      StudioDo::Fetch { shot, kind } => {
+        let by = work.job(&shot, kind).ok_or_else(gone)?.as_ref().filter(|j| j.can_fetch()).and_then(|j| j.by.clone());
+        if by.is_some_and(|by| !work.members.contains(&by)) {
+          return Err("做它的那个号不在「谁来做」里了，先把它选回来".to_string());
+        }
+        go = fetch(work, &shot, kind);
+      }
       StudioDo::MakeRest { kind } => {
         let todo: Vec<(String, String)> = work
           .shots
@@ -672,12 +706,18 @@ impl Studio {
           .map(|s| (s.id.clone(), if kind == Kind::Video { s.image.clone() } else { String::new() }))
           .collect();
         for (shot, from) in todo {
-          go |= ask_for(work, &shot, kind, String::new(), from);
+          // 交出去过的先去取，不花额度
+          go |= fetch(work, &shot, kind) || ask_for(work, &shot, kind, String::new(), from);
         }
       }
       StudioDo::Stop { shot, kind } => {
-        if let Some(slot) = work.job(&shot, kind) {
-          *slot = None;
+        match work.job(&shot, kind) {
+          // 不等了，但下次还能去取
+          Some(Some(j)) if j.fetching && j.state != JobState::Failed => {
+            *j = Job { id: new_id(), state: JobState::Failed, why: Why::NotYet, fetching: false, in_line: false, again_at_ms: None, ..j.clone() };
+          }
+          Some(slot) => *slot = None,
+          None => {}
         }
       }
       StudioDo::Pick { shot, kind, take } => {
@@ -693,24 +733,39 @@ impl Studio {
   }
 }
 
-fn again(sent: Option<(Sent, AccountKey)>, note: String, from: String) -> Job {
-  let (sent, by) = sent.unzip();
-  Job { id: new_id(), note, from, sent, by, ..Default::default() }
+impl Job {
+  /// 交出去过又没等到的，那边可能已经做好了
+  fn can_fetch(&self) -> bool {
+    self.state == JobState::Failed && self.sent.is_some() && self.by.is_some()
+  }
 }
 
 /// 排上一件。正在做的不重复排
 fn ask_for(work: &mut Work, shot: &str, kind: Kind, note: String, from: String) -> bool {
   let Some(slot) = work.job(shot, kind) else { return false };
-  let old = match slot.take() {
-    Some(j) if j.state != JobState::Failed => {
-      *slot = Some(j);
-      return false;
-    }
-    old => old,
+  if slot.as_ref().is_some_and(|j| j.state != JobState::Failed) {
+    return false;
+  }
+  *slot = Some(Job { id: new_id(), note, from, ..Default::default() });
+  true
+}
+
+/// 不重新做，叫原来那个号去取
+fn fetch(work: &mut Work, shot: &str, kind: Kind) -> bool {
+  let Some(Some(job)) = work.job(shot, kind) else { return false };
+  if !job.can_fetch() {
+    return false;
+  }
+  *job = Job {
+    id: new_id(),
+    note: std::mem::take(&mut job.note),
+    from: std::mem::take(&mut job.from),
+    by: job.by.take(),
+    by_name: std::mem::take(&mut job.by_name),
+    sent: job.sent.take(),
+    fetching: true,
+    ..Default::default()
   };
-  // 上次交出去没等到的，同样的要求先去要回来，不重新花额度
-  let sent = old.filter(|j| j.note == note && j.from == from && matches!(j.why, Why::Late | Why::Closed | Why::Offline)).and_then(|j| j.sent.zip(j.by));
-  *slot = Some(again(sent, note, from));
   true
 }
 
@@ -805,17 +860,45 @@ impl SessionManager {
   async fn studio_one(self: &Arc<Self>, app: &AppHandle, key: &AccountKey, task: Task) {
     let name = Self::resolve_member_alias_locked(&*self.inner.lock().await, key).unwrap_or_default();
     self.studio.with_job(&task, |w, shot, kind| {
-      if let Some(Some(j)) = w.job(shot, kind) {
+      if let Some(Some(j)) = w.job(shot, kind).filter(|_| !name.is_empty()) {
         j.by_name = name.clone();
       }
     });
     self.tell_studio(app);
     // 用户点了停、删了镜头，就不再等
+    let sign = Sign::default();
     let ended = tokio::select! {
-      ended = self.studio_make(app, key, &task) => ended,
-      _ = async { while self.studio.alive(&task) { tokio::time::sleep(std::time::Duration::from_millis(500)).await; } } => return,
+      ended = self.studio_make(app, key, &task, &sign) => ended,
+      _ = self.studio_watch(app, key, &task, &sign) => return,
     };
     self.studio_settle(app, key, &task, &name, ended).await;
+  }
+
+  /// 看着这一件：在排队、等着再试就写到格子上；用户点了停就回来
+  async fn studio_watch(self: &Arc<Self>, app: &AppHandle, key: &AccountKey, task: &Task, sign: &Sign) {
+    let proxy = {
+      let locked = self.inner.lock().await;
+      Self::find_group_member_account_locked(&locked, key).and_then(|a| Self::resolve_account_effective_proxy(&locked.store, a).ok()).flatten()
+    };
+    let mut shown = None;
+    while self.studio.alive(task) {
+      tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+      let now = sign.read(proxy.as_ref());
+      let same = match (shown, now) {
+        (Some(Some(a)), Some(Some(b))) => u64::abs_diff(a, b) < 3_000,
+        (a, b) => a == b,
+      };
+      if !same {
+        shown = now;
+        self.studio.with_job(task, |w, shot, kind| {
+          if let Some(Some(j)) = w.job(shot, kind) {
+            j.in_line = now.is_some();
+            j.again_at_ms = now.flatten();
+          }
+        });
+        self.tell_studio(app);
+      }
+    }
   }
 
   /// 把结果记到那一格上
@@ -828,6 +911,10 @@ impl SessionManager {
     self.studio.with_job(task, |work, shot, kind| {
       let id = work.id.clone();
       let members = work.members.clone();
+      if let Some(Some(j)) = work.job(shot, kind) {
+        j.in_line = false;
+        j.again_at_ms = None;
+      }
       let fail = |slot: &mut Option<Job>, why: Why, said: String| {
         if let Some(j) = slot {
           j.state = JobState::Failed;
@@ -877,7 +964,10 @@ impl SessionManager {
         }
         Ended::Next(why) => {
           let Some(slot) = work.job(shot, kind) else { return };
-          if let Some(j) = slot {
+          // 去取的只能由原来那个号去，不换人，更不重新做
+          if slot.as_ref().is_some_and(|j| j.fetching) {
+            fail(slot, why, String::new());
+          } else if let Some(j) = slot {
             j.tried.push(key.clone());
             j.sent = None;
             j.by = None;
@@ -915,7 +1005,7 @@ impl SessionManager {
     }
   }
 
-  async fn studio_make(self: &Arc<Self>, app: &AppHandle, key: &AccountKey, task: &Task) -> Ended {
+  async fn studio_make(self: &Arc<Self>, app: &AppHandle, key: &AccountKey, task: &Task, sign: &Sign) -> Ended {
     let video = task.kind == Kind::Video;
     let (proxy, auto, agent) = {
       let locked = self.inner.lock().await;
@@ -936,32 +1026,29 @@ impl SessionManager {
       }
     };
     if let Some(agent) = agent {
-      return self.studio_ask_api(app, key, task, &agent).await;
+      return self.studio_ask_api(app, key, task, &agent, sign).await;
     }
     let Ok(cookie) = self.read_protocol_cookie_header_for_key(app, key).await else { return Ended::Next(Why::Login) };
-    let secs = match task.kind {
-      Kind::Video => VIDEO_SECS,
-      Kind::Image => IMAGE_SECS,
-      Kind::Split => TEXT_SECS,
+    let (secs, gap) = match task.kind {
+      Kind::Video => (VIDEO_SECS, GAP_VIDEO),
+      Kind::Image => (IMAGE_SECS, GAP_IMAGE),
+      Kind::Split => (TEXT_SECS, GAP_TEXT),
     };
-    let started = tokio::time::Instant::now();
-    // 上次交给这个号的，先去要回来
-    if let Some(sent) = task.job.sent.clone().filter(|_| task.job.by.as_ref() == Some(key)) {
-      let found = crate::protocol_muse::sync_studio_muse_request_result(proxy.as_ref(), &cookie, &sent.session, &sent.node, false, MAX_MEDIA).await;
-      match found {
-        MuseStudioOutcome::NeedsVerify { reason, .. } if reason.starts_with("远端会话已有") => {
-          return self.studio_collect(app, key, task, proxy.as_ref(), &cookie, sent, started, secs).await;
-        }
-        MuseStudioOutcome::NeedsVerify { reason, .. } if classify(&reason) == Some(FailKind::Offline) => {
-          return Ended::Failed(Why::Offline, String::new());
-        }
-        MuseStudioOutcome::NeedsVerify { .. } | MuseStudioOutcome::FailedBeforeSubmit(_) => {}
-        MuseStudioOutcome::Completed { ref media, ref text, .. } if media.is_empty() && task.kind != Kind::Split && !crate::protocol_muse::muse_text_promises_async_media(text) => {}
-        done => return self.studio_read(app, key, task, proxy.as_ref(), &cookie, done, started, secs).await,
-      }
-    }
-    if self.check_quota_out(app, key).await {
-      return Ended::Next(Why::Quota);
+    let line = Line::new(self.studio.doors.of(proxy.as_ref()), proxy.as_ref(), sign, std::time::Duration::from_secs(gap));
+    if let Some(sent) = task.job.sent.clone().filter(|_| task.job.fetching) {
+      let look = |_| crate::protocol_muse::sync_studio_muse_request_result(proxy.as_ref(), &cookie, &sent.session, &sent.node, false, MAX_MEDIA);
+      let Ok(found) = line.hand_in(not_there_yet, look).await else { return Ended::Failed(Why::Throttled, String::new()) };
+      let started = tokio::time::Instant::now();
+      let ended = match found {
+        MuseStudioOutcome::NeedsVerify { reason, .. } if classify(&reason) == Some(FailKind::Offline) => Ended::Failed(Why::Offline, String::new()),
+        // 那边连这句话都没有，等也没用
+        MuseStudioOutcome::NeedsVerify { reason, .. } if !reason.starts_with(STILL_THERE) => Ended::Failed(Why::NotYet, String::new()),
+        found => self.studio_read(app, key, task, proxy.as_ref(), &cookie, found, started, FETCH_SECS).await,
+      };
+      return match ended {
+        Ended::Failed(Why::Late, said) => Ended::Failed(Why::NotYet, said),
+        ended => ended,
+      };
     }
     let mut attachments = Vec::new();
     for (i, (path, mime)) in task.files.iter().enumerate() {
@@ -975,17 +1062,16 @@ impl SessionManager {
         extracted_text: None,
       });
     }
-    let mut tries = 0;
-    loop {
-      tries += 1;
-      let node = Uuid::new_v4().hyphenated().to_string();
+    // 从真的交出去那一刻开始算时间，排队等的不算
+    let started = Mutex::new(tokio::time::Instant::now());
+    let send = |turn| {
       let params = MuseStudioSendParams {
         account_uuid: key.uuid.clone(),
         proxy_url: proxy.clone(),
         cookie_header: cookie.clone(),
         session_id: None,
         session_title: task.title.clone(),
-        request_node_id: node,
+        request_node_id: Uuid::new_v4().hyphenated().to_string(),
         prompt: task.prompt.clone(),
         attachments: attachments.clone(),
         hard_timeout_secs: secs,
@@ -998,28 +1084,48 @@ impl SessionManager {
           Kind::Split => None,
         },
       };
-      let (mgr, note) = (Arc::clone(self), task);
-      let outcome = crate::protocol_muse::send_studio_muse_request(params, None, |session, node| async move {
-        // 先记下交到哪了再发，软件关了也能去要
-        mgr
-          .studio
-          .with_job(note, |w, shot, kind| {
+      let started = &started;
+      async move {
+        let note = |sent: Option<Sent>| {
+          self.studio.with_job(task, |w, shot, kind| {
             if let Some(Some(j)) = w.job(shot, kind) {
-              j.sent = Some(Sent { session, node });
+              j.sent = sent;
+              j.in_line = false;
+              j.again_at_ms = None;
             }
           })
-          .ok_or_else(|| "已经停掉了".to_string())
-      })
-      .await;
-      if let MuseStudioOutcome::FailedBeforeSubmit(e) = &outcome {
-        let kind = classify(e);
-        if matches!(kind, Some(FailKind::Offline | FailKind::Throttled)) && tries < TRIES {
-          let wait = crate::muse_pace::cooling(proxy.as_ref()).clamp(std::time::Duration::from_secs(8), std::time::Duration::from_secs(180));
-          tokio::time::sleep(wait).await;
-          continue;
+        };
+        // 上一次的没有收下，不算交过
+        note(None);
+        if self.check_quota_out(app, key).await {
+          return None;
         }
+        let outcome = crate::protocol_muse::send_studio_muse_request(params, None, |session, node| async move {
+          // 先记下交到哪了再发，软件关了也能去要
+          note(Some(Sent { session, node })).ok_or_else(|| "已经停掉了".to_string())?;
+          *started.lock().unwrap_or_else(|e| e.into_inner()) = tokio::time::Instant::now();
+          let_next(&turn);
+          Ok(())
+        })
+        .await;
+        Some(outcome)
       }
-      return self.studio_read(app, key, task, proxy.as_ref(), &cookie, outcome, started, secs).await;
+    };
+    match line.hand_in(|o| o.as_ref().and_then(not_taken), send).await {
+      Err(StillBusy) => {
+        self.studio.with_job(task, |w, shot, kind| {
+          if let Some(Some(j)) = w.job(shot, kind) {
+            j.sent = None;
+          }
+        });
+        Ended::Failed(Why::Throttled, String::new())
+      }
+      Ok(None) => Ended::Next(Why::Quota),
+      Ok(Some(outcome)) => {
+        let started = *started.lock().unwrap_or_else(|e| e.into_inner());
+        // 做视频常要十几分钟。话已经送到了，多等等不多花额度
+        self.studio_read(app, key, task, proxy.as_ref(), &cookie, outcome, started, secs * 2).await
+      }
     }
   }
 
@@ -1066,13 +1172,12 @@ impl SessionManager {
         if let Some(end) = self.studio_said_out(app, key, task.kind, &text).await {
           return end;
         }
-        // 说了「正在做」，或者成品有了但没拉下来，就接着等
-        let coming = crate::protocol_muse::muse_text_promises_async_media(&text) || media.iter().any(|m| m.download_error.is_some());
-        if coming {
-          let sent = Sent { session: session_id, node: request_node_id };
-          return self.studio_collect(app, key, task, proxy, cookie, sent, started, secs).await;
+        if gave_up(&text) {
+          return Ended::Failed(Why::Said, text);
         }
-        if text.trim().is_empty() { Ended::Failed(Why::Late, String::new()) } else { Ended::Failed(Why::Said, text) }
+        // 交出去了，它也没说做不了：不管回的是哪句话，都接着去看成品出来没有
+        let sent = Sent { session: session_id, node: request_node_id };
+        self.studio_collect(app, key, task, proxy, cookie, sent, started, secs).await
       }
     }
   }
@@ -1090,12 +1195,14 @@ impl SessionManager {
     started: tokio::time::Instant,
     secs: u64,
   ) -> Ended {
-    let mut broken = 0;
+    let (mut broken, mut looks) = (0, 0);
     loop {
       if started.elapsed().as_secs() > secs {
         return Ended::Failed(if broken > 2 { Why::Offline } else { Why::Late }, String::new());
       }
-      tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+      // 每看一次都要重新连，几个号一起等的时候看得太勤也会被说太频繁
+      looks += 1;
+      tokio::time::sleep(std::time::Duration::from_secs(if looks <= 3 { 20 } else { 45 })).await;
       match crate::protocol_muse::sync_studio_muse_request_result(proxy, cookie, &sent.session, &sent.node, false, MAX_MEDIA).await {
         MuseStudioOutcome::NeedsAuth(_) => return Ended::Failed(Why::Login, String::new()),
         MuseStudioOutcome::NeedsApproval { session_id, request_node_id, approval } => {
@@ -1113,12 +1220,13 @@ impl SessionManager {
           if let Some(end) = self.studio_said_out(app, key, task.kind, &text).await {
             return end;
           }
-          let refused = crate::protocol_muse::muse_text_looks_like_refusal_or_error(&text) && !crate::protocol_muse::muse_text_promises_async_media(&text);
-          if refused {
+          if gave_up(&text) {
             return Ended::Failed(Why::Said, text);
           }
         }
-        MuseStudioOutcome::NeedsVerify { reason, .. } => broken = if reason.starts_with("远端会话已有") { 0 } else { broken + 1 },
+        MuseStudioOutcome::NeedsVerify { reason, .. } => {
+          broken = if reason.starts_with(STILL_THERE) || is_busy(&reason) { 0 } else { broken + 1 };
+        }
         MuseStudioOutcome::FailedBeforeSubmit(_) => broken += 1,
       }
     }
@@ -1168,7 +1276,7 @@ impl SessionManager {
   }
 
   /// 自己接的 API 成员：回答里带着图或视频就行
-  async fn studio_ask_api(self: &Arc<Self>, app: &AppHandle, key: &AccountKey, task: &Task, agent: &ExternalAgentRecord) -> Ended {
+  async fn studio_ask_api(self: &Arc<Self>, app: &AppHandle, key: &AccountKey, task: &Task, agent: &ExternalAgentRecord, sign: &Sign) -> Ended {
     if self.check_quota_out(app, key).await {
       return Ended::Next(Why::Quota);
     }
@@ -1184,7 +1292,19 @@ impl SessionManager {
         extracted_text: None,
       });
     }
-    match crate::group_transport::execute_openai_api_turn_with_attachments(agent, "", &task.prompt, &files, |_| {}).await {
+    let (mut times, since) = (0, tokio::time::Instant::now());
+    let answer = loop {
+      match crate::group_transport::execute_openai_api_turn_with_attachments(agent, "", &task.prompt, &files, |_| {}).await {
+        // 当场被退回来的，没有收下：等一等还是交给它
+        Err(e) if is_busy(&e) => match api_wait(times, since) {
+          Some(wait) => sign.sleep(wait).await,
+          None => break Err(e),
+        },
+        answer => break answer,
+      }
+      times += 1;
+    };
+    match answer {
       Err(e) => self.studio_error(app, key, &e).await,
       Ok(text) if task.kind == Kind::Split => Ended::Text(text),
       Ok(text) => {
@@ -1268,6 +1388,29 @@ impl SessionManager {
       mgr.studio_settle(&app, &key, &task, &name, ended).await;
     });
     Ok(())
+  }
+}
+
+/// 没交出去是因为什么。只认肯定没收下的：交出去以后才断的，去原来的对话里找，不重新交
+fn not_taken(outcome: &MuseStudioOutcome) -> Option<FailKind> {
+  match outcome {
+    MuseStudioOutcome::FailedBeforeSubmit(e) => classify(e),
+    MuseStudioOutcome::NeedsVerify { reason, .. } if reason.starts_with("Muse chat.stream 返回 HTTP 429") => Some(FailKind::Throttled),
+    _ => None,
+  }
+}
+
+/// 它明说做不了，或者反过来问你。别的话都不算，先等成品
+fn gave_up(text: &str) -> bool {
+  use crate::protocol_muse::{muse_text_asks_user_choice, muse_text_looks_like_refusal_or_error, muse_text_promises_async_media};
+  (muse_text_looks_like_refusal_or_error(text) || muse_text_asks_user_choice(text)) && !muse_text_promises_async_media(text)
+}
+
+/// 去取上次那份的时候，没连上
+fn not_there_yet(outcome: &MuseStudioOutcome) -> Option<FailKind> {
+  match outcome {
+    MuseStudioOutcome::NeedsVerify { reason, .. } => classify(reason),
+    _ => None,
   }
 }
 
@@ -1371,11 +1514,78 @@ mod tests {
     let work = s.desk().works[0].clone();
     assert!(work.shots.iter().all(|x| x.image_job.as_ref().is_some_and(|j| j.state == JobState::Failed && j.why == Why::Closed)));
     assert!(s.take_task(&key("a")).is_none(), "重开以后不自己接着花额度");
-    let make = |shot: &Shot, note: &str| StudioDo::Make { shot: shot.id.clone(), kind: Kind::Image, note: note.into(), from: String::new() };
-    s.apply("w1", make(&work.shots[0], "")).unwrap();
+    let get = |shot: &Shot| StudioDo::Fetch { shot: shot.id.clone(), kind: Kind::Image };
+    assert!(!s.apply("w1", get(&work.shots[1])).unwrap(), "没交出去过的没有东西可取");
+    assert!(s.apply("w1", get(&work.shots[0])).unwrap());
     assert!(s.take_task(&key("b")).is_none(), "上次是 a 做的，由 a 去要");
-    assert!(s.take_task(&key("a")).unwrap().job.sent.is_some());
+    let task = s.take_task(&key("a")).unwrap();
+    assert!(task.job.sent.is_some() && task.job.fetching);
+    // 不等了，下次还能去取
+    s.apply("w1", StudioDo::Stop { shot: work.shots[0].id.clone(), kind: Kind::Image }).unwrap();
+    assert!(!s.alive(&task) && s.desk().works[0].shots[0].image_job.as_ref().unwrap().can_fetch());
+    // 一起补的时候，交出去过的去取，没交过的才做
+    s.apply("w1", StudioDo::MakeRest { kind: Kind::Image }).unwrap();
+    let jobs: Vec<bool> = s.desk().works[0].shots.iter().map(|x| x.image_job.as_ref().unwrap().fetching).collect();
+    assert_eq!(jobs, [true, false]);
+    // 用户说重做，就是重做
+    s.apply("w1", StudioDo::Stop { shot: work.shots[0].id.clone(), kind: Kind::Image }).unwrap();
+    s.apply("w1", StudioDo::Make { shot: work.shots[0].id.clone(), kind: Kind::Image, note: String::new(), from: String::new() }).unwrap();
+    assert!(s.take_task(&key("b")).unwrap().job.sent.is_none());
     let _ = std::fs::remove_dir_all(dir);
+  }
+
+  /// 0.1.18 里，它说完「直接拿你这张图动起来做」就被当成没做成
+  #[test]
+  fn an_opening_line_is_not_a_refusal_and_the_old_one_can_still_be_fetched() {
+    for text in ["直接拿你这张图动起来做 9:16，不问了。", "收到，照着这张画。", "好，马上来", "On it.", "", "要不要加字幕？我先直接生成一版。"] {
+      assert!(!gave_up(text), "{text}");
+    }
+    for text in ["这张图我没法做，抱歉。", "Sorry, I can't make this video.", "你想要哪种画风？"] {
+      assert!(gave_up(text), "{text}");
+    }
+    // 旧存档：why 是 said，sent 还在，没有后来加的那几格
+    let old = r#"[{"id":"w1","members":[{"providerId":"muse","uuid":"a"}],"shots":[{"id":"s1","text":"走廊","videoJob":{"id":"j","state":"failed","why":"said","said":"直接拿你这张图动起来做 9:16，不问了。","by":{"providerId":"muse","uuid":"a"},"byName":"Nova","sent":{"session":"s","node":"n"}}}]}]"#;
+    let dir = std::env::temp_dir().join(format!("yizhuo-studio-{}", new_id()));
+    std::fs::create_dir_all(dir.join("studio")).unwrap();
+    std::fs::write(dir.join("studio/works.json"), old).unwrap();
+    let s = Studio::new(&dir);
+    assert!(s.apply("w1", StudioDo::Fetch { shot: "s1".into(), kind: Kind::Video }).unwrap());
+    let task = s.take_task(&key("a")).unwrap();
+    assert_eq!(task.job.sent, Some(Sent { session: "s".into(), node: "n".into() }));
+    let _ = std::fs::remove_dir_all(dir);
+  }
+
+  /// 做它的那个号被限制了：等着它去取的停下来说明白，不会一直写着排队，也不会换别的号重做
+  #[test]
+  fn a_restricted_account_does_not_leave_its_fetches_waiting() {
+    let old = r#"[{"id":"w1","members":[{"providerId":"muse","uuid":"a"},{"providerId":"muse","uuid":"b"}],"shots":[{"id":"s1","text":"走廊","videoJob":{"id":"j","state":"failed","why":"late","by":{"providerId":"muse","uuid":"a"},"sent":{"session":"s","node":"n"}}}]}]"#;
+    let dir = std::env::temp_dir().join(format!("yizhuo-studio-{}", new_id()));
+    std::fs::create_dir_all(dir.join("studio")).unwrap();
+    std::fs::write(dir.join("studio/works.json"), old).unwrap();
+    let s = Studio::new(&dir);
+    assert!(s.apply("w1", StudioDo::Fetch { shot: "s1".into(), kind: Kind::Video }).unwrap());
+    s.skip(&key("b"));
+    assert_eq!(s.desk().works[0].shots[0].video_job.as_ref().unwrap().state, JobState::Waiting, "别的号被限制，不碍它的事");
+    s.skip(&key("a"));
+    let job = s.desk().works[0].shots[0].video_job.clone().unwrap();
+    assert!(job.state == JobState::Failed && job.why == Why::Blocked && job.can_fetch());
+    assert!(s.take_task(&key("b")).is_none());
+    let _ = std::fs::remove_dir_all(dir);
+  }
+
+  #[test]
+  fn only_a_job_that_was_surely_not_taken_goes_back_in_line() {
+    let verify = |reason: &str| MuseStudioOutcome::NeedsVerify { session_id: "s".into(), request_node_id: "n".into(), reason: reason.into() };
+    let busy = crate::muse_pace::ERR_BUSY;
+    assert_eq!(not_taken(&MuseStudioOutcome::FailedBeforeSubmit(busy.into())), Some(FailKind::Throttled));
+    assert_eq!(not_taken(&MuseStudioOutcome::FailedBeforeSubmit("创建 Muse 独立工作会话失败 (HTTP 429)".into())), Some(FailKind::Throttled));
+    assert_eq!(not_taken(&verify("Muse chat.stream 返回 HTTP 429: slow down")), Some(FailKind::Throttled));
+    // 交出去以后断了、再连时才说太频繁的，可能已经在做了，不能再交一遍
+    assert_eq!(not_taken(&verify(busy)), None);
+    assert_eq!(not_taken(&verify("Muse chat.stream 写入中断（需核实是否已提交）: timeout")), None);
+    // 去要上次那份时说太频繁，等一等再去要，不当成「那边没有」
+    assert_eq!(not_there_yet(&verify(busy)), Some(FailKind::Throttled));
+    assert_eq!(not_there_yet(&verify("远端会话已有该请求记录，暂未返回完成产物")), None);
   }
 
   #[test]

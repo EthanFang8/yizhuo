@@ -49,6 +49,10 @@ await new Promise((ok) => createServer((req, res) => {
     const next = script[who].shift();
     const wait = hold;
     if (wait) await sleep(wait);
+    if (next === 429) {
+      res.writeHead(429, { "content-type": "application/json" });
+      return res.end(JSON.stringify({ error: { message: "Too Many Requests" } }));
+    }
     const content = next ?? (text.includes("拆成一个个镜头") ? SPLIT : text.startsWith("做 1 段视频") ? video() : image());
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify({ choices: [{ message: { content } }] }));
@@ -175,6 +179,20 @@ try {
   check(w.shots[1].images[1].byName === "小二" && w.shots[2].images[1].byName === "小二", "写着是小二做的");
   script.a = [];
 
+  // 说太频繁：不算没做成，写明在等、没耗额度，等够了自动再来，还是那个号
+  script.a = [429]; script.b = [429];
+  asked.length = 0;
+  await ui.invoke("studio_do", { id: w.id, action: { do: "make", shot: s2, kind: "video", note: "", from: "" } });
+  const line = `[data-row="${s2}"]`;
+  await until(async () => (await text(line)).includes("在排队"), "说太频繁就排队等", 15);
+  const waiting = await text(line);
+  check(waiting.includes("分钟") && waiting.includes("自动再试") && waiting.includes("没耗额度") && waiting.includes("停"), `写明多久后再试、没耗额度、能停（${waiting.replace(/\s+/g, " ")}）`);
+  check((await text(".studio-foot")).includes("1 个在排队") && !(await text(".studio-foot")).includes("没做成"), "下面也写着在排队，不算没做成");
+  await ui.shot("studio-5-in-line");
+  w = await quiet("等够了自动做好", 90);
+  check(w.shots[1].videos.length === 2 && asked.length === 2 && asked[0].who === asked[1].who, "没换号，同一个号接着做完了");
+  script.a = []; script.b = [];
+
   // 正在打字时别的镜头做好了，字和光标都还在
   hold = 1200;
   await ui.invoke("studio_do", { id: w.id, action: { do: "make", shot: s1, kind: "image", note: "", from: "" } });
@@ -230,9 +248,9 @@ try {
   await ui.invoke("studio_export", { id: w.id, shot: null, kind: null, dir });
   const saved = readdirSync(join(dir, "保洁阿姨")).sort();
   check(saved.join() === "镜头01.mp4,镜头01.png,镜头02.png", `按镜头存下来：${saved.join()}`);
-  await ui.shot("studio-5-board");
+  await ui.shot("studio-6-board");
   await ui.js(`document.documentElement.dataset.theme = "dark"`);
-  await ui.shot("studio-6-dark");
+  await ui.shot("studio-7-dark");
 
   // 关了再开
   hold = 6000;

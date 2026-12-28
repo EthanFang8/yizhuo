@@ -14,9 +14,16 @@ type Job = {
   byName: string;
   note: string;
   from: string;
-  why: "said" | "quota" | "video_quota" | "login" | "offline" | "throttled" | "blocked" | "late" | "closed" | "nobody";
+  why: "said" | "quota" | "video_quota" | "login" | "offline" | "throttled" | "blocked" | "late" | "not_yet" | "closed" | "nobody";
   said: string;
+  /** 交出去过：可以去原来的对话里取，不耗额度 */
   sent: unknown;
+  /** 有号接了，还在排队没交出去 */
+  inLine?: boolean;
+  /** 只是去取，不重新做 */
+  fetching?: boolean;
+  /** 被说太频繁，大约什么时候自动再试 */
+  againAtMs?: number;
   approval: DirectApprovalRequest | null;
 };
 type Shot = { id: string; text: string; images: Take[]; image: string; videos: Take[]; video: string; imageJob: Job | null; videoJob: Job | null };
@@ -109,6 +116,10 @@ async function act(id: string, action: Record<string, unknown>): Promise<boolean
 export function initStudio(getMembers: () => StudioMember[]): void {
   members = getMembers;
   void listen<View>("studio", (ev) => accept(ev.payload)).catch(() => {});
+  // 只改「约几分钟后」这几个字，不重画
+  window.setInterval(() => {
+    for (const el of stage.querySelectorAll<HTMLElement>("[data-again]")) el.textContent = about(Number(el.dataset.again));
+  }, 5_000);
 }
 
 /** 切到「创作」时叫一次 */
@@ -210,8 +221,14 @@ const pic = (work: string, take: Take | undefined, alt: string) => {
 };
 const pickedOf = (takes: Take[], id: string) => takes.find((x) => x.id === id) ?? takes[takes.length - 1];
 const active = (j: Job | null) => Boolean(j && j.state !== "failed");
+const canFetch = (j: Job | null) => Boolean(j && j.state === "failed" && j.sent);
+const queued = (j: Job | null) => Boolean(j && (j.state === "waiting" || (j.state === "making" && j.inLine)));
 const needImage = (w: Work) => w.shots.filter((s) => s.text.trim() && s.images.length === 0 && !active(s.imageJob));
 const needVideo = (w: Work) => w.shots.filter((s) => s.text.trim() && s.images.length > 0 && s.videos.length === 0 && !active(s.videoJob));
+const about = (ms: number) => {
+  const left = Math.ceil((ms - Date.now()) / 60_000);
+  return left > 1 ? t("约 {0} 分钟后自动再试", left) : t("1 分钟内自动再试");
+};
 
 function progressOf(w: Work): string {
   if (active(w.split)) return t("正在拆镜头");
@@ -311,17 +328,20 @@ function workHtml(w: Work): string {
   const refs = w.refs
     .map((r) => `<span class="studio-ref"><button class="studio-ref-open" data-studio-do="ref-open" data-take="${esc(r.id)}" type="button" aria-label="${tHtml("放大看")}">${pic(w.id, r, t("人物参考图"))}</button><button data-studio-do="ref-drop" data-take="${esc(r.id)}" type="button" aria-label="${tHtml("去掉这张图")}">${I.close}</button></span>`)
     .join("");
-  const images = needImage(w).length;
-  const videos = needVideo(w).length;
-  const doing = w.shots.reduce((n, s) => n + (active(s.imageJob) ? 1 : 0) + (active(s.videoJob) ? 1 : 0), 0);
-  const failed = w.shots.reduce((n, s) => n + (s.imageJob?.state === "failed" ? 1 : 0) + (s.videoJob?.state === "failed" ? 1 : 0), 0);
+  // 交出去过的先去取，不算额度
+  const images = needImage(w).filter((s) => !canFetch(s.imageJob)).length;
+  const videos = needVideo(w).filter((s) => !canFetch(s.videoJob)).length;
+  const jobs = w.shots.flatMap((s) => [s.imageJob, s.videoJob]);
+  const waiting = jobs.filter(queued).length;
+  const doing = jobs.filter(active).length - waiting;
+  const failed = jobs.filter((j) => j?.state === "failed").length;
   const any = w.shots.some((s) => s.images.length || s.videos.length);
   const rest = images
     ? `<button class="btn primary" data-studio-do="rest" data-kind="image" type="button">${tHtml("把图做齐 · 耗 {0} 次额度", images)}</button>`
     : videos
       ? `<button class="btn primary" data-studio-do="rest" data-kind="video" type="button">${tHtml("把图都做成视频 · 耗 {0} 次额度", videos)}</button>`
       : "";
-  const sum = [doing ? t("正在做 {0} 个", doing) : "", failed ? t("{0} 个没做成", failed) : ""].filter(Boolean).join(" · ");
+  const sum = [doing ? t("正在做 {0} 个", doing) : "", waiting ? t("{0} 个在排队", waiting) : "", failed ? t("{0} 个没做成", failed) : ""].filter(Boolean).join(" · ");
   const body = w.shots.length
     ? `<div class="studio-cols"><span></span><span>${I.text}${tHtml("写什么")}</span><span></span><span>${I.image}${tHtml("图片")}</span><span></span><span>${STUDIO_ICON}${tHtml("视频")}</span></div>
        <div class="studio-rows">${w.shots.map((s, i) => rowHtml(w, s, i)).join("")}</div>`
@@ -352,11 +372,12 @@ function splitHtml(w: Work): string {
   const j = w.split;
   if (active(j)) {
     const who = j?.byName;
-    return `<div class="studio-middle"><span class="studio-bar"></span><strong>${who ? tHtml("{0} 正在拆镜头…", esc(who)) : tHtml("正在拆镜头…")}</strong>${j?.state === "approval" ? askHtml(j, "", "split") : `<button class="mini-btn" data-studio-do="stop" data-kind="split" type="button">${tHtml("停")}</button>`}</div>`;
+    return `<div class="studio-middle"><span class="studio-bar"></span><strong>${who ? tHtml("{0} 正在拆镜头…", esc(who)) : tHtml("正在拆镜头…")}</strong>${j?.inLine ? againHtml(j) : ""}${j?.state === "approval" ? askHtml(j, "", "split") : `<button class="mini-btn" data-studio-do="stop" data-kind="split" type="button">${tHtml("停")}</button>`}</div>`;
   }
   return `<div class="studio-middle"><strong>${tHtml("还没有镜头")}</strong>
     ${j ? `<p>${esc(whyText(j, "split"))}</p>` : ""}
-    <button class="btn primary" data-studio-do="split-again" type="button">${j?.sent ? tHtml("去取回来") : `${tHtml("拆成镜头")} · ${esc(ONCE())}`}</button>
+    ${canFetch(j) ? `<button class="btn primary" data-studio-do="fetch" data-kind="split" type="button">${tHtml("去取回来")}</button>` : ""}
+    <button class="${canFetch(j) ? "mini-btn" : "btn primary"}" data-studio-do="split-again" type="button">${tHtml("拆成镜头")} · ${esc(ONCE())}</button>
     <span class="studio-hint">${tHtml("也可以在下面自己加")}</span></div>`;
 }
 
@@ -381,9 +402,10 @@ function whyText(j: Job, kind: Kind): string {
     case "video_quota": return t("选的号做视频都到上限了，过几天再做，或者加一个号");
     case "login": return t("选的号要重新登录，去「聊天」里点开它");
     case "offline": return t("连不上，网络好了再试");
-    case "throttled": return t("{0} 说太频繁了，过几分钟再试", who);
+    case "throttled": return j.sent ? t("{0} 一直说太频繁，过一会儿再去取", who) : t("{0} 一直说太频繁，先停下了。没交出去，没耗额度", who);
     case "blocked": return t("{0} 被平台限制了，去它的主聊天看看", who);
     case "late": return kind === "video" ? t("等了很久没等到视频") : t("等了很久没等到");
+    case "not_yet": return kind === "video" ? t("{0} 那边还没有做好的视频", who) : t("{0} 那边还没有做好的", who);
     case "closed": return t("做到一半，一桌关了");
     case "nobody": return t("没有能做的号，点「谁来做」选一个");
     default: return j.said ? t("{0} 说：{1}", who, tBackend(j.said)) : t("没做成");
@@ -399,6 +421,13 @@ function askHtml(j: Job, shot: string, kind: Kind): string {
     .join("")}</span>`;
 }
 
+/** 在排队：写明还没交出去；被说太频繁就写大约什么时候再试 */
+function againHtml(j: Job): string {
+  const cost = j.fetching ? "" : t("还没交出去，没耗额度");
+  if (!j.againAtMs) return cost ? `<small class="studio-again">${esc(cost)}</small>` : "";
+  return `<small class="studio-again">${tHtml("刚才说太频繁，")}<span data-again="${j.againAtMs}">${esc(about(j.againAtMs))}</span>${cost ? `<br>${esc(cost)}` : ""}</small>`;
+}
+
 function cellHtml(w: Work, s: Shot, kind: "image" | "video", at: number): string {
   const video = kind === "video";
   const takes = video ? s.videos : s.images;
@@ -410,14 +439,20 @@ function cellHtml(w: Work, s: Shot, kind: "image" | "video", at: number): string
   if (job) {
     const who = job.byName;
     if (job.state === "waiting") status = `<strong>${tHtml("排队中")}</strong>${btn("stop", t("不做了"))}`;
+    else if (job.state === "making" && job.inLine)
+      status = `<strong>${tHtml("{0} 在排队", esc(who))}</strong>${againHtml(job)}${btn("stop", t("停"))}`;
+    else if (job.state === "making" && job.fetching)
+      status = `<strong>${tHtml("去 {0} 那边取", esc(who))}</strong><span class="studio-bar"></span>${btn("stop", t("停"), t("只是去取，停掉也不耗额度"))}`;
     else if (job.state === "making")
       status = `<strong>${who ? (video ? tHtml("{0} 正在做视频", esc(who)) : tHtml("{0} 正在做图", esc(who))) : tHtml("正在做…")}</strong><span class="studio-bar"></span>${btn("stop", t("停"), t("它可能已经在做了，停掉也会耗这次额度"))}`;
     else if (job.state === "approval") status = `<strong>${tHtml("{0} 要你点头", esc(who))}</strong>${askHtml(job, s.id, kind)}`;
     else {
-      const back = Boolean(job.sent) && ["late", "closed", "offline"].includes(job.why);
+      const back = canFetch(job);
+      const again = btn("redo", `${t("重做")} · ${ONCE()}`, "", back ? "" : "ok");
+      const plain = video && job.from ? btn("text-only", t("只用文字做"), t("不带图，只照着文字做视频，耗 1 次额度")) : "";
       status = `<span class="studio-why" title="${esc(whyText(job, kind))}">${esc(whyText(job, kind))}</span><span class="studio-btns">${
-        back ? btn("redo", t("去取回来"), t("那边没有的话会重新做，耗 1 次额度"), "ok") : btn("redo", `${t("重做")} · ${ONCE()}`, "", "ok")
-      }${video && job.from ? btn("text-only", t("只用文字做"), t("不带图，只照着文字做视频，耗 1 次额度")) : ""}${take ? btn("stop", t("算了")) : ""}</span>`;
+        back ? btn("fetch", t("去取回来"), t("去原来的对话里看做好了没有，不耗额度"), "ok") : ""
+      }${again}${plain}${take ? btn("stop", t("算了")) : ""}</span>`;
     }
   }
   if (take) {
@@ -709,6 +744,9 @@ async function press(el: HTMLElement): Promise<void> {
       }
       return;
     }
+    case "fetch":
+      await act(work.id, { do: "fetch", shot: shotId, kind });
+      return;
     case "rest":
       await act(work.id, { do: "make_rest", kind });
       return;
