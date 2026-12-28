@@ -541,7 +541,9 @@ impl Studio {
         if !job.tried.contains(key) {
           job.tried.push(key.clone());
         }
-        if members.iter().all(|m| job.tried.contains(m)) {
+        // 等着它去取的，别人代不了
+        let only_it = job.fetching && job.by.as_ref() == Some(key);
+        if only_it || members.iter().all(|m| job.tried.contains(m)) {
           job.state = JobState::Failed;
           job.why = Why::Blocked;
         }
@@ -1550,6 +1552,24 @@ mod tests {
     assert!(s.apply("w1", StudioDo::Fetch { shot: "s1".into(), kind: Kind::Video }).unwrap());
     let task = s.take_task(&key("a")).unwrap();
     assert_eq!(task.job.sent, Some(Sent { session: "s".into(), node: "n".into() }));
+    let _ = std::fs::remove_dir_all(dir);
+  }
+
+  /// 做它的那个号被限制了：等着它去取的停下来说明白，不会一直写着排队，也不会换别的号重做
+  #[test]
+  fn a_restricted_account_does_not_leave_its_fetches_waiting() {
+    let old = r#"[{"id":"w1","members":[{"providerId":"muse","uuid":"a"},{"providerId":"muse","uuid":"b"}],"shots":[{"id":"s1","text":"走廊","videoJob":{"id":"j","state":"failed","why":"late","by":{"providerId":"muse","uuid":"a"},"sent":{"session":"s","node":"n"}}}]}]"#;
+    let dir = std::env::temp_dir().join(format!("yizhuo-studio-{}", new_id()));
+    std::fs::create_dir_all(dir.join("studio")).unwrap();
+    std::fs::write(dir.join("studio/works.json"), old).unwrap();
+    let s = Studio::new(&dir);
+    assert!(s.apply("w1", StudioDo::Fetch { shot: "s1".into(), kind: Kind::Video }).unwrap());
+    s.skip(&key("b"));
+    assert_eq!(s.desk().works[0].shots[0].video_job.as_ref().unwrap().state, JobState::Waiting, "别的号被限制，不碍它的事");
+    s.skip(&key("a"));
+    let job = s.desk().works[0].shots[0].video_job.clone().unwrap();
+    assert!(job.state == JobState::Failed && job.why == Why::Blocked && job.can_fetch());
+    assert!(s.take_task(&key("b")).is_none());
     let _ = std::fs::remove_dir_all(dir);
   }
 
