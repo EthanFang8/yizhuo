@@ -2470,7 +2470,7 @@ pub fn build_oauth_authorize_url(redirect_uri: &str, code_challenge: &str, state
 pub fn parse_manual_callback_input(raw: &str) -> Result<DotManualCallbackInput, String> {
   let trimmed = raw.trim();
   if trimmed.is_empty() {
-    return Err("请输入回调 URL 或 Access Token".to_string());
+    return Err("先把网址粘贴过来".to_string());
   }
   if let Ok(u) = Url::parse(trimmed) {
     if u.scheme() == "http" || u.scheme() == "https" {
@@ -2503,7 +2503,7 @@ pub fn parse_manual_callback_input(raw: &str) -> Result<DotManualCallbackInput, 
   if segs.len() == 3 && !segs.iter().any(|s| s.is_empty()) && decode_jwt_payload(stripped).is_some() {
     return Ok(DotManualCallbackInput::AccessToken(stripped.to_string()));
   }
-  Err("未识别到有效的回调 URL（含 ?code=）或 OpenAI Access Token".to_string())
+  Err("这不是登录好以后的网址。登录好以后，把浏览器地址栏里的网址整段复制过来".to_string())
 }
 
 fn parse_token_endpoint_response(

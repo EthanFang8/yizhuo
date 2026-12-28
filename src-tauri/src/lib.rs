@@ -3409,11 +3409,12 @@ async fn search_chat_history(
   webview: tauri::Webview,
   query: String,
   limit: usize,
+  within: Option<String>,
 ) -> Result<Vec<storage::HistoryHit>, String> {
   if webview.label() != "manager" {
     return Err("仅账号管理页可以读取历史消息".to_string());
   }
-  mgr.search_chat_history(query, limit).await
+  mgr.search_chat_history(query, limit, within).await
 }
 
 #[tauri::command]

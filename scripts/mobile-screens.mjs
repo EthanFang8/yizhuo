@@ -86,7 +86,7 @@ const hold = async (sel) => {
   await sleep(300);
 };
 
-const only = process.env.ONLY?.split(",");
+const only = process.env.ONLY ? process.env.ONLY.split(",") : null;
 const step = async (name, fn) => { if (!only || only.includes(name)) await fn(); };
 await step("empty", async () => { await open("#empty"); await grab("01-empty"); });
 await step("few", async () => { await open("#few"); await grab("02-members-only"); });
@@ -175,6 +175,24 @@ await step("rich", async () => {
   await open("#rich"); await js(`(()=>{const e=document.querySelector("#mobile-messages-search");e.value="封面";e.dispatchEvent(new Event("input",{bubbles:true}))})()`);
   await sleep(700); await grab("30-phone-6-search");
   same("搜得到以前的话", await js(`document.querySelectorAll("[data-lite-hit]").length>0`), true);
+});
+// 私聊的旧话题：能翻、能搜、删要点两下；断网说人话；登录粘贴网址
+await step("topics", async () => {
+  const same = (what, got, want) => { if (got !== want) { bad++; console.log(what, "不对：", got, "应是", want); } };
+  const count = () => js(`document.querySelectorAll("#direct-topic-list .direct-topic-item").length`);
+  await open("#rich"); await go("40-topics-1", '[data-switch-uuid="d1"]', "#direct-topics-toggle-btn");
+  same("先列二十段", await count(), 20);
+  await go("40-topics-2-more", "[data-more-topics]");
+  same("全翻出来", await count(), 34);
+  await js(`(()=>{const e=document.querySelector("#direct-topic-search");e.value="种花";e.dispatchEvent(new Event("input",{bubbles:true}))})()`);
+  await sleep(700); await grab("40-topics-3-search");
+  same("搜得到聊过的话", await count(), 1);
+  await go("40-topics-4-ask", "#direct-topic-list [data-delete-topic-id]");
+  same("先问再删", await js(`!window.__calls.includes("delete_direct_chat_topic")`), true);
+  await open("#rich", "dark"); await go("40-topics-5-dark", '[data-switch-uuid="d1"]', "#direct-topics-toggle-btn");
+  await open("#rich"); await go("40-topics-6-offline", '[data-switch-uuid="x1"]');
+  same("断网说人话", await js(`document.querySelector(".group-error-box span")?.textContent.trim()`), "连不上，看看网络通不通，再试一次。");
+  await open("#home"); await go("40-topics-7-paste", '[data-switch-uuid="d2"]', "#dot-toggle-paste-btn");
 });
 // 成员页的额度进度条；左右滑切页，不和滚动、长按、输入框、系统返回手势打架
 await step("swipe", async () => {

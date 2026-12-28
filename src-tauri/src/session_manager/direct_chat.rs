@@ -5203,9 +5203,6 @@ impl SessionManager {
     };
     chat.archived_topics.retain(|t| t.id != topic_id);
     chat.archived_topics.insert(0, archived);
-    if chat.archived_topics.len() > 30 {
-      chat.archived_topics.truncate(30);
-    }
   }
 
   pub async fn clear_direct_chat(

@@ -3065,10 +3065,10 @@ impl SessionManager {
             .filter(|p| p.uuid == uuid)
             .map(|p| (p.state.clone(), p.code_verifier.clone(), p.redirect_uri.clone()))
         }
-        .ok_or_else(|| "当前没有进行中的 OAuth 授权会话，请先点击「打开系统浏览器登录」".to_string())?;
+        .ok_or_else(|| "先点「打开浏览器登录」，在打开的网页里登录好，再把网址粘贴过来".to_string())?;
         if let Some(ref st) = state {
           if st != &pending.0 {
-            return Err("回调链接中的 state 与当前授权会话不匹配，请使用本次打开的链接".to_string());
+            return Err("这个网址是上一次登录的，要用这次打开的那个".to_string());
           }
         }
         crate::protocol_dot::exchange_oauth_code(

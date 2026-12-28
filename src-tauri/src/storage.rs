@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 mod database;
-pub use database::{AccountStorage, HistoryHit, MessageWrites};
+pub use database::{topic_owner, AccountStorage, HistoryHit, MessageWrites};
 pub const STORE_VERSION: u32 = 2;
 
 fn default_true() -> bool {
@@ -3704,10 +3704,6 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
           }
         }
       }
-    }
-    if chat.archived_topics.len() > 30 {
-      chat.archived_topics.truncate(30);
-      dirty = true;
     }
   }
 

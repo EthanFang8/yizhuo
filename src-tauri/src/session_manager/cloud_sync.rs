@@ -1267,9 +1267,6 @@ impl SessionManager {
           for topic in dc.archived_topics {
             Self::merge_chat_topic(existing, topic);
           }
-          if existing.archived_topics.len() > 30 {
-            existing.archived_topics.truncate(30);
-          }
         } else {
           locked.store.cue_direct_chats.push(dc);
         }
