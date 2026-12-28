@@ -190,9 +190,13 @@ await step("topics", async () => {
   await go("40-topics-4-ask", "#direct-topic-list [data-delete-topic-id]");
   same("先问再删", await js(`!window.__calls.includes("delete_direct_chat_topic")`), true);
   await open("#rich", "dark"); await go("40-topics-5-dark", '[data-switch-uuid="d1"]', "#direct-topics-toggle-btn");
-  for (const theme of ["light", "dark"]) {
+  // 电脑：平常大小，和能缩到的最小
+  for (const [theme, width, height] of [["light", 1180, 760], ["dark", 760, 520]]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1.5, mobile: false });
     await open("?windows=1#rich", theme, ".wx-stage"); await go(`40-topics-pc-${theme}`, '[data-switch-uuid="d1"]', "#direct-topics-toggle-btn");
+    same("单子没跑出去", await js(`(()=>{const a=document.querySelector(".direct-topics-popover").getBoundingClientRect(),b=document.querySelector(".wx-stage").getBoundingClientRect();return a.left>=b.left&&a.right<=b.right&&a.bottom<=innerHeight})()`), true);
   }
+  await phone();
   await open("#rich"); await go("40-topics-6-offline", '[data-switch-uuid="x1"]');
   same("断网说人话", await js(`document.querySelector(".group-error-box span")?.textContent.trim()`), "连不上，看看网络通不通，再试一次。");
   await open("#home"); await go("40-topics-7-paste", '[data-switch-uuid="d2"]', "#dot-toggle-paste-btn");
