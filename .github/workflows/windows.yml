@@ -34,6 +34,7 @@ jobs:
           workspaces: ./src-tauri -> target
       - run: npm ci
       - run: node scripts/check-i18n.mjs
+      - run: node --experimental-strip-types --no-warnings scripts/check-plain-error.mjs
       - run: node scripts/check-commands.mjs
       - run: npm run tauri -- build --target x86_64-pc-windows-msvc --bundles nsis --ci
       - name: Collect installer
@@ -227,6 +228,11 @@ jobs:
         env:
           SHOT_DIR: shots
         run: node scripts/studio-e2e.mjs "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
+      - name: Old topics are all kept
+        shell: pwsh
+        env:
+          SHOT_DIR: shots
+        run: node scripts/topics-e2e.mjs "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
       # 同一个安装包换成 99.0.0 的版本号当「新版」，在软件里点一次更新
       - name: Pack a pretend newer version
         shell: pwsh

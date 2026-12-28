@@ -9,6 +9,8 @@ import { check, closePolicy, has, open, q, stopApp, until } from "./app-e2e.mjs"
 
 const [when, appExe] = process.argv.slice(2);
 const API_PORT = 8934;
+// 比界面随时带着正文的十段多，早的那几段要从数据库里读
+const OLD_TOPICS = 14;
 // 每个号的登录信息都在自己的文件夹里
 const loginMark = (uuid) => join(process.env.APPDATA, "com.ethanfang.yizhuo", "profiles", uuid, "upgrade-check.txt");
 const accountNames = ["旧版的 Muse", "旧版的小豆"];
@@ -54,6 +56,14 @@ try {
     for (const name of ["群一", "群二", "群三"]) ids.push((await ui.invoke("create_group_chat", { name, members })).groupChats.find((g) => g.name === name).id);
     await ui.invoke("send_group_message", { groupId: ids[1], content: "@甲 旧版里的话", targetMembers: null, autoChannels: null, replyToId: null, templateId: null, attachments: [] });
     await until(async () => (await state()).groupChats.find((g) => g.id === ids[1]).messages.at(-1)?.status === "done", "旧版答完");
+    const who = { providerId: "api", uuid: members[0].uuid };
+    const direct = async () => (await state()).cueDirectChats.find((c) => c.accountUuid === who.uuid);
+    for (let n = 1; n <= OLD_TOPICS; n++) {
+      if (n > 1) await ui.invoke("clear_direct_chat", who);
+      await ui.invoke("send_direct_message", { ...who, content: `老话题${n}号` });
+      await until(async () => { const m = (await direct())?.messages ?? []; return m.length === 2 && m[1].status === "done"; }, "旧版私聊答完");
+    }
+    check((await direct()).archivedTopics.length === OLD_TOPICS - 1, "旧版里聊好几段私聊");
     // 换成不是默认的聊法，更新后要还是它
     await ui.invoke("update_group_workflow", { groupId: ids[1], workflowMode: "a2a_relay", maxRelayHops: 2, commander: null, allowRelayReturn: true, maxRevisitsPerMember: 3 });
     await ui.invoke("save_prompt_template", { id: null, shortcut: "say-old", title: "旧话", content: "旧版存的话" });
@@ -83,6 +93,12 @@ try {
     check(true, "更新后排序和置顶都没变");
     check(s.promptTemplates.some((p) => p.content === "旧版存的话"), "更新后常用话在");
     check((await ui.invoke("search_chat_history", { query: "旧版里的话", limit: 10 })).length === 1, "旧版的聊天也搜得到");
+    const chat = s.cueDirectChats.find((c) => c.archivedTopics?.length);
+    check(chat?.archivedTopics.length === OLD_TOPICS - 1 && chat.messages.length === 2, "更新后私聊的旧话题一段不少");
+    const found = await ui.invoke("search_chat_history", { query: "老话题1号", limit: 10, within: `direct:api:${chat.accountUuid}:` });
+    check(found.length === 1, "更新前的旧话题搜得到");
+    await ui.invoke("switch_direct_chat_topic", { providerId: "api", uuid: chat.accountUuid, topicId: found[0].owner.split(":").pop() });
+    check((await state()).cueDirectChats.find((c) => c.accountUuid === chat.accountUuid).messages[0].content === "老话题1号", "最早那段打得开，话还在");
     if (await ui.js(`Boolean(localStorage.getItem("upgrade-relay"))`)) {
       await until(async () => { const c = (await state()).chatSync; return c.linked && !c.lan && c.url === RELAY && c.state === "ok"; }, "更新后还连着自己的中转");
       check(true, "更新后还连着自己的中转，不用重新占");

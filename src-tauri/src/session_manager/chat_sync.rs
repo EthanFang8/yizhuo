@@ -2807,6 +2807,47 @@ mod tests {
   }
 
   #[tokio::test]
+  async fn old_topics_are_never_dropped() {
+    let topics = 45;
+    let relay = Relay::start().await;
+    let pc = device(&[(1, "一", Some("1@b.co"))]).await;
+    let phone = device(&[(1, "一", Some("1@b.co"))]).await;
+    {
+      let mut locked = pc.inner.lock().await;
+      topic_messages(&mut locked.store, &key(1), "t0");
+      let chat = &mut locked.store.cue_direct_chats[0];
+      for n in 0..topics {
+        SessionManager::archive_current_direct_topic(chat);
+        chat.active_topic_id = Some(format!("t{n}"));
+        for i in 0..20u32 {
+          let by = (i % 2 == 1).then(|| key(1));
+          chat.messages.push(text(&format!("m{n}-{i}"), by.as_ref(), &format!("第 {n} 段第 {i} 句"), (n * 100) as u64 + u64::from(i)));
+        }
+      }
+      locked.persist().unwrap();
+      let snap = SessionManager::snapshot_from_locked(&locked);
+      let old = &snap.cue_direct_chats[0].archived_topics;
+      assert_eq!(old.len(), topics - 1);
+      assert_eq!(old.iter().filter(|t| !t.messages.is_empty()).count(), TOPICS_WITH_TEXT);
+      let last = old.last().unwrap();
+      assert_eq!((last.title.starts_with("第 0 段第 0 句"), last.messages.len()), (true, 0));
+      assert_eq!(snap.history_starts[&topic_owner(&snap.cue_direct_chats[0], "t0")], 20, "没带正文也说得出有几条");
+    }
+    // 重开还在
+    let again = SessionManager::new(pc.app_data_dir().await);
+    assert_eq!(again.inner.lock().await.store.cue_direct_chats, pc.inner.lock().await.store.cue_direct_chats);
+    link(&relay, &pc, &phone).await;
+    for _ in 0..3 {
+      settle(&pc, &phone).await;
+    }
+    assert!(waiting(&pc).await.is_empty());
+    let locked = phone.inner.lock().await;
+    let chat = &locked.store.cue_direct_chats[0];
+    assert_eq!(chat.archived_topics.len(), topics - 1, "手机上也一段不少");
+    assert!(chat.archived_topics.iter().all(|t| t.messages.len() == 20));
+  }
+
+  #[tokio::test]
   async fn pictures_go_along_and_big_files_say_so() {
     let relay = Relay::start().await;
     let pc = device(&[(1, "一", Some("1@b.co"))]).await;

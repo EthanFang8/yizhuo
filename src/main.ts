@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 import { invoke } from "@tauri-apps/api/core";
+import { plainNetworkError } from "./plain-error";
 import { listen } from "@tauri-apps/api/event";
 import { newBlast, requeue, runBlast, type BlastJob, type BlastTarget } from "./blast";
 import { pcAskHtml, pcDoing } from "./pc-view";
@@ -1909,6 +1910,8 @@ document.addEventListener("click", (ev) => {
 });
 
 let directTopicsOpen = false;
+// 旧话题：正在搜什么、搜到哪几段、先列几段、滚到哪了、哪一段等着确认删
+let directTopics = { q: "", hits: null as Map<string, string> | null, shown: 20, top: 0, ask: "" };
 let pendingScrollMessageId: string | null = null;
 let dashboardProviderFilter = "all";
 let dashboardStatusFilter: "all" | "alerts" | "available" = "all";
@@ -4354,7 +4357,7 @@ function watchLiteMcp(cur: SettingsModal): void {
 
 // 错误后面的数字给日志看就行，不给人看
 function liteErrorText(raw: string): string {
-  return tBackend(raw).replace(/\s*[（(](?:HTTP\s*)?\d{3,}[）)]/g, "").trim();
+  return plainNetworkError(raw, t) || tBackend(raw).replace(/\s*[（(](?:HTTP\s*)?\d{3,}[）)]/g, "").trim();
 }
 
 // 有「始终允许」时只突出它；没有，或者是删除、付钱这类，照旧
@@ -5015,7 +5018,7 @@ async function liteDropMember(group: GroupChatRecord, member: string): Promise<v
 async function openLiteMember(acc: AccountRecord): Promise<void> {
   const { providerId, uuid } = acc;
   clearUnreadForTarget(unreadKeyForAccount(providerId, uuid));
-  directTopicsOpen = false;
+  closeDirectTopics();
   viewMode = "provider";
   const warm = snapshot?.warmAccounts.some((k) => sameAccountKey(k, acc));
   const ok = await callCommand("switch_account", { providerId, uuid }, warm ? null : { providerId, uuid });
@@ -6860,7 +6863,7 @@ async function openLiteHit(owner: string, msgId: string): Promise<void> {
     const [, providerId, uuid, topicId] = owner.split(":");
     clearUnreadForTarget(unreadKeyForAccount(providerId, uuid));
     viewMode = "provider";
-    directTopicsOpen = false;
+    closeDirectTopics();
     const chat = (snapshot?.cueDirectChats ?? []).find((c) => (c.providerId ?? "cue") === providerId && c.accountUuid === uuid);
     if (topicId && chat && (chat.activeTopicId ?? "") !== topicId) {
       await callCommand("switch_direct_chat_topic", { providerId, uuid, topicId });
@@ -6892,6 +6895,72 @@ async function loadAllForLiteSearch(owner: string): Promise<void> {
     lastRecent: snapshot ? getRecentMessagesForOwner(snapshot, owner).slice() : [],
   };
   rerenderPreservingScroll();
+}
+
+// ---------- 一桌：私聊的旧话题 ----------
+
+const TOPICS_PAGE = 20;
+const TOPICS_WITH_SEARCH = 8;
+let directTopicTimer = 0;
+
+function closeDirectTopics(): void {
+  directTopicsOpen = false;
+  directTopics = { q: "", hits: null, shown: TOPICS_PAGE, top: 0, ask: "" };
+}
+
+function renderDirectTopicList(state: ManagerSnapshot, owner: string, topics: DirectChatTopic[]): string {
+  const { q, hits, shown, ask } = directTopics;
+  const low = q.toLowerCase();
+  const found = topics
+    .filter((x) => !q || x.title.toLowerCase().includes(low) || hits?.has(x.id))
+    .sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+  if (!found.length) return `<div class="direct-topic-none">${q && !hits ? tHtml("正在找…") : tHtml("没找到")}</div>`;
+  const rows = found.slice(0, shown).map((x) => {
+    const id = escapeHtml(x.id);
+    const count = x.messages.length + (state.historyStarts?.[`${owner}:${x.id}`] ?? 0);
+    const line = q ? hits?.get(x.id) : "";
+    return `<div class="direct-topic-item">
+      <button class="direct-topic-pick" data-switch-topic-id="${id}" type="button">
+        <div class="direct-topic-title">${q ? liteMark(x.title, q) : escapeHtml(x.title)}</div>
+        ${line ? `<div class="direct-topic-line">${liteMark(line, q)}</div>` : ""}
+        <div class="direct-topic-meta">${tHtml("{0} · {1} 条消息", formatChatDividerTime(x.updatedAtMs), count)}</div>
+      </button>
+      <button class="mini-link-btn danger" data-delete-topic-id="${id}" type="button" title="${tHtml("删除话题")}">${ask === x.id ? tHtml("确定删") : "×"}</button>
+    </div>`;
+  });
+  if (found.length > shown) {
+    rows.push(`<button class="mini-link-btn direct-topic-more" data-more-topics="1" type="button">${tHtml("还有 {0} 段，再看一些", found.length - shown)}</button>`);
+  }
+  return rows.join("");
+}
+
+/** 只重画这张单子，搜索框里的光标不会跳 */
+function redrawDirectTopics(): void {
+  const box = document.querySelector<HTMLElement>("#direct-topic-list");
+  const owner = box?.dataset.topicOwner;
+  if (!snapshot || !box || !owner) return;
+  const chat = (snapshot.cueDirectChats ?? []).find((c) => `direct:${c.providerId ?? "cue"}:${c.accountUuid}` === owner);
+  box.innerHTML = renderDirectTopicList(snapshot, owner, chat?.archivedTopics ?? []);
+}
+
+function searchDirectTopics(raw: string): void {
+  const q = raw.trim();
+  const owner = document.querySelector<HTMLElement>("#direct-topic-list")?.dataset.topicOwner ?? "";
+  directTopics = { q, hits: q ? null : directTopics.hits, shown: TOPICS_PAGE, top: 0, ask: "" };
+  window.clearTimeout(directTopicTimer);
+  redrawDirectTopics();
+  if (!q || !owner) return;
+  directTopicTimer = window.setTimeout(async () => {
+    const found = await invoke<LiteHit[]>("search_chat_history", { query: q, limit: 200, within: `${owner}:` }).catch(() => []);
+    if (directTopics.q !== q) return;
+    const hits = new Map<string, string>();
+    for (const h of found) {
+      const id = h.owner.slice(owner.length + 1);
+      if (!hits.has(id)) hits.set(id, h.snippet);
+    }
+    directTopics.hits = hits;
+    redrawDirectTopics();
+  }, 220);
 }
 
 // ---------- 一桌：存成笔记 ----------
@@ -18568,7 +18637,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
             (lastMsg.media && lastMsg.media.length > 0
               ? t("[附件 {0}]", lastMsg.media.length)
               : lastMsg.status === "error"
-                ? t("[失败] {0}", lastMsg.error ? tBackend(lastMsg.error) : t("发送失败"))
+                ? t("[失败] {0}", lastMsg.error ? liteErrorText(lastMsg.error) : t("发送失败"))
                 : t("正在回复…"));
     } else if (!sidebarQuota && acc.quotaText) {
       preview = tBackend(acc.quotaText);
@@ -18642,7 +18711,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
       ? lastMsg.role === "user"
         ? t("我: {0}", lastMsg.content)
         : lastMsg.content.trim() ||
-          (lastMsg.status === "error" ? t("[失败] {0}", lastMsg.error ?? t("发送失败")) : t("正在回复…"))
+          (lastMsg.status === "error" ? t("[失败] {0}", lastMsg.error ? liteErrorText(lastMsg.error) : t("发送失败")) : t("正在回复…"))
       : ext.kind === "openai_api"
         ? ext.model || ext.baseUrl || "OpenAI API"
         : `${ext.command} ${ext.args.join(" ")}`.trim() || t("本地 CLI");
@@ -19742,7 +19811,7 @@ function renderHistory({ owner, before, history }: ReturnType<typeof chatPage>):
       <div class="group-msg-col">
         <div class="group-msg-head">${escapeHtml(name)} · ${escapeHtml(formatChatDividerTime(message.createdAtMs))}</div>
         <div class="group-bubble ${role}">
-          <div class="group-msg-text md-rendered">${renderMessageTextWithMentions(content || message.error || "", [])}</div>
+          <div class="group-msg-text md-rendered">${renderMessageTextWithMentions(content || liteErrorText(message.error ?? ""), [])}</div>
           ${renderMessageMediaHtml(message.media ?? [])}
         </div>
       </div>
@@ -19916,7 +19985,7 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
               const errHtml =
                 msg.status === "error" || msg.status === "needs_auth"
                   ? `<div class="group-error-box">
-                      ${msg.error ? `<span>${escapeHtml(liteErrorText(msg.error))}</span>` : ""}
+                      ${msg.error ? `<span title="${escapeHtml(msg.error)}">${escapeHtml(liteErrorText(msg.error))}</span>` : ""}
                       <div class="direct-error-inline-actions">
                         <button class="btn mini-test-btn" data-direct-retry-msg-id="${escapeHtml(msg.id)}" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("重试")}</button>
                         ${cfg.canSwitchWebView ? `<button class="btn mini-test-btn direct-switch-webview-btn" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("去网页处理")}</button>` : ""}
@@ -19985,21 +20054,10 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
               <div class="direct-topic-title">${escapeHtml(activeTopicTitle)}</div>
               <div class="direct-topic-meta">${tHtml("进行中 · {0} 条消息", allMessages.length + (state.historyStarts?.[owner] ?? 0))}</div>
             </div>
-            ${allMessages.length > 0 ? `<button class="mini-link-btn danger" data-delete-topic-id="__current__" type="button" title="${tHtml("清空当前对话记录")}">${tHtml("清空")}</button>` : ""}
+            ${allMessages.length > 0 ? `<button class="mini-link-btn danger" data-delete-topic-id="__current__" type="button" title="${tHtml("清空当前对话记录")}">${directTopics.ask === "__current__" ? tHtml("确定清空") : tHtml("清空")}</button>` : ""}
           </div>
-          ${archivedTopics
-            .map(
-              (t) => `
-              <div class="direct-topic-item">
-                <button class="direct-topic-pick" data-switch-topic-id="${escapeHtml(t.id)}" type="button">
-                  <div class="direct-topic-title">${escapeHtml(t.title)}</div>
-                  <div class="direct-topic-meta">${tHtml("{0} · {1} 条消息", formatShortTime(t.updatedAtMs), t.messages.length + (state.historyStarts?.[`direct:${draftKey}:${t.id}`] ?? 0))}</div>
-                </button>
-                <button class="mini-link-btn danger" data-delete-topic-id="${escapeHtml(t.id)}" type="button" title="${tHtml("删除话题")}">×</button>
-              </div>
-            `
-            )
-            .join("")}
+          ${archivedTopics.length > TOPICS_WITH_SEARCH ? `<input id="direct-topic-search" class="wx-search-input direct-topic-search" type="text" placeholder="${tHtml("搜标题，或者聊过的话")}" aria-label="${tHtml("搜标题，或者聊过的话")}" value="${escapeHtml(directTopics.q)}" autocomplete="off" spellcheck="false" />` : ""}
+          <div id="direct-topic-list" data-topic-owner="${escapeHtml(`direct:${draftKey}`)}">${renderDirectTopicList(state, `direct:${draftKey}`, archivedTopics)}</div>
         </div>
       `
       : "";
@@ -20062,7 +20120,7 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
           : ""
       }
       ${cfg.drawerHtml ?? ""}
-      ${cueStageError ? `<div class="update-error-box cue-direct-err" role="alert">${escapeHtml(tBackend(cueStageError))}</div>` : ""}
+      ${cueStageError ? `<div class="update-error-box cue-direct-err" role="alert">${escapeHtml(liteErrorText(cueStageError))}</div>` : ""}
       ${renderLiteFreshBtn("up")}
       <div class="group-messages" data-chat-scroll-key="direct:${escapeHtml(cfg.providerId)}:${escapeHtml(cfg.uuid)}">${renderHistory(page)}${msgsHtml}</div>
       ${renderLiteFreshBtn("down")}
@@ -20220,12 +20278,12 @@ function renderNativeDirectStageCard(
       ? `
         <div class="cue-token-box">
           <div class="cue-token-head">
-            <span>${tHtml("粘贴回调 URL / OpenAI Token")}</span>
+            <span>${tHtml("把浏览器地址栏里的网址粘贴到这里")}</span>
             <button id="dot-toggle-paste-btn" class="mini-link-btn" type="button">${tHtml("收起")}</button>
           </div>
-          <textarea id="dot-callback-input" class="modal-textarea compact-cookie-textarea" rows="2" placeholder="${tHtml("粘贴 http://localhost:1455/auth/callback?code=... 或 Access Token")}" ${cueStageBusy ? "disabled" : ""}>${escapeHtml(dotCallbackDraft)}</textarea>
+          <textarea id="dot-callback-input" class="modal-textarea compact-cookie-textarea" rows="2" placeholder="${tHtml("登录好以后，网页打不开也没关系，把它的网址整段复制过来，开头是 http://localhost:1455")}" ${cueStageBusy ? "disabled" : ""}>${escapeHtml(dotCallbackDraft)}</textarea>
           <div class="cue-token-actions">
-            <button id="dot-complete-callback-btn" class="btn mini-test-btn" type="button" ${cueStageBusy ? "disabled" : ""}>${cueStageBusy ? t("验证中...") : t("验证并写入")}</button>
+            <button id="dot-complete-callback-btn" class="btn mini-test-btn" type="button" ${cueStageBusy ? "disabled" : ""}>${cueStageBusy ? t("正在登录…") : t("登录")}</button>
           </div>
         </div>
       `
@@ -20483,7 +20541,7 @@ function renderNativeDirectStageCard(
         <div class="cue-meta-rows">
           ${effectiveProxy ? `<div class="modal-hint">${tHtml("协议代理：")}<code>${escapeHtml(effectiveProxy)}</code></div>` : ""}
         </div>
-        ${cueStageError ? `<div class="update-error-box" role="alert">${escapeHtml(tBackend(cueStageError))}</div>` : ""}
+        ${cueStageError ? `<div class="update-error-box" role="alert">${escapeHtml(liteErrorText(cueStageError))}</div>` : ""}
         ${
           !isMobile
             ? `
@@ -20533,7 +20591,7 @@ function renderNativeDirectStageCard(
         <div class="cue-meta-rows">
           ${effectiveProxy ? `<div class="modal-hint">${tHtml("协议代理：")}<code>${escapeHtml(effectiveProxy)}</code></div>` : ""}
         </div>
-        ${cueStageError ? `<div class="update-error-box" role="alert">${escapeHtml(tBackend(cueStageError))}</div>` : ""}
+        ${cueStageError ? `<div class="update-error-box" role="alert">${escapeHtml(liteErrorText(cueStageError))}</div>` : ""}
         <div class="cue-stage-actions">
           ${
             isWaiting
@@ -20635,7 +20693,7 @@ function renderNativeDirectStageCard(
         <div class="cue-meta-rows">
           ${effectiveProxy ? `<div class="modal-hint">${tHtml("协议代理：")}<code>${escapeHtml(effectiveProxy)}</code></div>` : ""}
         </div>
-        ${cueStageError ? `<div class="update-error-box" role="alert">${escapeHtml(tBackend(cueStageError))}</div>` : ""}
+        ${cueStageError ? `<div class="update-error-box" role="alert">${escapeHtml(liteErrorText(cueStageError))}</div>` : ""}
         ${
           canSwitchWebView
             ? `<div class="cue-stage-actions"><button class="btn" data-provider-id="${escapeHtml(acc.providerId)}" data-toggle-lightweight-uuid="${escapeHtml(acc.uuid)}" data-lightweight-enabled="1" type="button">${tHtml("改在网页里聊")}</button></div>`
@@ -20680,7 +20738,7 @@ function renderNativeDirectStageCard(
         ${cookieInfo ? `<div class="cookie-detail-box ${cookieInfo.tone}" title="${escapeHtml(cookieInfo.tooltip)}"><span class="cookie-expiry-dot"></span><span>${escapeHtml(cookieInfo.detailText)}</span></div>` : ""}
         ${effectiveProxy ? `<div class="modal-hint">${tHtml("协议代理：")}<code>${escapeHtml(effectiveProxy)}</code></div>` : ""}
       </div>
-      ${cueStageError ? `<div class="update-error-box" role="alert">${escapeHtml(tBackend(cueStageError))}</div>` : ""}
+      ${cueStageError ? `<div class="update-error-box" role="alert">${escapeHtml(liteErrorText(cueStageError))}</div>` : ""}
       ${primaryActions}
       ${pasteSection}
       <div class="cue-stage-danger-row"><button class="mini-link-btn danger" data-provider-id="${escapeHtml(acc.providerId)}" data-remove-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("移除该账号")}</button></div>
@@ -20741,7 +20799,7 @@ function renderRightStage(state: ManagerSnapshot, provider: ProviderInfo): strin
               <div class="placeholder-title">${tHtml("正在等待系统浏览器完成 Google 授权…")}</div>
               <div class="placeholder-desc">${tHtml("请在默认浏览器中选择 Google 账号并确认返回「一桌」，授权完成后将自动接入原生协议单聊。")}</div>
               <div class="progress-track"><div class="progress-bar"></div></div>
-              ${cueStageError ? `<div class="update-error-box" role="alert">${escapeHtml(tBackend(cueStageError))}</div>` : ""}
+              ${cueStageError ? `<div class="update-error-box" role="alert">${escapeHtml(liteErrorText(cueStageError))}</div>` : ""}
               <div class="cue-stage-actions">
                 <button id="cue-cancel-waiting-btn" class="btn primary" type="button">${tHtml("返回登录页")}</button>
                 <button id="cue-toggle-paste-btn" class="btn" type="button">${tHtml("粘贴 Token")}</button>
@@ -22074,7 +22132,7 @@ function renderGroupMessagesHtml(
                 : msg.status === "error" && msg.error
                   ? `
                     <div class="group-error-box">
-                      <span>${escapeHtml(liteErrorText(msg.error))}</span>
+                      <span title="${escapeHtml(msg.error)}">${escapeHtml(liteErrorText(msg.error))}</span>
                       <div class="group-error-ops">
                         ${retryBtnHtml}
                         ${canSyncReply ? `<button class="mini-btn" data-sync-msg-id="${escapeHtml(msg.id)}" type="button" ${isSyncing ? "disabled" : ""}>${isSyncing ? t("同步中…") : t("同步回复")}</button>` : ""}
@@ -22591,6 +22649,7 @@ function render(): void {
 
   const focusedInput = document.activeElement;
   const preservedInputIds = new Set([
+    "direct-topic-search",
     "modal-alias-input",
     "modal-proxy-input",
     "modal-timezone-input",
@@ -23672,7 +23731,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         ? `ext:${uuid}`
         : `acc:${targetPid}:${uuid}`
     );
-    directTopicsOpen = false;
+    closeDirectTopics();
     if (
       viewMode === "provider" &&
       !state.activeGroupId &&
@@ -23712,7 +23771,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   const openExternalDirectSession = async (ext: ExternalAgentRecord) => {
     const pid: ProviderId = ext.kind === "openai_api" ? "api" : "cli";
     clearUnreadForTarget(unreadKeyForAccount(pid, ext.id));
-    directTopicsOpen = false;
+    closeDirectTopics();
     cueStageError = "";
     viewMode = "provider";
     const ok = await callCommand("switch_account", { providerId: pid, uuid: ext.id }, null);
@@ -24398,7 +24457,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (modal.kind !== "none") return;
       const channelId = getLocalBrainChannelId(state);
       clearUnreadForTarget(unreadKeyForAccount("api", channelId));
-      directTopicsOpen = false;
+      closeDirectTopics();
       cueStageError = "";
       viewMode = "provider";
       await callCommand("switch_account", { providerId: "api", uuid: channelId }, null);
@@ -24422,7 +24481,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const pid: ProviderId = ext.kind === "openai_api" ? "api" : "cli";
       clearUnreadForTarget(unreadKeyForAccount(pid, ext.id));
       touchChatActivity(`ext:${ext.id}`);
-      directTopicsOpen = false;
+      closeDirectTopics();
       cueStageError = "";
       viewMode = "provider";
       await callCommand("switch_account", { providerId: pid, uuid: ext.id }, null);
@@ -29880,7 +29939,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     document.querySelector("#dot-complete-callback-btn")?.addEventListener("click", () => {
       const raw = dotCallbackDraft.trim();
       if (!raw) {
-        cueStageError = t("请先粘贴回调 URL 或 OpenAI Access Token");
+        cueStageError = t("先把网址粘贴过来");
         rerenderPreservingScroll();
         return;
       }
@@ -30063,47 +30122,66 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
     document.querySelector("#direct-topics-toggle-btn")?.addEventListener("click", (ev) => {
       ev.stopPropagation();
-      directTopicsOpen = !directTopicsOpen;
+      const open = !directTopicsOpen;
+      closeDirectTopics();
+      directTopicsOpen = open;
       rerenderPreservingScroll();
     });
     document.querySelector("#direct-topics-close-btn")?.addEventListener("click", (ev) => {
       ev.stopPropagation();
-      directTopicsOpen = false;
+      closeDirectTopics();
       rerenderPreservingScroll();
     });
-    document.querySelectorAll<HTMLElement>("[data-switch-topic-id]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const topicId = btn.dataset.switchTopicId;
-        if (!topicId) return;
-        directTopicsOpen = false;
-        void runCueStageAction(async () => {
+    const topicBox = document.querySelector<HTMLElement>(".direct-topics-popover");
+    if (topicBox) {
+      topicBox.scrollTop = directTopics.top;
+      topicBox.addEventListener("scroll", () => (directTopics.top = topicBox.scrollTop), { passive: true });
+    }
+    document.querySelector<HTMLInputElement>("#direct-topic-search")?.addEventListener("input", (ev) => {
+      searchDirectTopics((ev.target as HTMLInputElement).value);
+    });
+    topicBox?.addEventListener("click", (ev) => {
+      const el = ev.target as HTMLElement;
+      ev.stopPropagation();
+      if (el.closest("[data-more-topics]")) {
+        directTopics.shown += TOPICS_PAGE;
+        return redrawDirectTopics();
+      }
+      const pick = el.closest<HTMLElement>("[data-switch-topic-id]")?.dataset.switchTopicId;
+      if (pick) {
+        closeDirectTopics();
+        return void runCueStageAction(async () => {
           snapshot = await invoke<ManagerSnapshot>("switch_direct_chat_topic", {
             providerId: activeDirectPid,
             uuid: activeCueUuid,
-            topicId,
+            topicId: pick,
           });
         });
-      });
-    });
-    document.querySelectorAll<HTMLElement>("[data-delete-topic-id]").forEach((btn) => {
-      btn.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        const topicId = btn.dataset.deleteTopicId;
-        if (!topicId) return;
-        void runCueStageAction(async () => {
-          snapshot = await invoke<ManagerSnapshot>("delete_direct_chat_topic", {
-            providerId: activeDirectPid,
-            uuid: activeCueUuid,
-            topicId,
-          });
-          if (topicId === "__current__") {
-            directTopicsOpen = false;
-          }
+      }
+      const btn = el.closest<HTMLElement>("[data-delete-topic-id]");
+      const topicId = btn?.dataset.deleteTopicId;
+      if (!btn || !topicId) return;
+      // 删了找不回来，所以点第二下才真的删
+      if (directTopics.ask !== topicId) {
+        directTopics.ask = topicId;
+        const current = topicBox.querySelector<HTMLElement>('[data-delete-topic-id="__current__"]');
+        if (current) current.textContent = topicId === "__current__" ? t("确定清空") : t("清空");
+        return redrawDirectTopics();
+      }
+      directTopics.ask = "";
+      void runCueStageAction(async () => {
+        snapshot = await invoke<ManagerSnapshot>("delete_direct_chat_topic", {
+          providerId: activeDirectPid,
+          uuid: activeCueUuid,
+          topicId,
         });
+        if (topicId === "__current__") {
+          closeDirectTopics();
+        }
       });
     });
     document.querySelector("#cue-direct-new-topic-btn")?.addEventListener("click", () => {
-      directTopicsOpen = false;
+      closeDirectTopics();
       void runCueStageAction(async () => {
         snapshot = await invoke<ManagerSnapshot>("clear_direct_chat", {
           providerId: activeDirectPid,
@@ -34464,7 +34542,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       desktopSearchQuery = "";
       mobileMessagesQuery = "";
       clearUnreadForTarget(unreadKeyForAccount(pid, uuid));
-      directTopicsOpen = false;
+      closeDirectTopics();
       if (topicId) {
         try {
           snapshot = await invoke<ManagerSnapshot>("switch_direct_chat_topic", {
@@ -35228,7 +35306,7 @@ async function bootstrap(): Promise<void> {
       const pid = target.providerId as ProviderId;
       clearUnreadForTarget(unreadKeyForAccount(pid, target.accountUuid));
       viewMode = "provider";
-      directTopicsOpen = false;
+      closeDirectTopics();
       if (snapshot && !isMobilePlatform(snapshot.platform)) {
         changeDesktopTab("chats");
         syncDesktopOverlayActive();
@@ -36642,7 +36720,7 @@ function bindImChannelEvents(): void {
     }
     if (modal.kind === "cue-auth") {
       if (directTopicsOpen) {
-        directTopicsOpen = false;
+        closeDirectTopics();
         rerenderPreservingScroll();
         return true;
       }

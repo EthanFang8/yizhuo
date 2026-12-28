@@ -72,7 +72,8 @@ if(location.hash==="#rich"){ // 账号多、群多，什么都有一点
   g("g2","周末去哪玩",[T(M("w1","assistant",m1,"工作号","宜兰两天，第二天泡脚。"),900)],[m1,gpt]),g("g3","翻译小组",[],[k("muse","t5"),gpt]),g("g4","旧项目",[],[m2])];
  window.__old={"group:g1":Array.from({length:30},(_,i)=>T(M("o"+i,i%2?"assistant":"user",i%2?gpt:null,i%2?"家里的 GPT":"",i===3?"封面用大字，别放太多图标。":"早前聊的第 "+(i+1)+" 句"),3000-i))};
  S.historyStarts={"group:g1":30};
- S.cueDirectChats=[{providerId:"dot",accountUuid:"d1",messages:[T(M("q1","user",null,"","语音转文字的软件，哪个免费？"),40),T(M("q2","assistant",gpt,"家里的 GPT","手机自带的录音软件多半就能转。要更准的话：\n\n- **电脑**：用一桌里的任何一个成员，直接把录音稿贴给它整理\n- **手机**：先用自带的转，再让它改错字"),39)]},{providerId:"xiaodou",accountUuid:"x1",messages:[]}];
+ S.cueDirectChats=[{providerId:"dot",accountUuid:"d1",messages:[T(M("q1","user",null,"","语音转文字的软件，哪个免费？"),40),T(M("q2","assistant",gpt,"家里的 GPT","手机自带的录音软件多半就能转。要更准的话：\n\n- **电脑**：用一桌里的任何一个成员，直接把录音稿贴给它整理\n- **手机**：先用自带的转，再让它改错字"),39)],activeTopicId:"now",archivedTopics:Array.from({length:34},(_,i)=>({id:"old"+i,title:["给妈妈挑生日礼物","周报怎么写得短一点","视频标题帮我改三个","宜兰两天一夜怎么玩"][i%4]+(i>3?" "+(i+1):""),updatedAtMs:now-(i+1)*26*3600000,messages:i>9?[]:[T(M("t"+i,"user",null,"",i===5?"预算两千，她喜欢种花":"帮我想想"),60*26*(i+1)),T(M("u"+i,"assistant",gpt,"家里的 GPT","好的"),60*26*(i+1)-1)]}))},{providerId:"xiaodou",accountUuid:"x1",messages:[T(M("e1","user",null,"","今天几号？"),3),T({...M("e2","assistant",dou,"小豆",""),status:"error",error:"小豆对话请求失败: error sending request for url (https://www.example.com/chat): client error (Connect): dns error"},3)]}];
+ for(let i=10;i<34;i++)S.historyStarts["direct:dot:d1:old"+i]=6+i;
  S.notes=[{id:"n1",title:"视频开头的三种写法",content:"先放问题，再放对比，最后放结果。",tags:[],pinned:false,sourceLabel:"选题会 · 工作号",createdAtMs:now,updatedAtMs:now}];
  S.activeGroupId=location.search.includes("windows")?"g1":null}
 if(location.hash.startsWith("#relay")||location.hash==="#offline"){ // 六个 Muse 接力做视频；断线和顶替
@@ -136,8 +137,9 @@ const inv=async(c,a={})=>{window.__calls.push(c);
  if(c==="search_chat_history"){const q=a.query.toLowerCase(),out=[];
   const add=(owner,list)=>list.forEach(m=>{const i=m.content.toLowerCase().indexOf(q);if(i>=0)out.push({owner,id:m.id,role:m.role,senderName:m.senderName,snippet:m.content.slice(Math.max(0,i-14),i+40).replace(/\s+/g," "),createdAtMs:m.createdAtMs})});
   for(const x of S.groupChats)add("group:"+x.id,[...(window.__old?.["group:"+x.id]??[]),...x.messages]);
-  for(const x of S.cueDirectChats)add(`direct:${x.providerId}:${x.accountUuid}:`,x.messages);
-  return out.reverse()}
+  for(const x of S.cueDirectChats){add(`direct:${x.providerId}:${x.accountUuid}:${x.activeTopicId??""}`,x.messages);for(const o of x.archivedTopics??[])add(`direct:${x.providerId}:${x.accountUuid}:${o.id}`,o.messages)}
+  return out.filter(h=>h.owner.startsWith(a.within??"")).reverse()}
+ if(c==="delete_direct_chat_topic"){const d=S.cueDirectChats.find(x=>x.accountUuid===a.uuid);d.archivedTopics=d.archivedTopics.filter(o=>o.id!==a.topicId)}
  const G=S.groupChats.find(x=>x.id===a.groupId);
  if(c==="update_group_workflow")Object.assign(G,{workflowMode:a.workflowMode,maxRelayHops:a.maxRelayHops,commander:a.commander});
  if(c==="update_group_knowledge")Object.assign(G,{sharedContext:a.sharedContext.trim(),memberRoles:a.memberRoles});

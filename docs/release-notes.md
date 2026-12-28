@@ -1,24 +1,22 @@
 **这一版改了什么**
 
-- 创作工作台（电脑，刚推出）：点左边的「创作」，写一句想法或贴整份脚本，一桌请一个号拆成一行行镜头，几个 Muse 分着出图，再把图做成视频。人物参考图固定在最上面，每个镜头都照着它画。不满意就再来一张，或者改一句重做；没做成会写明原因，能重做；哪个号额度用完，自动换下一个。每个按钮都写明耗几次额度，做好的能一次全部存下来。
-- 给一个号填自己的代理（电脑，刚推出）：右键一个号，点「名字和设置」，打开「代理」，填好点「测一下」，就知道通不通、哪里不对。只管这个号，不填就跟以前一样。代理断了这个号就连不上，不会悄悄改走电脑的网络。一桌不提供代理。
-- 修好：右键点「名字和设置」，关掉以后菜单又冒出来。
-- 修好了几处小毛病，私聊里回答来得特别快时不会再一直显示「思考中」。
-
-第一次用「创作」，先拿一两个镜头试。做一张图、一段视频各耗一次额度，视频每个号每周还有上限，用完了一桌会换下一个号。
+- 私聊的旧话题不再只留 30 段，以后聊过的都在。点私聊顶上的「话题」，新的排前面，能一直往下翻；话题多了会出来一个搜索框，搜标题，或者聊过的话。以前版本已经挤掉的，找不回来。
+- 删一段旧话题、清空当前对话，都要点两下，免得手一滑就没了。
+- 私聊里网络出错时，直接告诉你是网络不通、代理没连上，还是对方的服务器没回应，不再是一串看不懂的英文。
+- ChatGPT 登录后要粘贴网址的那一步，说明写清楚了。
+- 修好：手机上旧话题的单子会跑出屏幕。
 
 **English**
 
-- Create (computer, new): click Create on the left and write one idea or paste a whole script. One account splits it into shots, your Muse accounts share the images, then turn them into video. Character pictures stay at the top and every shot follows them. Not happy? Make another, or change one thing and redo it. If something fails, you see why and can try again, and when one account runs out of allowance the next one takes over. Every button says how many requests it uses, and you can save everything at once.
-- A proxy of your own for one account (computer, new): right-click an account, choose Name and settings, open Proxy, fill it in and click Test to see whether it works and what's wrong. It only affects that account; leave it empty and nothing changes. If the proxy goes down, that account can't connect and never quietly switches to your computer's own network. Yizhuo doesn't provide proxies.
-- Fixed: the right-click menu came back after you closed Name and settings.
-- Fixed a few small issues; a private chat no longer stays on "thinking" when the answer comes back very quickly.
-
-Try Create with one or two shots first. Each image and each video uses one request, and every account also has a weekly video limit. When it runs out, Yizhuo moves on to the next account.
+- Private chats no longer keep only the last 30 topics; from now on they all stay. Click Topics at the top of a private chat: newest first, keep scrolling for older ones, and once there are many, a search box finds titles or anything you said. Topics that earlier versions already dropped can't be brought back.
+- Deleting a past topic or clearing the current chat now takes two clicks, so a slip won't lose it.
+- When the network fails in a private chat, you now see plainly whether it's your connection, your proxy or their server, instead of a line of technical text.
+- Clearer instructions for the step where you paste an address after signing in to ChatGPT.
+- Fixed: the list of past topics ran off the screen on phones.
 
 **怎么装**
 
-1. 下载下面的 `yizhuo_0.1.18_x64-setup.exe`，双击安装。已经装了 0.1.4 或更新的，点右上角或左边窄栏下面的「有新版」就能更新，账号和聊天都会保留。
+1. 下载下面的 `yizhuo_0.1.19_x64-setup.exe`，双击安装。已经装了 0.1.4 或更新的，点右上角或左边窄栏下面的「有新版」就能更新，账号和聊天都会保留。
 2. 安装包没有代码签名，Windows 可能会弹出提醒。文件的校验值在 `SHA256.txt` 里。
 3. 打开后点搜索框旁边的 `+` 加账号，再建一个群。
 
