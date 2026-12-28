@@ -4,7 +4,7 @@
 - 删一段旧话题、清空当前对话，都要点两下，免得手一滑就没了。
 - 私聊里网络出错时，直接告诉你是网络不通、代理没连上，还是对方的服务器没回应，不再是一串看不懂的英文。
 - ChatGPT 登录后要粘贴网址的那一步，说明写清楚了。
-- 修好：手机上旧话题的单子会跑出屏幕。
+- 修好：旧话题的单子在手机上会跑出屏幕，在电脑上把窗口缩小时会被切掉一半。
 
 **English**
 
@@ -12,7 +12,7 @@
 - Deleting a past topic or clearing the current chat now takes two clicks, so a slip won't lose it.
 - When the network fails in a private chat, you now see plainly whether it's your connection, your proxy or their server, instead of a line of technical text.
 - Clearer instructions for the step where you paste an address after signing in to ChatGPT.
-- Fixed: the list of past topics ran off the screen on phones.
+- Fixed: the list of past topics ran off the screen on phones, and was cut in half on computers when the window was small.
 
 **怎么装**
 
