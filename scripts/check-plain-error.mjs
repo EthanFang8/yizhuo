@@ -11,6 +11,8 @@ const same = [
   "Muse 鉴权被风控拦截(403)，请检查代理节点",
   "Muse chat.stream 返回 HTTP 402: payment required",
   "小豆账号需要重新登录",
+  "访问 Gemini 页面失败 (HTTP 404)",
+  "创建 Muse 旁聊会话失败 (HTTP 400): bad request",
   "",
 ];
 for (const text of same) assert.equal(plain(text), "", text);
@@ -19,6 +21,7 @@ const changed = [
   ["Muse Noise 代理隧道建立失败: 直连目标主机超时", "网络"],
   ["Muse Noise WS 连接失败: IO error: Connection refused (os error 111)", "网络"],
   ["Muse Noise WS 连接超时", "网络"],
+  ["Muse Noise WS 连接失败: HTTP connect 1.2.3.4:443 refused", "网络"],
   ["Muse Noise Msg2 读取超时", "网络"],
   ["Muse 鉴权请求失败: error sending request for url (https://muse.ai/x)", "网络"],
   ["请求 ChatGPT 会话失败: 网络连接失败，请检查代理或网络 (client error (Connect))", "网络"],

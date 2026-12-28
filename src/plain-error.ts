@@ -11,6 +11,8 @@ export function plainNetworkError(raw: string, t: (text: string) => string = (te
   if (/\b407\b|用户名或密码|代理认证/.test(text)) return t("代理的用户名或密码不对，去这个号的「名字和设置」里改一下。");
   if (/\b429\b|too many requests|频繁/.test(text)) return t("它说问得太频繁了，过一两分钟再试。");
   if (/\b(401|403|402)\b/.test(text)) return "";
+  // 对方看过了、不收（比如模型名写错），跟网络没关系
+  if (/http[^\d]{0,8}4\d\d\b/.test(text)) return "";
   if (/连接系统代理|系统代理\(|系统 socks5/.test(text)) return t("电脑上的代理没连上，看看代理软件开着没有，再试一次。");
   if (/代理服务器|上游代理|代理拒绝|代理池|socks5|发送代理 connect|读取代理 connect|代理隧道不可用/.test(text)) {
     return t("代理连不上，看看这个号的代理还能不能用，再试一次。");

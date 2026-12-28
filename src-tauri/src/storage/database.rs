@@ -693,7 +693,8 @@ impl AccountStorage {
   }
 
   /// 搜全部聊天记录，新的在前。界面上只留最近一百来条，更早的只有这里找得到。
-  /// within 不空就只找名字这样开头的聊天，比如某个号的全部私聊
+  /// within 不空就只找名字这样开头的聊天，比如某个号的全部私聊；这时每个聊天只给最新的一句，
+  /// 免得常见的字把名额占满，早的聊天就搜不到了
   pub fn search_history(directory: &Path, query: &str, limit: usize, within: &str) -> Result<Vec<HistoryHit>, String> {
     let needle = query.trim().to_lowercase();
     if needle.is_empty() {
@@ -731,6 +732,10 @@ impl AccountStorage {
       }
     }
     hits.sort_by(|a, b| b.created_at_ms.cmp(&a.created_at_ms));
+    if !within.is_empty() {
+      let mut seen = std::collections::HashSet::new();
+      hits.retain(|hit| seen.insert(hit.owner.clone()));
+    }
     hits.truncate(limit);
     Ok(hits)
   }
@@ -1006,7 +1011,8 @@ mod tests {
     assert!(ids("m130").is_empty());
     assert!(ids("  ").is_empty());
     assert!(AccountStorage::search_history(&dir.0, "封面", 60, "direct:").unwrap().iter().all(|h| h.owner.starts_with("direct:")));
-    assert!(!AccountStorage::search_history(&dir.0, "封面", 60, "group:").unwrap().is_empty());
+    let per_chat: Vec<_> = AccountStorage::search_history(&dir.0, "封面", 60, "group:").unwrap().into_iter().map(|h| h.id).collect();
+    assert_eq!(per_chat, ["m130"], "限定范围时每个聊天只给最新一句");
     let hit = AccountStorage::search_history(&dir.0, "封面", 1, "").unwrap().remove(0);
     assert_eq!((hit.owner.as_str(), hit.snippet.as_str()), ("group:g1", "封面图好了"));
 
