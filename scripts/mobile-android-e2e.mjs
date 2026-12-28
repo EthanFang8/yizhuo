@@ -306,10 +306,15 @@ try {
   adb("push", "/tmp/a.db", "/data/local/tmp/a.db"); sh("chmod 644 /data/local/tmp/a.db"); own(`cat /data/local/tmp/a.db > ${box}; rm -f ${box}-wal ${box}-shm`);
   console.log("改成登录好的", box, Number(fixed.changes));
   start(); await sleep(15000); await connect(isApp);
-  await click('[data-lite-tab="members"]'); await sleep(1500); shot("f2-quota");
-  const bars = await js(`[1,2].map(n=>document.querySelector('.lite-members [data-switch-uuid="00000000-0000-4000-8000-0000000000b'+n+'"]')?.innerText.replace(/\\s+/g,' ')+'｜'+(document.querySelector('.lite-members [data-switch-uuid="00000000-0000-4000-8000-0000000000b'+n+'"] .lm-quota-bar i')?.style.width??'没有进度条')).join('；')`);
+  await click('[data-lite-tab="members"]');
+  const QUOTA_OK = /36%.*｜36%；.*88%.*3 小时前更新｜88%/;
+  // 号没登录时额度不收，重开后要等它再连上电脑才来，慢的时候要半分钟
+  const quotaBars = () => js(`[1,2].map(n=>document.querySelector('.lite-members [data-switch-uuid="00000000-0000-4000-8000-0000000000b'+n+'"]')?.innerText.replace(/\\s+/g,' ')+'｜'+(document.querySelector('.lite-members [data-switch-uuid="00000000-0000-4000-8000-0000000000b'+n+'"] .lm-quota-bar i')?.style.width??'没有进度条')).join('；')`);
+  let bars = "";
+  for (let i = 0; i < 45 && !QUOTA_OK.test(bars); i++) { await sleep(1000); bars = await quotaBars(); }
+  shot("f2-quota");
   console.log("成员页的额度", bars);
-  if (!/36%.*｜36%；.*88%.*3 小时前更新｜88%/.test(bars)) fail(`成员页的额度不对：${bars}`);
+  if (!QUOTA_OK.test(bars)) fail(`成员页的额度不对：${bars}`);
   await click('[data-lite-tab="chats"]');
   await click('[data-select-group-id="g-face"]');
   await all("群里三条回答", ".group-msg.assistant .group-msg-avatar img, .group-msg.assistant .avatar img", 3);
