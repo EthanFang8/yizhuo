@@ -26,9 +26,9 @@ const prints = ps(`
   $ErrorActionPreference = "Stop"
   $ca = New-SelfSignedCertificate -Subject "CN=yizhuo test root" -CertStoreLocation Cert:/LocalMachine/My -KeyUsage CertSign,DigitalSignature -TextExtension "2.5.29.19={text}CA=true"
   $leaf = New-SelfSignedCertificate -DnsName "muse.ai","*.muse.ai" -Signer $ca -CertStoreLocation Cert:/LocalMachine/My
-  Export-Certificate $ca -FilePath "${dir}/ca.cer" | Out-Null
+  Export-Certificate -Cert $ca -FilePath "${dir}/ca.cer" | Out-Null
   Import-Certificate "${dir}/ca.cer" -CertStoreLocation Cert:/LocalMachine/Root | Out-Null
-  Export-PfxCertificate $leaf -FilePath "${pfx}" -Password (ConvertTo-SecureString "test" -AsPlainText -Force) | Out-Null
+  Export-PfxCertificate -Cert $leaf -FilePath "${pfx}" -Password (ConvertTo-SecureString "test" -AsPlainText -Force) | Out-Null
   "$($ca.Thumbprint) $($leaf.Thumbprint)"`).split(/\s+/);
 
 const knocks = []; // 真去问的：什么时候、哪个号
