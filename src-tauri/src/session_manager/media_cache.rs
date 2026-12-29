@@ -985,6 +985,18 @@ impl SessionManager {
         .is_some_and(|s| s.trim().starts_with("本地大文件路径："))
   }
 
+  /// 一人带队接着上一条消息做的，那条消息里的图和文件也要带上
+  fn collect_goal_chain_media(
+    group: &GroupChatRecord,
+    user_msg_id: &str,
+    out: &mut Vec<GroupMediaAttachment>,
+    seen: &mut HashSet<String>,
+  ) {
+    for earlier in Self::commander_goal_chain(group, user_msg_id).iter().skip(1) {
+      Self::collect_message_chain_media(group, earlier, out, seen);
+    }
+  }
+
   fn collect_message_chain_media(
     group: &GroupChatRecord,
     root_msg_id: &str,
@@ -1218,6 +1230,7 @@ impl SessionManager {
         if let Some(rid) = user_reply_to_id {
           Self::collect_message_chain_media(grp, rid, &mut out, &mut seen);
         }
+        Self::collect_goal_chain_media(grp, user_msg_id, &mut out, &mut seen);
         if grp.workflow_mode == GroupWorkflowMode::Review {
           for m in &grp.messages {
             if m.id == msg_id {
@@ -1286,6 +1299,7 @@ impl SessionManager {
               if let Some(rid) = user_reply_to_id {
                 Self::collect_message_chain_media(grp, rid, &mut out, &mut seen);
               }
+              Self::collect_goal_chain_media(grp, user_msg_id, &mut out, &mut seen);
               for m in &grp.messages {
                 if m.hop_depth == 0
                   && m
@@ -1316,6 +1330,7 @@ impl SessionManager {
                 if let Some(rid) = user_reply_to_id {
                   Self::collect_message_chain_media(grp, rid, &mut out, &mut seen);
                 }
+                Self::collect_goal_chain_media(grp, user_msg_id, &mut out, &mut seen);
               }
             }
           }
@@ -1356,6 +1371,7 @@ impl SessionManager {
               if let Some(rid) = user_reply_to_id {
                 Self::collect_message_chain_media(grp, rid, &mut out, &mut seen);
               }
+              Self::collect_goal_chain_media(grp, user_msg_id, &mut out, &mut seen);
             }
           }
           Some(GroupTaskKind::A2aRelay) => {

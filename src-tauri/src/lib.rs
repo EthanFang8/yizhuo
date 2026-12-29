@@ -3968,6 +3968,7 @@ async fn update_group_workflow(
   cross_member_context: Option<bool>,
   allow_relay_return: Option<bool>,
   max_revisits_per_member: Option<u8>,
+  lead_rounds: Option<u8>,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
     return Err("仅账号管理页可以修改协作模式".to_string());
@@ -3981,6 +3982,7 @@ async fn update_group_workflow(
       cross_member_context,
       allow_relay_return,
       max_revisits_per_member,
+      lead_rounds,
     )
     .await
 }

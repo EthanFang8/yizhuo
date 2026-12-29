@@ -46,6 +46,82 @@ struct DispatchItem {
 
 const MAX_DISPATCHES_PER_ROUND: usize = 6;
 
+/// 「一人带队」最多能派几轮：派活、看结果、退回重做，到这里一定停，免得额度被耗光
+pub const COMMANDER_MAX_ROUNDS: u8 = 10;
+
+/// 0.1.20 以前最多只派 3 轮。那时设好的群没选过新的轮数，照旧，不突然多耗额度
+const COMMANDER_OLD_MAX_ROUNDS: u8 = 3;
+
+/// 带队实际能跑几轮：选过新轮数就用它，没选过的老群照旧
+pub fn commander_round_limit(lead_rounds: u8, saved_hops: u8) -> u8 {
+  if lead_rounds > 0 {
+    lead_rounds.min(COMMANDER_MAX_ROUNDS)
+  } else {
+    saved_hops.clamp(1, COMMANDER_OLD_MAX_ROUNDS)
+  }
+}
+
+/// 带队的要用户拿主意时，回答用这几个字开头
+const LEADER_ASK_MARK: &str = "要你定";
+const GOAL_MAX_CHARS: usize = 6000;
+const RESULT_MAX_CHARS: usize = 2800;
+const EARLIER_MAX_CHARS: usize = 8000;
+
+/// 带队的停下来问用户的那句话；不是在问就是 None
+pub fn leader_question(reply: &str) -> Option<&str> {
+  let text = reply.trim_start_matches(|c: char| c.is_whitespace() || "*#>`_【[「-".contains(c));
+  let rest = text.strip_prefix(LEADER_ASK_MARK)?.trim_start_matches(|c: char| "*_】]」 ".contains(c));
+  (rest.starts_with('：') || rest.starts_with(':')).then(|| reply.trim())
+}
+
+/// 截短了要说明白，不然带队的会当成没写完，白白退回去重做
+fn clip_for_leader(text: &str, max: usize) -> String {
+  let text = text.trim();
+  let total = text.chars().count();
+  if total <= max {
+    return text.to_string();
+  }
+  let head: String = text.chars().take(max).collect();
+  format!("{head}\n（内容较长，这里只放了前 {max} 字，后面还有 {} 字，不是没写完）", total - max)
+}
+
+fn clip_goal(goal: &str) -> String {
+  goal.trim().chars().take(GOAL_MAX_CHARS).collect()
+}
+
+/// 用户回答了带队的问题，或者活干到一半又补了一句：把原来要做的事一起带上
+pub fn follow_up_goal(goal: &str, question: Option<&str>, said: &str) -> String {
+  let goal: String = goal.trim().chars().take(3000).collect();
+  let said = said.trim();
+  match question {
+    Some(q) => {
+      let q: String = q.trim().chars().take(800).collect();
+      format!("{goal}\n\n（做到一半，带队的问用户）\n{q}\n\n（用户的回答，照这个接着做）\n{said}")
+    }
+    None => format!("{goal}\n\n（还没做完，用户中途补充，跟前面不一样的地方以这条为准）\n{said}"),
+  }
+}
+
+/// 前面几轮已经交回来的内容，(代号, 名字, 内容)，新的在前
+fn earlier_block(earlier: &[(String, String, String)], is_hark: bool) -> String {
+  let mut left = EARLIER_MAX_CHARS;
+  let mut parts = Vec::new();
+  for (slot, label, text) in earlier {
+    if left < 200 {
+      break;
+    }
+    let body = clip_for_leader(text, RESULT_MAX_CHARS.min(left));
+    left = left.saturating_sub(body.chars().count());
+    let label = label.trim().trim_start_matches('@');
+    let who = if is_hark || label.is_empty() { format!("协作者{slot}") } else { label.to_string() };
+    parts.push(format!("### {who} 之前交的\n{body}"));
+  }
+  if parts.is_empty() {
+    return String::new();
+  }
+  format!("\n\n之前几轮已经交回来的内容（新的在前；同一个人以新的为准，最后汇总时别漏掉）：\n{}", parts.join("\n\n"))
+}
+
 pub fn slot_label(index: usize) -> String {
   if index < 26 {
     ((b'A' + index as u8) as char).to_string()
@@ -59,9 +135,11 @@ pub fn build_commander_system_instruction(
   max_rounds: u8,
   user_goal: &str,
   workers: &[CommanderWorker],
+  earlier: &[(String, String, String)],
   is_hark: bool,
 ) -> String {
   let goal_trim = user_goal.trim();
+  let earlier = earlier_block(earlier, is_hark);
   if workers.is_empty() {
     return goal_trim.to_string();
   }
@@ -86,7 +164,7 @@ pub fn build_commander_system_instruction(
       .join("\n");
 
     return format!(
-      "请帮我先把下面这个需求拆解成可并行推进的分工任务，分别交给我身边的同事去完成：\n\n需求：{goal_trim}\n\n可协助的同事：\n{roster}\n\n请按以下要求整理分工：\n1. 这一步只需要你拆解任务并分配给他们，不要代替他们直接把全部成品写出来。\n2. 请直接用以下格式逐行写出每个人的具体任务与产出要求：\n{example_lines}\n3. 仅当用户只是纯打招呼（例如「你好」）而没有任何实际需求时，才直接简短回复。"
+      "请帮我先把下面这个需求拆解成可并行推进的分工任务，分别交给我身边的同事去完成：\n\n需求：{goal_trim}{earlier}\n\n可协助的同事：\n{roster}\n\n请按以下要求整理分工：\n1. 这一步只需要你拆解任务并分配给他们，不要代替他们直接把全部成品写出来。\n2. 请直接用以下格式逐行写出每个人的具体任务与产出要求：\n{example_lines}\n3. 仅当用户只是纯打招呼（例如「你好」）而没有任何实际需求时，才直接简短回复。\n4. 只有缺了我的决定就没法开工时（比如选方向、要花钱、要我给资料），才先不分配，用「要你定：」开头，一两句话问我；小事你自己定。"
     );
   }
 
@@ -126,7 +204,7 @@ pub fn build_commander_system_instruction(
     .join("\n");
 
   format!(
-    "请担任本次协作的任务统筹（第 {round}/{max_rounds} 轮），根据下方目标为团队成员拆解并分配并行子任务。\n\n用户目标：\n{goal_trim}\n\n可分配的协作者：\n{roster}\n\n执行规则：\n1. 这一步请重点做好拆解与分工，不要代替协作者直接把最终成品全部写完。\n2. 请按下面格式为每位被分配任务的协作者单独写一行指令（请原样保留 @ 后的完整成员标识，不要改用 A/B 等字母代号）：\n{example_lines}\n3. 仅当用户只是纯打招呼（例如「你好」）而没有任何实质任务时，才直接简短回复。"
+    "请担任本次协作的任务统筹（第 {round}/{max_rounds} 轮），根据下方目标为团队成员拆解并分配并行子任务。\n\n用户目标：\n{goal_trim}{earlier}\n\n可分配的协作者：\n{roster}\n\n执行规则：\n1. 这一步请重点做好拆解与分工，不要代替协作者直接把最终成品全部写完。\n2. 请按下面格式为每位被分配任务的协作者单独写一行指令（请原样保留 @ 后的完整成员标识，不要改用 A/B 等字母代号）：\n{example_lines}\n3. 仅当用户只是纯打招呼（例如「你好」）而没有任何实质任务时，才直接简短回复。\n4. 只有缺了用户的决定就没法开工时（比如选方向、要花钱、要他提供资料），才先不分配，用「要你定：」开头，一两句话问他；小事你自己定。"
   )
 }
 
@@ -134,10 +212,17 @@ pub fn build_worker_task_instruction(
   _commander_alias: &str,
   user_goal: &str,
   subtask: &str,
+  previous: Option<&str>,
   is_hark: bool,
 ) -> String {
-  let goal_clip: String = user_goal.trim().chars().take(1200).collect();
-  let task_clip: String = subtask.trim().chars().take(3000).collect();
+  let goal_clip = clip_goal(user_goal);
+  let mut task_clip: String = subtask.trim().chars().take(3000).collect();
+  if let Some(text) = previous.map(str::trim).filter(|text| !text.is_empty()) {
+    task_clip.push_str(&format!(
+      "\n\n你之前交的内容（要是叫你改，就在它上面改，交完整的新版；要是换了一件事，可以不管它）：\n{}",
+      clip_for_leader(text, RESULT_MAX_CHARS)
+    ));
+  }
   if is_hark {
     format!(
       "整体需求：\n{goal_clip}\n\n请你重点完成下面这一部分任务：\n{task_clip}\n\n请直接输出完整、清晰的结果。"
@@ -154,9 +239,11 @@ pub fn build_commander_synthesis_instruction(
   max_rounds: u8,
   user_goal: &str,
   results: &[(String, String, Result<String, String>)],
+  earlier: &[(String, String, String)],
   is_hark: bool,
 ) -> String {
-  let goal_clip: String = user_goal.trim().chars().take(1000).collect();
+  let goal_clip = clip_goal(user_goal);
+  let earlier = earlier_block(earlier, is_hark);
   let mut parts = Vec::with_capacity(results.len());
   for (slot, label, res) in results {
     let header = if is_hark {
@@ -171,7 +258,7 @@ pub fn build_commander_synthesis_instruction(
     };
     match res {
       Ok(txt) => {
-        let body: String = txt.trim().chars().take(2800).collect();
+        let body = clip_for_leader(txt, RESULT_MAX_CHARS);
         parts.push(format!("{header}\n{body}"));
       }
       Err(err) => {
@@ -191,12 +278,16 @@ pub fn build_commander_synthesis_instruction(
       ""
     };
     let round_hint = if round < max_rounds {
-      "如果以上内容已经足以回应需求，请直接为我整合成最终完整的成品答案（此时不要再写 `@A:` 分配行）；只有当某位同事执行失败或仍缺关键信息时，才用 `@A: 补充任务` 格式单独追补一句。"
+      format!(
+        "现在是第 {round}/{max_rounds} 轮，请你对照原始需求逐个检查上面的内容：\n1. 都合格、需求已经完成：直接为我整合成最终完整的成品答案，不要再写 `@A:` 分配行。\n2. 有人做得不合格、没做完或执行失败：只给这几位退回重做，用 `@A: 哪里不行、要怎么改` 的格式写清具体问题和修改要求；合格的不要再派。还缺的部分也可以这样派给合适的同事；执行失败的（比如额度用完、没登录）改派给别人。\n3. 需要我自己拿主意（比如选方向、要花钱、要我给资料）：不要再派活，也不要替我决定，用「要你定：」开头，一两句话问我；小事你自己定。\n同一件事最多退回两次，还不行就在最终答案里说明哪里没达标。"
+      )
     } else {
-      "请直接综合以上各位同事提交的内容，为我整理输出最终完整的成品答案（不要再写 `@A:` 分配行）。"
+      format!(
+        "这是最后一轮了（第 {round} 轮）。请不要再写 `@A:` 分配行，直接综合以上各位同事提交的内容，为我整理输出最终完整的成品答案；还没达标或没做完的地方，在最后用一两句话说清楚。"
+      )
     };
     return format!(
-      "原始需求：\n{goal_clip}\n\n各位协作者提交的内容如下：\n{joined}\n\n{round_hint}{media_note}"
+      "原始需求：\n{goal_clip}\n\n各位协作者提交的内容如下：\n{joined}{earlier}\n\n{round_hint}{media_note}"
     );
   }
 
@@ -212,15 +303,15 @@ pub fn build_commander_synthesis_instruction(
   };
   let round_hint = if round < max_rounds {
     format!(
-      "当前为第 {round}/{max_rounds} 轮结果验收：若结果已齐备，请直接整合输出最终完整答案（不要再写 `@{first_example}:` 分配行）；仅当某位协作者执行失败或仍缺关键信息时，才用 `@{first_example}: 补充任务` 格式继续追派。"
+      "当前为第 {round}/{max_rounds} 轮结果验收，请对照用户目标逐个检查上面每位协作者的结果：\n1. 全部合格、目标已经完成：直接整合输出最终完整答案，不要再写 `@{first_example}:` 分配行。\n2. 有人的结果不合格、没做完或执行失败：只给这些人退回重做，用 `@{first_example}: 哪里不行、要怎么改` 的格式写清具体问题和修改要求；合格的人不要再派。还缺的部分也可以这样派给合适的协作者；执行失败的（比如额度用完、没登录）改派给别人。\n3. 需要用户自己拿主意（比如选方向、要花钱、要他提供资料）：不要再派活，也不要替他决定，用「要你定：」开头，一两句话问他，等他回答；小事你自己定。\n同一件事最多退回两次，还不行就在最终答案里说明哪里没达标。"
     )
   } else {
     format!(
-      "已达本轮协作上限（第 {round}/{max_rounds} 轮），请直接综合以上成员产出，向用户给出最终完整结论（不要再写 `@{first_example}:` 分配行）。"
+      "这是最后一轮了（第 {round} 轮），请不要再写 `@{first_example}:` 分配行，直接综合以上成员产出，向用户给出最终完整结论；还没达标或没做完的地方，在最后用一两句话说清楚。"
     )
   };
   format!(
-    "用户目标：\n{goal_clip}\n\n各协作者回传结果：\n{joined}\n\n{round_hint}{media_note}"
+    "用户目标：\n{goal_clip}\n\n各协作者回传结果：\n{joined}{earlier}\n\n{round_hint}{media_note}"
   )
 }
 
@@ -442,6 +533,10 @@ pub fn parse_commander_plan(
   let trimmed = reply.trim();
   if trimmed.is_empty() {
     return CommanderPlan::FinalAnswer(String::new());
+  }
+  // 在问用户就停下来，里面就算提到谁也不派活
+  if leader_question(trimmed).is_some() {
+    return CommanderPlan::FinalAnswer(trimmed.to_string());
   }
 
   let mut tasks: Vec<CommanderDispatch> = Vec::new();
@@ -789,7 +884,7 @@ mod tests {
       cw(w2, "B", "ldjx.tc@gmail.com", "Cue", None),
     ];
 
-    let prompt = build_commander_system_instruction(1, 2, "帮我做一份Rust学习计划", &workers, true);
+    let prompt = build_commander_system_instruction(1, 2, "帮我做一份Rust学习计划", &workers, &[], true);
     assert!(!prompt.contains("群聊"));
     assert!(!prompt.contains("指挥官"));
     assert!(!prompt.contains("派单"));
@@ -832,7 +927,7 @@ mod tests {
       cwd(w2, "B", "小张", "Hark", "小张", None),
     ];
 
-    let prompt = build_commander_system_instruction(1, 2, "设计后端", &workers, false);
+    let prompt = build_commander_system_instruction(1, 2, "设计后端", &workers, &[], false);
     assert!(prompt.contains("@brave.heart.jie@gmail.com(Muse)"));
     assert!(prompt.contains("@小张"));
     assert!(!prompt.contains("@A:"));
@@ -893,5 +988,52 @@ mod tests {
       out,
       "安排如下：\n@brave.heart.jie@gmail.com(Muse): 负责框架\n@小李：负责文档\n请@brave.heart.jie@gmail.com(Muse)注意保留 @API 和 user@A.com 原样。"
     );
+  }
+
+  #[test]
+  fn commander_keeps_going_until_done_with_a_hard_cap() {
+    // 没选过新轮数的老群照旧最多 3 轮
+    assert_eq!(commander_round_limit(0, 0), 1);
+    assert_eq!(commander_round_limit(0, 2), 2);
+    assert_eq!(commander_round_limit(0, 8), 3);
+    assert_eq!(commander_round_limit(5, 2), 5);
+    assert_eq!(commander_round_limit(15, 2), COMMANDER_MAX_ROUNDS);
+    let results = vec![("A".to_string(), "Nova".to_string(), Ok("初稿".to_string()))];
+    for hark in [false, true] {
+      let mid = build_commander_synthesis_instruction(2, 5, "做一份计划", &results, &[], hark);
+      assert!(mid.contains("2/5") && mid.contains("退回重做") && mid.contains("要你定："), "{mid}");
+      let last = build_commander_synthesis_instruction(5, 5, "做一份计划", &results, &[], hark);
+      assert!(last.contains("最后一轮") && !last.contains("退回重做"), "{last}");
+    }
+  }
+
+  #[test]
+  fn leader_question_stops_dispatch() {
+    let cmd = mk(ProviderId::muse(), "u-lead");
+    let workers = vec![cw(mk(ProviderId::muse(), "u-a"), "A", "Nova", "Muse", None)];
+    for reply in ["要你定：横版还是竖版？\n@Nova: 等结果出来再做", "**要你定：** 预算多少？", "【要你定】：选哪个？"] {
+      assert!(leader_question(reply).is_some(), "{reply}");
+      assert!(matches!(parse_commander_plan(reply, &workers, &cmd), CommanderPlan::FinalAnswer(_)), "{reply}");
+    }
+    for reply in ["@Nova: 写标题", "要你定的事都定好了，成品如下", "好的，要你定：放中间不算"] {
+      assert!(leader_question(reply).is_none(), "{reply}");
+    }
+    assert!(matches!(parse_commander_plan("@Nova: 写标题", &workers, &cmd), CommanderPlan::Dispatch { .. }));
+  }
+
+  #[test]
+  fn long_results_are_marked_and_earlier_ones_kept() {
+    let results = vec![("B".to_string(), "Mica".to_string(), Ok("长".repeat(3000)))];
+    let earlier = vec![("A".to_string(), "Nova".to_string(), "合格的标题".to_string())];
+    let text = build_commander_synthesis_instruction(2, 5, "目标", &results, &earlier, false);
+    assert!(text.contains("后面还有 200 字，不是没写完"), "{text}");
+    assert!(text.contains("### Nova 之前交的\n合格的标题"), "{text}");
+    let many: Vec<_> = (0..20).map(|i| ("A".to_string(), format!("号{i}"), "字".repeat(2800))).collect();
+    assert!(earlier_block(&many, false).chars().count() < EARLIER_MAX_CHARS + 600);
+
+    let redo = build_worker_task_instruction("", "目标", "标题太长，缩到 10 字", Some("上一版标题"), false);
+    assert!(redo.contains("缩到 10 字") && redo.contains("上一版标题"), "{redo}");
+    let goal = follow_up_goal("做一支视频", Some("要你定：横版还是竖版？"), "竖版");
+    assert!(goal.contains("做一支视频") && goal.contains("横版还是竖版") && goal.ends_with("竖版"), "{goal}");
   }
 }

@@ -13,6 +13,8 @@ const INPUT = "#group-chat-input";
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
 const requests = [];
+// 带队的（备用号）按顺序照念的话，念完了就随便答
+let lines = [];
 let running = 0;
 let most = 0;
 const api = createServer((req, res) => {
@@ -23,11 +25,9 @@ const api = createServer((req, res) => {
     const text = JSON.stringify(body.messages ?? []);
     requests.push({ model: body.model, text });
     most = Math.max(most, ++running);
-    await sleep(body.model && text.includes("快问") ? 0 : 700);
+    await sleep(body.model && text.includes("快问") ? 0 : body.model !== "bei" && text.includes("慢慢做") ? 4000 : 700);
     running--;
-    // 带队的第一次被问到时派活，别的时候都直接答
-    const plan = body.model === "bei" && text.includes("具体分工内容") && requests.filter((r) => r.model === "bei").length === 1;
-    const content = plan ? "@工作号: 写开头\n@小助手: 查资料" : `${NAMES[body.model]}第${requests.length}答`;
+    const content = (body.model === "bei" && lines.shift()) || `${NAMES[body.model]}第${requests.length}答`;
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify({ choices: [{ message: { content } }] }));
   });
@@ -110,13 +110,56 @@ try {
   await until(() => has(ui, "#lite-leader-select"), "选谁带队");
   await ui.js(`(() => { const e = document.querySelector("#lite-leader-select"); e.value = ${q(`api::${key("备用号").uuid}`)}; e.dispatchEvent(new Event("change", { bubbles: true })); })()`);
   await until(async () => (await group()).commander?.uuid === key("备用号").uuid, "换人带队");
-  await ui.click('[data-lite-hops="1"]');
-  await until(async () => (await group()).maxRelayHops === 1, "轮数");
+  const rounds = async () => (await group()).leadRounds;
+  const pills = () => ui.js(`[...document.querySelectorAll(".lite-stage-pill")].map((e) => e.textContent).join()`);
+  await until(async () => (await rounds()) === 5, "刚换成带队给 5 轮");
+  check((await group()).maxRelayHops === 2, "一个接一个那边的次数没被改掉");
   await ui.shot("groups-3-leader");
+  const PLAN = "@工作号: 写开头\n@小助手: 查资料";
+  lines = [PLAN, "@工作号: 开头太长，缩到十个字", "成品：开头加资料"];
   who = await ask("做个视频");
-  check(/^bei,(gong,zhu|zhu,gong),bei$/.test(who), `一人带队：备用号派活，两个做，再由备用号汇总（${who}）`);
-  check(requests[3].text.includes("工作号第") && requests[3].text.includes("小助手第"), "汇总时看得到两个人做的");
+  check(/^bei,(gong,zhu|zhu,gong),bei,gong,bei$/.test(who), `一人带队：派活，看结果，只把不合格的退回去，合格了收尾（${who}）`);
+  check(requests[3].text.includes("工作号第") && requests[3].text.includes("小助手第"), "验收时看得到两个人做的");
+  check(requests[4].text.includes("缩到十个字") && /工作号第\d答/.test(requests[4].text), "退回时写清怎么改，也带上它自己的上一版");
+  check(/小助手第\d答/.test(requests[5].text), "第二轮验收还看得到第一轮合格的那份");
+  check((await pills()).endsWith("派活,分到的活,分到的活,验收,第 2 轮分到的活,汇总"), `每一步都标着：${await pills()}`);
   await ui.shot("groups-4-leader-done");
+
+  lines = ["要你定：横版还是竖版？"];
+  who = await ask("再做一支猫的视频");
+  check(who === "bei" && (await pills()).endsWith("等你拿主意"), "要用户拿主意时停下来问，不派活");
+  await ui.shot("groups-4-leader-asks");
+  lines = ["@工作号: 照竖版做", "竖版做好了"];
+  who = await ask("竖版");
+  check(who === "bei,gong,bei" && requests[1].text.includes("猫的视频") && requests[1].text.includes("竖版"), `回答以后接着做，干活的也知道原来要做什么（${who}）`);
+
+  await ui.click('[data-lite-hops="3"]');
+  await until(async () => (await rounds()) === 3, "改成 3 轮");
+  lines = Array(9).fill("@工作号: 还不行，重做");
+  who = await ask("怎么都不满意");
+  check(who === "bei,gong,bei,gong,bei,gong,bei" && requests.at(-1).text.includes("最后一轮"), `到上限一定停（${who}）`);
+
+  const say = (content) => ui.invoke("send_group_message", { groupId, content, targetMembers: null, autoChannels: null, replyToId: null, templateId: null, attachments: [] });
+  const busy = (model) => until(() => requests.some((r) => r.model === model), `${model} 开始做`);
+  requests.length = 0;
+  lines = ["@工作号: 慢慢做", "@小助手: 做横版", "横版做好了", "旧的不该再问"];
+  await say("做一支狗的视频");
+  await busy("gong");
+  await say("改成横版");
+  await busy("zhu");
+  await sleep(6000);
+  await idle();
+  who = requests.map((r) => r.model).join();
+  check(who === "bei,gong,bei,zhu,bei" && requests[2].text.includes("狗的视频") && requests[2].text.includes("改成横版"), `中途插话：带队的照新的接着安排，旧的那趟不再往下派（${who}）`);
+
+  requests.length = 0;
+  lines = ["@工作号: 慢慢做", "停了就不该再问"];
+  await say("随时能停");
+  await busy("gong");
+  await ui.click("#group-stop-relay-btn");
+  await sleep(6000);
+  check(requests.length === 2, "点「停止」以后不再往下派");
+  lines = [];
   await pick("parallel");
   await ui.click('.wx-drawer-close[data-lite-panel=""]');
 

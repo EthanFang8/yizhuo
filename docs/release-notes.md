@@ -1,24 +1,22 @@
 **这一版改了什么**
 
-- 创作工作台（电脑，刚推出）里几个号一起做，不再一说「太频繁」就停下，会自己排队，一个个来。交出去的会一直等到成品，没等到的点「去取回来」，不多花额度。以前停住的那几段，更新后也能点着试试。
-- 私聊的旧话题不再只留 30 段，以后聊过的都在。点私聊顶上的「话题」，新的排前面，能一直往下翻；话题多了会出来一个搜索框，搜标题，或者聊过的话。以前版本已经挤掉的，找不回来。
-- 删一段旧话题、清空当前对话，都要点两下，免得手一滑就没了。
-- 私聊里网络出错时，直接告诉你是网络不通、代理没连上，还是对方的服务器没回应，不再是一串看不懂的英文。
-- ChatGPT 登录后要粘贴网址的那一步，说明写清楚了。
-- 修好：旧话题的单子在手机上会跑出屏幕，在电脑上把窗口缩小时会被切掉一半。
+- 「一人带队」能一直干到做完了。带队的派完活会看每个人交回来的结果，不合格的退回去，写清哪里不行、怎么改，让它在自己上一版上接着改；合格的不再打扰，最后一起汇总。
+- 要你拿主意的时候（选方向、要花钱、要你给资料），它会停下来，那条消息标着「等你拿主意」。你在群里回一句，它就接着原来的事往下做。
+- 中途想改方向，直接在群里说。带队的会按你新说的重新安排，旧的安排不再往下派，不会两边一起耗额度。
+- 最多几轮可以选 3、5、10，刚换成「一人带队」时给 5 轮，轮数越多越耗额度。到了上限一定停，没做完的地方会在最后说清楚。随时能点「停止」。
+- 以前就设成「一人带队」的群，轮数跟原来一样，想多几轮自己选。
 
 **English**
 
-- In Create (computer, new), accounts no longer stop at "too many requests": they line up and go one at a time. Work already sent is waited for, and Fetch it gets a late result without using more quota. You can try it on shots that stopped before this update too.
-- Private chats no longer keep only the last 30 topics; from now on they all stay. Click Topics at the top of a private chat: newest first, keep scrolling for older ones, and once there are many, a search box finds titles or anything you said. Topics that earlier versions already dropped can't be brought back.
-- Deleting a past topic or clearing the current chat now takes two clicks, so a slip won't lose it.
-- When the network fails in a private chat, you now see plainly whether it's your connection, your proxy or their server, instead of a line of technical text.
-- Clearer instructions for the step where you paste an address after signing in to ChatGPT.
-- Fixed: the list of past topics ran off the screen on phones, and was cut in half on computers when the window was small.
+- Lead mode now keeps going until the job is done. The leader checks what each member sends back and returns anything that falls short with a note on what to fix, so they revise their own last version. Good work is left alone and included in the final result.
+- When a call is yours (a direction, spending money, files only you have), it stops and marks that message "Waiting for you". Reply in the group and it picks up the same job.
+- To change direction midway, just say so in the group. The leader replans around what you said, and the old plan hands out no more work, so you don't pay for both.
+- Choose at most 3, 5 or 10 rounds (5 when you first switch to Lead mode); more rounds use more of your plan. It always stops at the limit and says what is still unfinished. You can tap Stop at any time.
+- Groups already set to Lead mode keep the number of rounds they had.
 
 **怎么装**
 
-1. 下载下面的 `yizhuo_0.1.19_x64-setup.exe`，双击安装。已经装了 0.1.4 或更新的，点右上角或左边窄栏下面的「有新版」就能更新，账号和聊天都会保留。
+1. 下载下面的 `yizhuo_0.1.20_x64-setup.exe`，双击安装。已经装了 0.1.4 或更新的，点右上角或左边窄栏下面的「有新版」就能更新，账号和聊天都会保留。
 2. 安装包没有代码签名，Windows 可能会弹出提醒。文件的校验值在 `SHA256.txt` 里。
 3. 打开后点搜索框旁边的 `+` 加账号，再建一个群。
 

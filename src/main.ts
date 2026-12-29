@@ -6316,7 +6316,7 @@ function liteModeName(mode: GroupWorkflowMode): string {
 function liteModeDesc(mode: GroupWorkflowMode): string {
   if (mode === "review") return t("第一个先写，后面的接着挑毛病，最后一个定稿");
   if (mode === "a2a_relay") return t("第一个先答，要谁帮忙它再 @ 谁，最省额度");
-  if (mode === "commander") return t("带队的把活拆开派给大家，做完由它汇总");
+  if (mode === "commander") return t("带队的派活、看结果，不合格就退回重做，直到做完");
   return t("大家同时答，各说各的");
 }
 
@@ -6334,7 +6334,7 @@ function renderLiteModePanel(state: ManagerSnapshot, group: GroupChatRecord): st
   const mode = group.workflowMode ?? "parallel";
   const leader = liteLeader(group);
   const times = (values: number[], label: string) => {
-    const now = mode === "commander" ? Math.min(group.maxRelayHops ?? 2, 3) : (group.maxRelayHops ?? 2);
+    const now = mode === "commander" ? liteLeadRounds(group) : (group.maxRelayHops ?? 2);
     const list = values.includes(now) ? values : [...values, now].sort((a, b) => a - b);
     return `<span class="lite-mode-opt">${escapeHtml(label)}${list
       .map((n) => `<button class="mini-btn ${n === now ? "primary-text on" : ""}" data-lite-hops="${n}" type="button">${n}</button>`)
@@ -6351,7 +6351,7 @@ function renderLiteModePanel(state: ManagerSnapshot, group: GroupChatRecord): st
               })
               .join("")}</select>
           </label>
-          ${times([1, 2, 3], t("最多派几轮"))}
+          ${times([3, 5, 10], t("最多派几轮"))}
         </div>`
       : mode === "a2a_relay"
         ? `<div class="lite-mode-extra">${times([2, 5, 8], t("最多接几次"))}</div>`
@@ -6360,11 +6360,15 @@ function renderLiteModePanel(state: ManagerSnapshot, group: GroupChatRecord): st
     .filter((m) => m.providerId === "cli")
     .map((m) => resolveMemberMeta(state, m).alias)
     .join(t("、"));
-  const note = cli
-    ? mode === "commander"
-      ? t("带队的也会派活给 {0}，用的是你自己的额度", cli)
-      : t("{0} 要 @ 才答，用的是你自己的额度", cli)
-    : t("不管选哪种，@ 了谁就先问谁");
+  const leadNote = t("不合格的它会退回重做，要你拿主意时会停下来问你。轮数越多越耗额度，中途随时能点「停止」");
+  const note =
+    mode === "commander"
+      ? cli
+        ? `${leadNote} ${t("带队的也会派活给 {0}，用的是你自己的额度", cli)}`
+        : leadNote
+      : cli
+        ? t("{0} 要 @ 才答，用的是你自己的额度", cli)
+        : t("不管选哪种，@ 了谁就先问谁");
   return `<div class="wx-target-popover lite-modes">
     <div class="wx-target-popover-head">
       <span>${tHtml("没 @ 人的时候，大家怎么聊")}</span>
@@ -6390,22 +6394,40 @@ async function setLiteWorkflow(change: { mode?: GroupWorkflowMode; hops?: number
   await callCommand("update_group_workflow", {
     groupId: group.id,
     workflowMode: mode,
-    maxRelayHops: change.hops ?? group.maxRelayHops ?? 2,
+    maxRelayHops: (mode === "commander" ? undefined : change.hops) ?? group.maxRelayHops ?? 2,
     commander: change.leader ?? (mode === "commander" ? liteLeader(group) : (group.commander ?? null)),
     crossMemberContext: group.crossMemberContext !== false,
     allowRelayReturn: group.allowRelayReturn !== false,
     maxRevisitsPerMember: null,
+    leadRounds: mode === "commander" ? (change.hops ?? (change.mode && !group.leadRounds && group.workflowMode !== "commander" ? 5 : null)) : null,
   });
 }
 
+// 「一人带队」最多几轮。没选过的是老群，照以前最多 3 轮，和后端 commander_round_limit 一致
+function liteLeadRounds(group: GroupChatRecord): number {
+  return group.leadRounds ? Math.min(group.leadRounds, 10) : Math.min(group.maxRelayHops ?? 2, 3);
+}
+
+// 带队的停下来等用户拿主意，和后端 leader_question 一致
+function isLeaderQuestion(msg: GroupChatMessage): boolean {
+  const kind = msg.task?.kind;
+  return (kind === "commander_plan" || kind === "commander_summary") && msg.status === "done" &&
+    /^[\s*#>`_【\[「-]*要你定[*_】\]」 ]*[：:]/.test(msg.content);
+}
+
 // 「轮流点评」和「一人带队」里，每条回答是哪一步；别的不用标
-function liteStageName(label: string): string {
+function liteStageName(msg: GroupChatMessage): string {
+  const label = msg.stageLabel ?? "";
+  if (isLeaderQuestion(msg)) return t("等你拿主意");
   if (label === "方案初稿") return t("初稿");
   if (label === "交叉评审") return t("点评");
   if (label === "综合定稿") return t("定稿");
   if (label === "指挥拆解") return t("派活");
-  if (label.startsWith("指挥派单")) return t("分到的活");
-  if (label.startsWith("指挥汇总")) return t("汇总");
+  const round = Number(/R(\d+)$/.exec(label)?.[1] ?? 1);
+  if (label.startsWith("指挥派单")) return round > 1 ? t("第 {0} 轮分到的活", round) : t("分到的活");
+  // 看完没再派活，就是收尾的那条
+  if (label.startsWith("指挥汇总") && msg.status === "done" && !msg.task?.hasDispatch) return t("汇总");
+  if (label.startsWith("指挥汇总")) return round > 1 ? t("第 {0} 轮验收", round) : t("验收");
   return "";
 }
 
@@ -21974,6 +21996,7 @@ function renderGroupMessagesHtml(
             const waitingDispatch = msg.task?.awaitDispatch && isRunning(msg);
             const isCommanderSummary = msg.task?.kind === "commander_summary";
             const canContinueCommander = msg.status === "done" && msg.task?.hasDispatch &&
+              !activeGroup.messages.some((other) => other.task?.kind === "commander_plan" && other.task.follows === msg.task?.userMsgId) &&
               !activeGroup.messages.some((other) =>
                 other.task?.userMsgId === msg.task?.userMsgId &&
                 (other.hopDepth ?? 0) === (msg.hopDepth ?? 0) + 1 &&
@@ -22019,8 +22042,8 @@ function renderGroupMessagesHtml(
               ? `<span class="lite-stage-pill">${tHtml("第 {0} 段", relayStep + 1)}</span>`
               : msg.task?.summaryOf
               ? `<span class="lite-summary-pill">${tHtml("总结")}</span>`
-              : liteStageName(msg.stageLabel ?? "")
-                ? `<span class="lite-stage-pill">${escapeHtml(liteStageName(msg.stageLabel ?? ""))}</span>`
+              : liteStageName(msg)
+                ? `<span class="lite-stage-pill">${escapeHtml(liteStageName(msg))}</span>`
                 : "";
 
             const mediaItems = msg.media ?? [];
@@ -35209,6 +35232,7 @@ async function bootstrap(): Promise<void> {
         prevGroup.sharedContext === nextGroup.sharedContext &&
         (prevGroup.workflowMode ?? "parallel") === (nextGroup.workflowMode ?? "parallel") &&
         (prevGroup.maxRelayHops ?? 2) === (nextGroup.maxRelayHops ?? 2) &&
+        (prevGroup.leadRounds ?? 0) === (nextGroup.leadRounds ?? 0) &&
         (prevGroup.crossMemberContext !== false) === (nextGroup.crossMemberContext !== false);
       const msgContainer = nextGroup
         ? document.querySelector<HTMLElement>(
