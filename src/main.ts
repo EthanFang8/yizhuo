@@ -22003,6 +22003,8 @@ function renderGroupMessagesHtml(
                 (other.task?.kind === "commander_summary" || isRunning(other))
               );
             const canSummarizeAgain = msg.status === "done" && isCommanderSummary &&
+              // 已经接着派下去了，或者在等用户拿主意，就不用再汇总
+              (!msg.task?.hasDispatch || canContinueCommander) && !isLeaderQuestion(msg) &&
               !activeGroup.messages.some((other) =>
                 other.task?.userMsgId === msg.task?.userMsgId &&
                 other.hopDepth === msg.hopDepth && isRunning(other)
