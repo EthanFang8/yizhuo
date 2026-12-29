@@ -164,6 +164,8 @@ impl SessionManager {
       task.submitted_prompt = None;
       task.fail_kind = None;
       task.waiting_link_ms = None;
+      task.retry_at_ms = None;
+      task.busy_since_ms = None;
       task.stand_in_for = Some(from_name);
       task.handover = handover.or(task.handover.take());
     }

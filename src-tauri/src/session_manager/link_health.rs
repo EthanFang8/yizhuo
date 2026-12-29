@@ -1,3 +1,4 @@
+use super::studio_line::{Line, SharedTurn, Sign, BUSY_AT_MOST, DOOR_AT_MOST};
 use super::*;
 use crate::turn_failure::{classify, surely_not_sent, FailKind};
 
@@ -14,6 +15,9 @@ const RESEND_WAITS_SECS: &[u64] = &[0, 10, 30];
 /// 对方说太频繁：一次比一次等得久，等过这几次还不行就停
 const BUSY_WAITS_SECS: &[u64] = &[15, 30, 60, 120, 240];
 const BUSY_WINDOW_MS: u64 = 10 * 60_000;
+/// 群里的 Muse 问出去一个，隔多久再问下一个。刚被说过太频繁就再加一倍
+const ASK_GAP: std::time::Duration = std::time::Duration::from_secs(1);
+const STOPPED: &str = "已手动停止接力";
 
 pub(super) const ERR_TOO_LONG: &str = "断线太久，没有自动补答。还要的话点重试";
 pub(super) const ERR_UNSTABLE: &str = "网络一直不稳，补了几次都没成。网络好了再点重试";
@@ -262,6 +266,7 @@ impl SessionManager {
       message.error = error.map(str::to_owned);
       if let Some(task) = message.task.as_mut() {
         task.waiting_link_ms = since_ms;
+        task.retry_at_ms = None;
       }
       locked.persist_or_notify(MessageWrites::Only(msg_id));
       Self::snapshot_from_locked(&locked)
@@ -286,6 +291,9 @@ impl SessionManager {
     hop_depth: u8,
   ) -> Option<String> {
     let mut resends = Resends::default();
+    if let Some(task) = Self::message_task_mut(&mut *self.inner.lock().await, group_id, msg_id) {
+      task.busy_since_ms = None;
+    }
     loop {
       let reply = Box::pin(self.run_group_member_turn_inner(
         app,
@@ -355,6 +363,9 @@ impl SessionManager {
     if kind != Some(FailKind::Offline) && !busy {
       return AfterFail::GiveUp;
     }
+    if busy && member_key.provider_id.is_muse() {
+      return self.after_busy_muse(app, group_id, member_key, msg_id, submitted || half, half).await;
+    }
     let can_look_back = member_key.provider_id.is_muse()
       || member_key.provider_id.is_xiaodou()
       || member_key.provider_id.is_dot();
@@ -378,20 +389,8 @@ impl SessionManager {
     *tried += 1;
 
     let since = now_ms();
-    let window = if task_kind == GroupTaskKind::CommanderWorker { window.min(WORKER_WINDOW_MS) } else { window };
-    if busy && member_key.provider_id.is_muse() {
-      let proxy = Self::member_proxy_locked(&*self.inner.lock().await, member_key);
-      if crate::muse_pace::cooling(proxy.as_ref()).is_zero() {
-        // 连上了、说话时才被说太频繁的，也记下来，大家一起缓一缓
-        crate::muse_pace::busy(proxy.as_ref(), None);
-      }
-      let cooling = crate::muse_pace::cooling(proxy.as_ref()).as_secs();
-      if cooling * 1000 > window {
-        let text = format!("Muse 说太频繁，要等 {} 分钟。到时候再点重试", cooling.div_ceil(60));
-        self.set_waiting_link(app, group_id, msg_id, None, GroupReplyStatus::Error, Some(&text)).await;
-        return AfterFail::GiveUp;
-      }
-    }
+    // 说太频繁是在排队，不是断了，带队的跟着多等一会儿
+    let window = if task_kind == GroupTaskKind::CommanderWorker && !busy { window.min(WORKER_WINDOW_MS) } else { window };
     if !self.set_waiting_link(app, group_id, msg_id, Some(since), GroupReplyStatus::Queued, None).await {
       return AfterFail::GiveUp;
     }
@@ -421,6 +420,201 @@ impl SessionManager {
     } else {
       AfterFail::GiveUp
     }
+  }
+
+  fn message_task_mut<'a>(locked: &'a mut InnerState, group_id: &str, msg_id: &str) -> Option<&'a mut GroupReplyTask> {
+    locked
+      .store
+      .group_chats
+      .iter_mut()
+      .find(|g| g.id == group_id)
+      .and_then(|g| g.messages.iter_mut().find(|m| m.id == msg_id))
+      .and_then(|m| m.task.as_deref_mut())
+  }
+
+  /// 群里问 Muse 之前先排队：走同一个网络的一个一个问，问出去就放手，不用等它答完。
+  /// 被说太频繁时大家都在队里等，到点放第一个去试，通了后面的再接着来。还没去连的不算失败。
+  /// 用户按了停止、消息没了，或者等得太久，返回 `None`
+  pub(super) async fn muse_ask_turn(
+    &self,
+    group_id: &str,
+    msg_id: &str,
+    proxy: Option<&Url>,
+    show: impl Fn(ManagerSnapshot),
+  ) -> Option<SharedTurn> {
+    let sign = Sign::default();
+    let line = Line::new(self.muse_doors.of(proxy), proxy, &sign, ASK_GAP);
+    let waited = {
+      let locked = self.inner.lock().await;
+      let message = Self::message_locked(&locked, group_id, msg_id)?;
+      message.task.as_deref().and_then(|t| t.busy_since_ms).map(|since| now_ms().saturating_sub(since))
+    };
+    let mut busy_since = waited
+      .and_then(|ms| tokio::time::Instant::now().checked_sub(std::time::Duration::from_millis(ms)));
+    let turn = line.turn(&mut busy_since);
+    tokio::pin!(turn);
+    // 马上就轮到的，不用闪一下「排队中」
+    let mut pause = std::time::Duration::from_millis(150);
+    let got = loop {
+      tokio::select! {
+        got = &mut turn => break got.ok(),
+        _ = tokio::time::sleep(pause) => {}
+      }
+      pause = std::time::Duration::from_millis(400);
+      let retry_at = sign.read(proxy).flatten();
+      let snap = {
+        let mut locked = self.inner.lock().await;
+        let message = locked.store.group_chats.iter_mut().find(|g| g.id == group_id)
+          .and_then(|g| g.messages.iter_mut().find(|m| m.id == msg_id))?;
+        if message.error.as_deref() == Some(STOPPED) {
+          return None;
+        }
+        let task = message.task.as_deref_mut()?;
+        if retry_at.is_some() {
+          task.busy_since_ms.get_or_insert_with(now_ms);
+        }
+        if task.busy_since_ms.is_some_and(|since| now_ms().saturating_sub(since) > BUSY_AT_MOST.as_millis() as u64) {
+          break None;
+        }
+        // 写着的时间差几秒不用重画
+        let same = match (task.retry_at_ms, retry_at) {
+          (Some(old), Some(new)) => old.abs_diff(new) < 3000,
+          (old, new) => old.is_none() && new.is_none(),
+        };
+        if same && message.status == GroupReplyStatus::Queued {
+          None
+        } else {
+          task.retry_at_ms = retry_at;
+          task.waiting_link_ms = retry_at.map(|_| task.busy_since_ms.unwrap_or_else(now_ms));
+          task.fail_kind = retry_at.map(|_| FailKind::Throttled);
+          message.status = GroupReplyStatus::Queued;
+          message.error = None;
+          Some(Self::snapshot_from_locked(&locked))
+        }
+      };
+      if let Some(snap) = snap {
+        show(snap);
+      }
+    };
+    let snap = {
+      let mut locked = self.inner.lock().await;
+      let message = locked.store.group_chats.iter_mut().find(|g| g.id == group_id)
+        .and_then(|g| g.messages.iter_mut().find(|m| m.id == msg_id))?;
+      if message.error.as_deref() == Some(STOPPED) {
+        return None;
+      }
+      let left = crate::muse_pace::cooling(proxy).as_secs();
+      if let Some(task) = message.task.as_deref_mut() {
+        task.retry_at_ms = None;
+        task.waiting_link_ms = None;
+        task.fail_kind = got.is_none().then_some(FailKind::Throttled);
+      }
+      if got.is_none() {
+        message.status = GroupReplyStatus::Error;
+        message.error = Some(Self::busy_too_long(left));
+        locked.persist_or_notify(MessageWrites::Only(msg_id));
+      } else {
+        message.status = GroupReplyStatus::Sending;
+      }
+      Self::snapshot_from_locked(&locked)
+    };
+    show(snap);
+    if let Some(turn) = got.as_ref().map(Arc::downgrade) {
+      // 传不动的号别一直挡着大家
+      tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(DOOR_AT_MOST).await;
+        if let Some(turn) = turn.upgrade() {
+          super::studio_line::let_next(&turn);
+        }
+      });
+    }
+    got
+  }
+
+  fn busy_too_long(left_secs: u64) -> String {
+    if left_secs > 60 {
+      format!("Muse 说太频繁，还要等 {} 分钟。到时候再点重试", left_secs.div_ceil(60))
+    } else {
+      ERR_STILL_BUSY.to_string()
+    }
+  }
+
+  /// 真去连了，Muse 说太频繁。没问出去的回队里接着排；可能问出去了的，轮到时先去看答了没有，不重问
+  async fn after_busy_muse(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    group_id: &str,
+    member_key: &AccountKey,
+    msg_id: &str,
+    submitted: bool,
+    half: bool,
+  ) -> AfterFail {
+    let proxy = Self::member_proxy_locked(&*self.inner.lock().await, member_key);
+    if !self.muse_back_in_line(group_id, msg_id, proxy.as_ref(), submitted).await {
+      let snap = self.get_snapshot().await;
+      self.emit_snapshot(app, &snap);
+      return AfterFail::GiveUp;
+    }
+    if !submitted {
+      return AfterFail::AskAgain;
+    }
+    let show = |snap| self.emit_snapshot(app, &snap);
+    let Some(turn) = self.muse_ask_turn(group_id, msg_id, proxy.as_ref(), show).await else {
+      return AfterFail::GiveUp;
+    };
+    super::studio_line::let_next(&turn);
+    let found = self.look_back(app, group_id, msg_id, now_ms() + BUSY_WINDOW_MS).await;
+    match found {
+      Recovered::Done(text) => AfterFail::Recovered(text),
+      Recovered::Approval => AfterFail::GiveUp,
+      Recovered::NotArrived => {
+        let ready = Self::reset_for_retry_locked(&mut *self.inner.lock().await, group_id, msg_id);
+        if ready { AfterFail::AskAgain } else { AfterFail::GiveUp }
+      }
+      Recovered::NotYet | Recovered::Unknown => {
+        let text = if half { ERR_HALF } else { ERR_UNKNOWN };
+        self.set_waiting_link(app, group_id, msg_id, None, GroupReplyStatus::Error, Some(text)).await;
+        AfterFail::GiveUp
+      }
+    }
+  }
+
+  /// 记下从什么时候起太频繁，消息改回排队。停了、等太久了返回 false
+  pub(super) async fn muse_back_in_line(&self, group_id: &str, msg_id: &str, proxy: Option<&Url>, submitted: bool) -> bool {
+    if crate::muse_pace::cooling(proxy).is_zero() {
+      // 连上了、说话时才被说太频繁的，也记下来，大家一起缓一缓
+      crate::muse_pace::busy(proxy, None);
+    }
+    let cooling = crate::muse_pace::cooling(proxy);
+    let mut locked = self.inner.lock().await;
+    let Some(message) = locked.store.group_chats.iter_mut().find(|g| g.id == group_id)
+      .and_then(|g| g.messages.iter_mut().find(|m| m.id == msg_id))
+    else {
+      return false;
+    };
+    if message.error.as_deref() == Some(STOPPED) {
+      return false;
+    }
+    let Some(task) = message.task.as_deref_mut() else { return false };
+    let since = *task.busy_since_ms.get_or_insert_with(now_ms);
+    let waited = std::time::Duration::from_millis(now_ms().saturating_sub(since));
+    // 排队时已经写明等不下去了，或者还要等的时间太长
+    let over = waited + cooling > BUSY_AT_MOST;
+    if over {
+      message.status = GroupReplyStatus::Error;
+      message.error = Some(Self::busy_too_long(cooling.as_secs()));
+    } else {
+      message.status = GroupReplyStatus::Queued;
+      message.error = None;
+      task.waiting_link_ms = Some(since);
+      task.retry_at_ms = Some(now_ms() + cooling.as_millis() as u64);
+      task.fail_kind = Some(FailKind::Throttled);
+    }
+    locked.persist_or_notify(MessageWrites::Only(msg_id));
+    if over || submitted {
+      return !over;
+    }
+    Self::reset_for_retry_locked(&mut locked, group_id, msg_id)
   }
 
   /// 没问出去，或者要换人接手：把上一次留下的东西清掉
@@ -476,12 +670,7 @@ impl SessionManager {
       if !Self::message_locked(&locked, group_id, msg_id).is_some_and(|m| m.status == GroupReplyStatus::Queued) {
         return false;
       }
-      let ready = if busy && key.provider_id.is_muse() {
-        // Muse 有自己的节奏，对方说等多久就等多久
-        crate::muse_pace::cooling(Self::member_proxy_locked(&locked, &key).as_ref()).is_zero()
-      } else {
-        waited >= pause_secs * 1000 && (busy || !locked.link_issues.contains_key(&key))
-      };
+      let ready = waited >= pause_secs * 1000 && (busy || !locked.link_issues.contains_key(&key));
       if ready {
         return true;
       }
@@ -599,5 +788,125 @@ mod tests {
       assert!(!SessionManager::reset_for_retry_locked(&mut locked, "g", "a"), "停了就不再问");
     }
     let _ = std::fs::remove_dir_all(dir);
+  }
+
+  use super::super::studio_line::{let_next, tests::Gateway};
+  use std::time::Duration;
+
+  struct Room {
+    mgr: SessionManager,
+    gateway: Arc<Gateway>,
+    dir: std::path::PathBuf,
+  }
+
+  impl Room {
+    async fn new(port: u16, members: usize, kind: &str, window: Duration, retry: Option<Duration>) -> Arc<Self> {
+      let dir = std::env::temp_dir().join(format!("yizhuo-queue-{}", Uuid::new_v4()));
+      std::fs::create_dir_all(&dir).unwrap();
+      let mgr = SessionManager::new(dir.clone());
+      let messages: Vec<_> = (0..members)
+        .map(|n| serde_json::json!({
+          "id": format!("m{n}"), "role": "assistant", "status": "queued", "content": "",
+          "sender": { "providerId": "muse", "uuid": format!("00000000-0000-4000-8000-{n:012}") },
+          "task": { "userMsgId": "u", "prompt": "问题", "kind": kind }
+        }))
+        .collect();
+      let group = serde_json::json!({ "id": "g", "name": "群", "members": [], "createdAtMs": 1, "messages": messages });
+      mgr.inner.lock().await.store.group_chats.push(serde_json::from_value(group).unwrap());
+      Arc::new(Self { mgr, gateway: Gateway::new(port, window, retry), dir })
+    }
+
+    async fn message(&self, id: &str) -> GroupChatMessage {
+      SessionManager::message_locked(&*self.mgr.inner.lock().await, "g", id).unwrap().clone()
+    }
+
+    /// 群里一个人从排队到问出去。`drops` 是头几次断网；返回问出去几次
+    async fn ask(self: Arc<Self>, n: usize, mut drops: usize) -> usize {
+      let (id, proxy) = (format!("m{n}"), Some(&self.gateway.proxy));
+      let mut sent = 0;
+      loop {
+        let Some(turn) = self.mgr.muse_ask_turn("g", &id, proxy, |_| {}).await else { return sent };
+        if drops > 0 {
+          drops -= 1;
+          let_next(&turn);
+          tokio::time::sleep(Duration::from_millis(300)).await;
+          continue;
+        }
+        let out = self.gateway.send().await;
+        if out.is_ok() {
+          sent += 1;
+          let_next(&turn);
+          // 答要一会儿，后面的不用等
+          tokio::time::sleep(Duration::from_secs(3)).await;
+          return sent;
+        }
+        drop(turn);
+        if !self.mgr.muse_back_in_line("g", &id, proxy, false).await {
+          return sent;
+        }
+      }
+    }
+  }
+
+  impl Drop for Room {
+    fn drop(&mut self) {
+      let _ = std::fs::remove_dir_all(&self.dir);
+    }
+  }
+
+  #[tokio::test(flavor = "multi_thread")]
+  async fn twelve_asked_at_once_all_get_asked_exactly_once() {
+    let room = Room::new(47101, 12, "reply", Duration::from_secs(4), Some(Duration::from_secs(1))).await;
+    let sent = futures_util::future::join_all((0..12).map(|n| Arc::clone(&room).ask(n, 0))).await;
+    assert_eq!(sent, vec![1; 12], "每个都问到了，而且只问一次");
+    for n in 0..12 {
+      let message = room.message(&format!("m{n}")).await;
+      assert_eq!((message.status, message.error), (GroupReplyStatus::Sending, None));
+      assert!(message.task.unwrap().retry_at_ms.is_none(), "问出去了就不再写几点再试");
+    }
+    let seen = room.gateway.seen.lock().unwrap();
+    assert_eq!(seen.taken.len(), 12);
+    assert_eq!(seen.knocks, 12 + seen.refused);
+    assert!((1..=24).contains(&seen.refused), "被说过就等着，不一起冲：{}", seen.refused);
+  }
+
+  #[tokio::test(flavor = "multi_thread")]
+  async fn five_workers_and_a_flaky_network_still_go_one_by_one() {
+    let room = Room::new(47102, 5, "commander_worker", Duration::from_secs(4), Some(Duration::from_secs(1))).await;
+    let sent = futures_util::future::join_all((0..5).map(|n| Arc::clone(&room).ask(n, n % 3))).await;
+    assert_eq!(sent, vec![1; 5]);
+  }
+
+  #[tokio::test(flavor = "multi_thread")]
+  async fn stopping_leaves_the_line_and_lets_the_others_in() {
+    let room = Room::new(47103, 3, "reply", Duration::ZERO, None).await;
+    crate::muse_pace::busy(Some(&room.gateway.proxy), Some(Duration::from_secs(4)));
+    let asks: Vec<_> = (0..3).map(|n| tokio::spawn(Arc::clone(&room).ask(n, 0))).collect();
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    let waiting = room.message("m1").await;
+    assert_eq!((waiting.status, waiting.error), (GroupReplyStatus::Queued, None), "排队不是没答成");
+    let left = waiting.task.unwrap().retry_at_ms.expect("写着大约几点再试").saturating_sub(now_ms());
+    assert!((1000..4000).contains(&left), "{left}");
+    for n in [0, 1] {
+      let mut locked = room.mgr.inner.lock().await;
+      let message = &mut locked.store.group_chats[0].messages[n];
+      message.status = GroupReplyStatus::Error;
+      message.error = Some(STOPPED.to_string());
+    }
+    let sent: Vec<_> = futures_util::future::join_all(asks).await.into_iter().map(|r| r.unwrap()).collect();
+    assert_eq!(sent, [0, 0, 1], "停了的不再问，后面的照常");
+    assert_eq!(room.message("m0").await.error.as_deref(), Some(STOPPED));
+  }
+
+  #[tokio::test]
+  async fn an_hour_long_wait_says_so_instead_of_queueing() {
+    let room = Room::new(47104, 1, "reply", Duration::ZERO, None).await;
+    crate::muse_pace::busy(Some(&room.gateway.proxy), Some(Duration::from_secs(50 * 60)));
+    assert_eq!(Arc::clone(&room).ask(0, 0).await, 0);
+    let message = room.message("m0").await;
+    assert_eq!(message.status, GroupReplyStatus::Error);
+    let error = message.error.unwrap();
+    assert!(error.contains("还要等") && error.contains("分钟"), "{error}");
+    assert_eq!(room.gateway.seen.lock().unwrap().knocks, 0);
   }
 }

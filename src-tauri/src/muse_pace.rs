@@ -79,6 +79,10 @@ impl Pace {
     if urgent { Duration::ZERO } else { free_at.saturating_duration_since(now) }
   }
 
+  fn fine(&mut self) {
+    self.strikes = self.strikes.saturating_sub(1);
+  }
+
   fn busy(&mut self, now: Instant, retry_after: Option<Duration>, luck: f64) {
     // 一起出发的几个会接连被拒，只算一次
     let again = self.cooling(now).is_zero();
@@ -94,11 +98,17 @@ impl Pace {
       None => Duration::ZERO,
     };
     self.last_busy = Some(now);
+    self.strikes = self.strikes.min(COOLDOWNS.len());
     if !wait.is_zero() {
       let until = now + wait.min(LONGEST_COOLDOWN).mul_f64(1.0 + 0.2 * luck);
       self.cool_until = Some(self.cool_until.map_or(until, |old| old.max(until)));
     }
   }
+}
+
+/// 连上了：对方又肯收了，下次再被说就少等一点，别越等越久
+pub fn fine(proxy_url: Option<&url::Url>) {
+  exit(proxy_url).pace().fine();
 }
 
 struct Exit {
@@ -227,6 +237,13 @@ mod tests {
     now += FORGET_AFTER + secs(100);
     pace.busy(now, None, 0.0);
     assert_eq!(pace.cooling(now), secs(15), "好了很久，从头算");
+    now += secs(15);
+    pace.busy(now, None, 0.0);
+    assert_eq!(pace.cooling(now), secs(30));
+    now += secs(30);
+    pace.fine();
+    pace.busy(now, None, 0.0);
+    assert_eq!(pace.cooling(now), secs(30), "中间连上过，就不接着加倍");
   }
 
   #[test]

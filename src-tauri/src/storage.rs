@@ -1567,6 +1567,12 @@ pub struct GroupReplyTask {
   /// 一桌：连不上或对方说太频繁，从什么时候起在等。有值就是还在等，好了自动接着答
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub waiting_link_ms: Option<u64>,
+  /// 一桌：在排队等 Muse，大约什么时候再试
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub retry_at_ms: Option<u64>,
+  /// 一桌：这一句从什么时候起被说太频繁，等太久就停
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub busy_since_ms: Option<u64>,
   /// 一桌：这条是替谁答的（那个号额度用完了）
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub stand_in_for: Option<String>,
@@ -1602,6 +1608,8 @@ impl GroupReplyTask {
       summary_of: None,
       fail_kind: None,
       waiting_link_ms: None,
+      retry_at_ms: None,
+      busy_since_ms: None,
       stand_in_for: None,
       handover: None,
       relay_step: None,

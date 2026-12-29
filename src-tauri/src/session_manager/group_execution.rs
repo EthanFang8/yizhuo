@@ -307,6 +307,16 @@ impl SessionManager {
       return None;
     }
 
+    // 一桌：走同一个网络的 Muse 一个一个问出去，不一起冲
+    let ask_turn = if member_key.provider_id.is_muse() {
+      let show = |snap| self.emit_snapshot(app, &snap);
+      match self.muse_ask_turn(group_id, msg_id, proxy_url.as_ref(), show).await {
+        Some(turn) => Some(turn),
+        None => return Some(None),
+      }
+    } else {
+      None
+    };
     self
       .update_group_message_state(
         app,
@@ -344,10 +354,18 @@ impl SessionManager {
     let mut cue_followup_meta: Option<(Option<String>, Option<String>)> = None;
     let mut dot_followup_meta: Option<crate::protocol_dot::DotFollowupMeta> = None;
     let mut dot_complete = true;
+    let (prompt_text, ask_turn_ref) = (prompt.as_str(), ask_turn.as_ref());
     let checkpoint = |unconfirmed: bool| -> futures_util::future::BoxFuture<'_, Result<(), String>> {
-      Box::pin(self.store_group_submission(
-        group_id, msg_id, None, unconfirmed, unconfirmed.then_some(prompt.as_str()),
-      ))
+      Box::pin(async move {
+        self.store_group_submission(
+          group_id, msg_id, None, unconfirmed, unconfirmed.then_some(prompt_text),
+        ).await?;
+        // 问出去了，放下一个
+        if let Some(turn) = ask_turn_ref.filter(|_| unconfirmed) {
+          super::studio_line::let_next(turn);
+        }
+        Ok(())
+      })
     };
     let mut initial_outcome = crate::protocol_client::ProtocolOutcome::FallbackWebView(String::new());
     for proto_attempt in 0..2usize {
@@ -515,6 +533,10 @@ impl SessionManager {
       }
       initial_outcome = attempt_outcome;
       break;
+    }
+    // 没问出去的也别占着队
+    if let Some(turn) = ask_turn_ref {
+      super::studio_line::let_next(turn);
     }
     let outcome = Box::pin(auto_resolve_protocol_approvals(
       &member_key.provider_id,

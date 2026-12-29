@@ -3,7 +3,7 @@ use crate::protocol_client::DirectUploadAttachment;
 use crate::protocol_muse::{MuseStudioMediaItem, MuseStudioOutcome, MuseStudioSendParams};
 use crate::turn_failure::{classify, reply_says_quota_out, says_video_limit, FailKind};
 use base64::Engine as _;
-use super::studio_line::{api_wait, is_busy, let_next, Doors, Line, Sign, StillBusy};
+use super::studio_line::{api_wait, is_busy, let_next, Line, Sign, StillBusy};
 use std::sync::{Mutex, MutexGuard};
 use tauri::Emitter;
 
@@ -209,7 +209,6 @@ pub struct StudioView {
 pub struct Studio {
   dir: PathBuf,
   desk: Mutex<Desk>,
-  doors: Doors,
 }
 
 /// 等用户点头的那些对话，别的地方不要替用户点
@@ -410,7 +409,7 @@ impl Studio {
         }
       }
     }
-    Self { dir, desk: Mutex::new(Desk { works, ..Default::default() }), doors: Doors::default() }
+    Self { dir, desk: Mutex::new(Desk { works, ..Default::default() }) }
   }
 
   fn desk(&self) -> MutexGuard<'_, Desk> {
@@ -1034,7 +1033,7 @@ impl SessionManager {
       Kind::Image => (IMAGE_SECS, GAP_IMAGE),
       Kind::Split => (TEXT_SECS, GAP_TEXT),
     };
-    let line = Line::new(self.studio.doors.of(proxy.as_ref()), proxy.as_ref(), sign, std::time::Duration::from_secs(gap));
+    let line = Line::new(self.muse_doors.of(proxy.as_ref()), proxy.as_ref(), sign, std::time::Duration::from_secs(gap));
     if let Some(sent) = task.job.sent.clone().filter(|_| task.job.fetching) {
       let look = |_| crate::protocol_muse::sync_studio_muse_request_result(proxy.as_ref(), &cookie, &sent.session, &sent.node, false, MAX_MEDIA);
       let Ok(found) = line.hand_in(not_there_yet, look).await else { return Ended::Failed(Why::Throttled, String::new()) };

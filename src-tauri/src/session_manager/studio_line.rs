@@ -1,4 +1,4 @@
-//! 一桌：创作工作台交活时排的队。
+//! 一桌：Muse 排的队，创作工作台交活和群里问话共用一条。
 //!
 //! 几个号同时开工，会一起去连、一起传图，Muse 就说太频繁。这里让走同一个网络出口的一个一个交，
 //! 交完一件隔几秒再交下一件；被说太频繁就都等着，等够了还是一个一个来，不一起冲。
@@ -13,15 +13,15 @@ use tokio::sync::OwnedMutexGuard;
 use tokio::time::Instant;
 
 /// 一直说太频繁，最多陪它等这么久
-const BUSY_AT_MOST: Duration = Duration::from_secs(40 * 60);
+pub(super) const BUSY_AT_MOST: Duration = Duration::from_secs(40 * 60);
 /// 一件活最多占着门口这么久，别让一个传不动的号挡住大家
-const DOOR_AT_MOST: Duration = Duration::from_secs(90);
+pub(super) const DOOR_AT_MOST: Duration = Duration::from_secs(90);
 /// 连不上时最多来几次
 const OFFLINE_TRIES: usize = 3;
 const OFFLINE_WAIT: Duration = Duration::from_secs(8);
 
 /// 里面记着下一件最早什么时候能交
-type Door = Arc<tokio::sync::Mutex<Option<Instant>>>;
+pub(super) type Door = Arc<tokio::sync::Mutex<Option<Instant>>>;
 
 #[derive(Default)]
 pub(super) struct Doors(Mutex<HashMap<String, Door>>);
@@ -109,7 +109,7 @@ impl<'a> Line<'a> {
   }
 
   /// 排到自己，并且对方说的时间也过了
-  async fn turn(&self, busy_since: &mut Option<Instant>) -> Result<SharedTurn, StillBusy> {
+  pub(super) async fn turn(&self, busy_since: &mut Option<Instant>) -> Result<SharedTurn, StillBusy> {
     self.sign.set(IN_LINE);
     let next = Arc::clone(&self.door).lock_owned().await;
     loop {
@@ -188,32 +188,32 @@ pub(super) fn is_busy(error: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
   use super::*;
 
   /// 学着 Muse 的样子：一段时间里只收两次，再多就说太频繁
-  struct Gateway {
-    proxy: url::Url,
+  pub(crate) struct Gateway {
+    pub(crate) proxy: url::Url,
     window: Duration,
     retry_after: Option<Duration>,
-    seen: Mutex<Gate>,
+    pub(crate) seen: Mutex<Gate>,
   }
 
   #[derive(Default)]
-  struct Gate {
-    knocks: usize,
-    refused: usize,
-    taken: Vec<Instant>,
+  pub(crate) struct Gate {
+    pub(crate) knocks: usize,
+    pub(crate) refused: usize,
+    pub(crate) taken: Vec<Instant>,
   }
 
   impl Gateway {
-    fn new(port: u16, window: Duration, retry_after: Option<Duration>) -> Arc<Self> {
+    pub(crate) fn new(port: u16, window: Duration, retry_after: Option<Duration>) -> Arc<Self> {
       let proxy = url::Url::parse(&format!("http://127.0.0.1:{port}")).unwrap();
       Arc::new(Self { proxy, window, retry_after, seen: Mutex::default() })
     }
 
     /// 跟真的一样：还在冷却就不去连，直接说太频繁
-    async fn send(&self) -> Result<(), String> {
+    pub(crate) async fn send(&self) -> Result<(), String> {
       let proxy = Some(&self.proxy);
       if !muse_pace::cooling(proxy).is_zero() {
         return Err(muse_pace::ERR_BUSY.to_string());
@@ -231,6 +231,7 @@ mod tests {
         return Err(muse_pace::ERR_BUSY.to_string());
       }
       seen.taken.push(now);
+      muse_pace::fine(proxy);
       Ok(())
     }
   }
