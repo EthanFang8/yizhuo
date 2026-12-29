@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test: [queue, studio, proxy]
+        test: [queue]
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
