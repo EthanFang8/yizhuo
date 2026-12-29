@@ -6364,7 +6364,7 @@ function renderLiteModePanel(state: ManagerSnapshot, group: GroupChatRecord): st
   const note =
     mode === "commander"
       ? cli
-        ? `${leadNote} ${t("带队的也会派活给 {0}，用的是你自己的额度", cli)}`
+        ? `${leadNote}\n${t("带队的也会派活给 {0}，用的是你自己的额度", cli)}`
         : leadNote
       : cli
         ? t("{0} 要 @ 才答，用的是你自己的额度", cli)
@@ -6380,7 +6380,7 @@ function renderLiteModePanel(state: ManagerSnapshot, group: GroupChatRecord): st
       </button>`
     ).join("")}</div>
     ${extra}
-    <div class="lite-mode-note">${escapeHtml(note)}</div>
+    <div class="lite-mode-note">${escapeHtml(note).replace("\n", "<br>")}</div>
     ${group.relayRun && group.relayRun.state !== "done" ? "" : `<button class="lite-mode lite-relay-entry" data-lite-do="relay-open" data-lite-id="${escapeHtml(`group:${group.id}`)}" type="button">
       <strong>${tHtml("分段接力")}</strong><span>${tHtml("一批视频或图片一段段做，谁的额度用完，下一个从断的那段接着做")}</span>${ICON_CHEVRON_RIGHT}
     </button>`}
@@ -6410,8 +6410,8 @@ function liteLeadRounds(group: GroupChatRecord): number {
 
 // 带队的停下来等用户拿主意，和后端 leader_question 一致
 function isLeaderQuestion(msg: GroupChatMessage): boolean {
-  const kind = msg.task?.kind;
-  return (kind === "commander_plan" || kind === "commander_summary") && msg.status === "done" &&
+  // 看步骤名，另一台设备同步来的也认得出
+  return /^(指挥拆解|指挥汇总|重新汇总)/.test(msg.stageLabel ?? "") && msg.status === "done" &&
     /^[\s*#>`_【\[「-]*要你定[*_】\]」 ]*[：:]/.test(msg.content);
 }
 

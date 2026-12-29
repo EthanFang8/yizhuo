@@ -1,16 +1,16 @@
 **这一版改了什么**
 
 - 「一人带队」能一直干到做完了。带队的派完活会看每个人交回来的结果，不合格的退回去，写清哪里不行、怎么改，让它在自己上一版上接着改；合格的不再打扰，最后一起汇总。
-- 要你拿主意的时候（选方向、要花钱、要你给资料），它会停下来，那条消息标着「等你拿主意」。你在群里回一句，它就接着原来的事往下做。
-- 中途想改方向，直接在群里说。带队的会按你新说的重新安排，旧的安排不再往下派，不会两边一起耗额度。
+- 要你拿主意的时候（选方向、要花钱、要你给资料），它会停下来，那条消息标着「等你拿主意」。你在群里回一句，它就接着原来的事往下做，在手机上回也行。
+- 中途想改方向，在派活的那台设备上直接在群里说。带队的会按你新说的重新安排，旧的安排不再往下派，不会两边一起耗额度。
 - 最多几轮可以选 3、5、10，刚换成「一人带队」时给 5 轮，轮数越多越耗额度。到了上限一定停，没做完的地方会在最后说清楚。随时能点「停止」。
 - 以前就设成「一人带队」的群，轮数跟原来一样，想多几轮自己选。
 
 **English**
 
 - Lead mode now keeps going until the job is done. The leader checks what each member sends back and returns anything that falls short with a note on what to fix, so they revise their own last version. Good work is left alone and included in the final result.
-- When a call is yours (a direction, spending money, files only you have), it stops and marks that message "Waiting for you". Reply in the group and it picks up the same job.
-- To change direction midway, just say so in the group. The leader replans around what you said, and the old plan hands out no more work, so you don't pay for both.
+- When a call is yours (a direction, spending money, files only you have), it stops and marks that message "Waiting for you". Reply in the group, on your phone too, and it picks up the same job.
+- To change direction midway, just say so in the group, on the device that started the job. The leader replans around what you said, and the old plan hands out no more work, so you don't pay for both.
 - Choose at most 3, 5 or 10 rounds (5 when you first switch to Lead mode); more rounds use more of your plan. It always stops at the limit and says what is still unfinished. You can tap Stop at any time.
 - Groups already set to Lead mode keep the number of rounds they had.
 
