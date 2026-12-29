@@ -2782,6 +2782,20 @@
     let (_, goal) = SessionManager::commander_follow_up(&group, "u2", "竖版").unwrap();
     assert!(goal.contains("中途补充") && !goal.contains("带队的问用户"), "{goal}");
 
+    // 电脑上问的，同步到手机上回答，也接得上原来那件事和已经交的内容
+    group.messages[5].status = GroupReplyStatus::Done;
+    group.messages[6].content = "要你定：横版还是竖版？".to_string();
+    for (at, stage) in [(1, "指挥拆解"), (2, "指挥派单 · R1"), (3, "指挥派单 · R1"), (4, "指挥汇总 · R1"), (5, "指挥派单 · R2"), (6, "指挥汇总 · R2")] {
+      group.messages[at].stage_label = Some(stage.to_string());
+    }
+    let mut phone = group.clone();
+    phone.messages = group.messages.iter()
+      .map(|m| super::chat_wire::WireMessage::of(m).unwrap().into_message())
+      .collect();
+    let (from, goal) = SessionManager::commander_follow_up(&phone, "u2", "竖版").unwrap();
+    assert!(from == "u1" && goal.contains("做一支视频") && goal.contains("横版还是竖版"), "{goal}");
+    assert_eq!(SessionManager::commander_previous_work(&phone, "u1", &key("nova")).as_deref(), Some("标题新版"));
+
     // 群设置存盘再读，轮数还在；没有这一项的老群是 0
     let mut saved = serde_json::to_value(&group).unwrap();
     assert_eq!(serde_json::from_value::<GroupChatRecord>(saved.clone()).unwrap().lead_rounds, 5);

@@ -159,6 +159,9 @@ pub(crate) struct WireTask {
   pub stand: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub step: Option<usize>,
+  /// 一人带队：接着哪条用户消息做的
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub from: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -361,6 +364,7 @@ impl WireMessage {
         sum: t.summary_of.clone(),
         stand: t.stand_in_for.clone(),
         step: t.relay_step,
+        from: t.follows.clone(),
       }),
     })
   }
@@ -371,6 +375,7 @@ impl WireMessage {
       task.summary_of = t.sum;
       task.stand_in_for = t.stand;
       task.relay_step = t.step;
+      task.follows = t.from;
       Box::new(task)
     });
     GroupChatMessage {

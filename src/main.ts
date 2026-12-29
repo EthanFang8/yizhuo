@@ -6410,8 +6410,8 @@ function liteLeadRounds(group: GroupChatRecord): number {
 
 // 带队的停下来等用户拿主意，和后端 leader_question 一致
 function isLeaderQuestion(msg: GroupChatMessage): boolean {
-  const kind = msg.task?.kind;
-  return (kind === "commander_plan" || kind === "commander_summary") && msg.status === "done" &&
+  // 看步骤名，另一台设备同步来的也认得出
+  return /^(指挥拆解|指挥汇总|重新汇总)/.test(msg.stageLabel ?? "") && msg.status === "done" &&
     /^[\s*#>`_【\[「-]*要你定[*_】\]」 ]*[：:]/.test(msg.content);
 }
 

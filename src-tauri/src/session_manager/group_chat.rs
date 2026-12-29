@@ -2608,11 +2608,43 @@ impl SessionManager {
     Ok(results)
   }
 
+  /// 一人带队里这条是哪一步。从另一台设备同步来的只剩步骤名，靠它认
+  fn commander_step(message: &GroupChatMessage) -> Option<GroupTaskKind> {
+    let kind = message.task.as_deref()?.kind;
+    if matches!(kind, GroupTaskKind::CommanderPlan | GroupTaskKind::CommanderWorker | GroupTaskKind::CommanderSummary) {
+      return Some(kind);
+    }
+    let label = message.stage_label.as_deref()?;
+    if label == "指挥拆解" {
+      Some(GroupTaskKind::CommanderPlan)
+    } else if label.starts_with("指挥派单") {
+      Some(GroupTaskKind::CommanderWorker)
+    } else if label.starts_with("指挥汇总") || label.starts_with("重新汇总") {
+      Some(GroupTaskKind::CommanderSummary)
+    } else {
+      None
+    }
+  }
+
+  /// 这趟活原来要做什么。同步来的没存完整要求，就把用户说过的几句拼回来
+  fn commander_goal(group: &GroupChatRecord, task: &GroupReplyTask) -> String {
+    if !task.prompt.trim().is_empty() {
+      return task.prompt.clone();
+    }
+    Self::commander_goal_chain(group, &task.user_msg_id).iter().rev()
+      .filter_map(|id| group.messages.iter().find(|message| &message.id == id))
+      .map(|message| message.content.trim())
+      .collect::<Vec<_>>()
+      .join("\n（后来又说）\n")
+  }
+
   /// 这趟活是接着哪几条用户消息做的，自己在最前
   pub(super) fn commander_goal_chain(group: &GroupChatRecord, user_msg_id: &str) -> Vec<String> {
     let mut chain = vec![user_msg_id.to_string()];
-    while let Some(previous) = group.messages.iter().filter_map(|message| message.task.as_deref())
-      .find(|task| task.kind == GroupTaskKind::CommanderPlan && Some(&task.user_msg_id) == chain.last())
+    while let Some(previous) = group.messages.iter()
+      .filter(|message| Self::commander_step(message) == Some(GroupTaskKind::CommanderPlan))
+      .filter_map(|message| message.task.as_deref())
+      .find(|task| Some(&task.user_msg_id) == chain.last())
       .and_then(|task| task.follows.clone())
       .filter(|previous| !chain.contains(previous))
     {
@@ -2630,7 +2662,8 @@ impl SessionManager {
     let chain = Self::commander_goal_chain(group, user_msg_id);
     let workers = group.messages.iter().filter_map(|message| {
       let task = message.task.as_deref().filter(|task| {
-        task.kind == GroupTaskKind::CommanderWorker && message.status == GroupReplyStatus::Done
+        Self::commander_step(message) == Some(GroupTaskKind::CommanderWorker)
+          && message.status == GroupReplyStatus::Done
           && chain.contains(&task.user_msg_id)
       })?;
       Some((message, task))
@@ -2668,9 +2701,8 @@ impl SessionManager {
     group.messages.iter().rev()
       .filter(|message| {
         message.sender.as_ref() == Some(member) && message.status == GroupReplyStatus::Done
-          && message.task.as_deref().is_some_and(|task| {
-            task.kind == GroupTaskKind::CommanderWorker && chain.contains(&task.user_msg_id)
-          })
+          && Self::commander_step(message) == Some(GroupTaskKind::CommanderWorker)
+          && message.task.as_deref().is_some_and(|task| chain.contains(&task.user_msg_id))
       })
       .find_map(|message| Self::completed_group_reply_text(group, message).filter(|text| !text.trim().is_empty()))
   }
@@ -2683,9 +2715,8 @@ impl SessionManager {
   ) -> Option<(String, String)> {
     let at = group.messages.iter().position(|message| message.id == user_msg_id)?;
     let (message, task) = group.messages[..at].iter().rev().find_map(|message| {
-      let task = message.task.as_deref()
-        .filter(|task| matches!(task.kind, GroupTaskKind::CommanderPlan | GroupTaskKind::CommanderSummary))?;
-      Some((message, task))
+      let step = Self::commander_step(message)?;
+      (step != GroupTaskKind::CommanderWorker).then_some((message, message.task.as_deref()?))
     })?;
     let question = Some(message).filter(|message| message.status == GroupReplyStatus::Done)
       .and_then(|message| crate::group_orchestrator::leader_question(&message.content));
@@ -2694,27 +2725,24 @@ impl SessionManager {
         other.status,
         GroupReplyStatus::Queued | GroupReplyStatus::Sending | GroupReplyStatus::Streaming
           | GroupReplyStatus::WaitingApproval
-      ) && other.task.as_deref().is_some_and(|other_task| {
-        other_task.user_msg_id == task.user_msg_id && matches!(
-          other_task.kind,
-          GroupTaskKind::CommanderPlan | GroupTaskKind::CommanderWorker | GroupTaskKind::CommanderSummary
-        )
-      })
+      ) && Self::commander_step(other).is_some()
+        && other.task.as_deref().is_some_and(|other_task| other_task.user_msg_id == task.user_msg_id)
     });
     if question.is_none() && !still_running() {
       return None;
     }
     Some((
       task.user_msg_id.clone(),
-      crate::group_orchestrator::follow_up_goal(&task.prompt, question, said),
+      crate::group_orchestrator::follow_up_goal(&Self::commander_goal(group, task), question, said),
     ))
   }
 
   /// 用户中途补了一句，新的一趟已经接手，旧的这趟不再往下派
   pub(super) fn commander_taken_over(group: &GroupChatRecord, user_msg_id: &str) -> bool {
-    group.messages.iter().filter_map(|message| message.task.as_deref()).any(|task| {
-      task.kind == GroupTaskKind::CommanderPlan && task.follows.as_deref() == Some(user_msg_id)
-    })
+    group.messages.iter()
+      .filter(|message| Self::commander_step(message) == Some(GroupTaskKind::CommanderPlan))
+      .filter_map(|message| message.task.as_deref())
+      .any(|task| task.follows.as_deref() == Some(user_msg_id))
   }
 
   pub(super) async fn continue_group_commander(
