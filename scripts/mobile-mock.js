@@ -141,7 +141,7 @@ const inv=async(c,a={})=>{window.__calls.push(c);
   return out.filter(h=>h.owner.startsWith(a.within??"")).reverse()}
  if(c==="delete_direct_chat_topic"){const d=S.cueDirectChats.find(x=>x.accountUuid===a.uuid);d.archivedTopics=d.archivedTopics.filter(o=>o.id!==a.topicId)}
  const G=S.groupChats.find(x=>x.id===a.groupId);
- if(c==="update_group_workflow")Object.assign(G,{workflowMode:a.workflowMode,maxRelayHops:a.maxRelayHops,commander:a.commander});
+ if(c==="update_group_workflow")Object.assign(G,{workflowMode:a.workflowMode,maxRelayHops:a.maxRelayHops,commander:a.commander,leadRounds:a.leadRounds||G.leadRounds});
  if(c==="update_group_knowledge")Object.assign(G,{sharedContext:a.sharedContext.trim(),memberRoles:a.memberRoles});
  if(c==="start_group_relay"){window.__relay=a;G.relayRun={id:"r2",userMsgId:"v0",brief:a.brief,output:a.output,members:a.members,current:0,createdAtMs:Date.now(),state:"running",steps:a.steps.map((text,i)=>({text,byName:i?"":"工作号",state:i?"todo":"making"}))};G.messages.push(M("v0","user",null,"",a.content,{targets:a.members}))}
  if(c==="control_group_relay"){window.__control=a;const r=G.relayRun;if(a.action==="close")G.relayRun=null;else if(a.action==="pause")r.state="stopping";else if(a.action==="skip")r.steps[a.step].state="skipped";else if(a.action==="redo"){r.steps[a.step].state="todo";r.state="running"}else{r.state="running";delete r.pause}}

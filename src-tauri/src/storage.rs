@@ -1576,6 +1576,9 @@ pub struct GroupReplyTask {
   /// 一桌：分段接力里的第几段，从 0 数
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub relay_step: Option<usize>,
+  /// 一桌：带队的问了用户，或者用户中途补了一句，这一趟接着哪条用户消息做
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub follows: Option<String>,
 }
 
 impl GroupReplyTask {
@@ -1602,6 +1605,7 @@ impl GroupReplyTask {
       stand_in_for: None,
       handover: None,
       relay_step: None,
+      follows: None,
     }
   }
 }
@@ -1666,6 +1670,9 @@ pub struct GroupChatRecord {
   pub workflow_mode: GroupWorkflowMode,
   #[serde(default = "default_relay_hops")]
   pub max_relay_hops: u8,
+  /// 一桌：「一人带队」最多派几轮。0 是没选过，照以前的来
+  #[serde(default)]
+  pub lead_rounds: u8,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub commander: Option<AccountKey>,
   #[serde(default)]
@@ -3630,6 +3637,10 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
         member_roles,
         workflow_mode,
         max_relay_hops,
+        lead_rounds: item_obj
+          .get("leadRounds")
+          .and_then(|v| v.as_u64())
+          .map_or(0, |n| n.min(u64::from(crate::group_orchestrator::COMMANDER_MAX_ROUNDS)) as u8),
         commander,
         thread_bindings,
         cross_member_context,

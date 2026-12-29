@@ -760,6 +760,7 @@ export interface GroupChatMessage {
     dotReceipt?: object;
     awaitDispatch?: boolean;
     hasDispatch?: boolean;
+    follows?: string;
     summaryOf?: string;
     /** 断线了在等网络恢复，或者对方说太频繁在等过一会儿 */
     waitingLinkMs?: number;
@@ -811,6 +812,8 @@ export interface GroupChatRecord {
   memberRoles: GroupMemberRole[];
   workflowMode?: GroupWorkflowMode;
   maxRelayHops?: number;
+  // 「一人带队」最多几轮，0 或没有是没选过
+  leadRounds?: number;
   commander?: AccountKey | null;
   threadBindings?: GroupThreadBinding[];
   crossMemberContext?: boolean;

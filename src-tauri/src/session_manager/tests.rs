@@ -351,6 +351,7 @@
       }],
       workflow_mode: GroupWorkflowMode::Parallel,
       max_relay_hops: 2,
+      lead_rounds: 0,
       commander: None,
       thread_bindings: Vec::new(),
       cross_member_context: true,
@@ -709,6 +710,7 @@
         member_roles: vec![],
         workflow_mode: GroupWorkflowMode::A2aRelay,
         max_relay_hops: 2,
+        lead_rounds: 0,
         commander: None,
         thread_bindings: vec![GroupThreadBinding {
           member: k3.clone(),
@@ -734,7 +736,7 @@
     assert!(full.contains("ClaudeCLI"));
 
     let wf_snap = mgr
-      .update_group_workflow("g-hybrid-1".to_string(), GroupWorkflowMode::Review, 3, None, None, None, None)
+      .update_group_workflow("g-hybrid-1".to_string(), GroupWorkflowMode::Review, 3, None, None, None, None, None)
       .await
       .unwrap();
     assert_eq!(wf_snap.group_chats[0].workflow_mode, GroupWorkflowMode::Review);
@@ -877,6 +879,7 @@
       member_roles: Vec::new(),
       workflow_mode: GroupWorkflowMode::Parallel,
       max_relay_hops: 2,
+      lead_rounds: 0,
       commander: None,
       thread_bindings: Vec::new(),
       cross_member_context: true,
@@ -1010,6 +1013,7 @@
       member_roles: Vec::new(),
       workflow_mode: GroupWorkflowMode::Parallel,
       max_relay_hops: 2,
+      lead_rounds: 0,
       commander: None,
       thread_bindings: Vec::new(),
       cross_member_context: true,
@@ -1145,6 +1149,7 @@
         member_roles: vec![],
         workflow_mode: GroupWorkflowMode::Parallel,
         max_relay_hops: 2,
+        lead_rounds: 0,
         commander: None,
         thread_bindings: vec![],
         cross_member_context: true,
@@ -1639,6 +1644,7 @@
       member_roles: Vec::new(),
       workflow_mode: GroupWorkflowMode::Commander,
       max_relay_hops: 2,
+      lead_rounds: 0,
       commander: Some(k_arch.clone()),
       thread_bindings: Vec::new(),
       cross_member_context: true,
@@ -1748,6 +1754,7 @@
       member_roles: Vec::new(),
       workflow_mode: GroupWorkflowMode::Parallel,
       max_relay_hops: 2,
+      lead_rounds: 0,
       commander: None,
       thread_bindings: Vec::new(),
       cross_member_context: true,
@@ -2094,6 +2101,7 @@
       member_roles: Vec::new(),
       workflow_mode: GroupWorkflowMode::Parallel,
       max_relay_hops: 2,
+      lead_rounds: 0,
       commander: None,
       thread_bindings: Vec::new(),
       cross_member_context: true,
@@ -2269,7 +2277,7 @@
     assert_eq!(p_seen, "继续");
 
     mgr
-      .update_group_workflow(group_id.clone(), GroupWorkflowMode::Parallel, 2, None, Some(false), None, None)
+      .update_group_workflow(group_id.clone(), GroupWorkflowMode::Parallel, 2, None, Some(false), None, None, None)
       .await
       .unwrap();
     {
@@ -2300,7 +2308,7 @@
     assert!(!p_quote.contains("alice"));
 
     mgr
-      .update_group_workflow(group_id.clone(), GroupWorkflowMode::Parallel, 2, None, Some(true), None, None)
+      .update_group_workflow(group_id.clone(), GroupWorkflowMode::Parallel, 2, None, Some(true), None, None, None)
       .await
       .unwrap();
     {
@@ -2646,6 +2654,7 @@
       member_roles: Vec::new(),
       workflow_mode: GroupWorkflowMode::A2aRelay,
       max_relay_hops: 2,
+      lead_rounds: 0,
       commander: None,
       thread_bindings: Vec::new(),
       cross_member_context: true,
@@ -2685,6 +2694,108 @@
 
     drop(locked);
     let _ = std::fs::remove_dir_all(&temp_dir);
+  }
+
+  #[test]
+  fn leader_keeps_goal_and_earlier_work_across_rounds() {
+    use crate::storage::{GroupReplyTask, GroupTaskKind};
+    let key = |id: &str| AccountKey { provider_id: ProviderId::muse(), uuid: id.to_string() };
+    let msg = |id: &str, by: Option<&str>, text: &str, round: u8, task: Option<(&str, &str, GroupTaskKind)>| GroupChatMessage {
+      id: id.to_string(),
+      role: if by.is_some() { "assistant" } else { "user" }.to_string(),
+      sender: by.map(key),
+      sender_name: by.unwrap_or("我").to_string(),
+      content: text.to_string(),
+      created_at_ms: 1,
+      status: GroupReplyStatus::Done,
+      targets: Vec::new(),
+      error: None,
+      stage_label: None,
+      hop_depth: round,
+      auto_routed_channel: None,
+      media: Vec::new(),
+      pending_approval: None,
+      remote_id: None,
+      note_actions: Vec::new(),
+      reply_to_id: None,
+      task: task.map(|(user, goal, kind)| Box::new(GroupReplyTask::new(user, goal, kind))),
+    };
+    let (plan, work, sum) = (GroupTaskKind::CommanderPlan, GroupTaskKind::CommanderWorker, GroupTaskKind::CommanderSummary);
+    let mut group = GroupChatRecord {
+      id: "g".to_string(),
+      name: "群".to_string(),
+      members: vec![key("lead"), key("nova"), key("mica")],
+      created_at_ms: 1,
+      messages: vec![
+        msg("u1", None, "做一支视频", 0, None),
+        msg("p1", Some("lead"), "派活", 0, Some(("u1", "做一支视频", plan))),
+        msg("a1", Some("nova"), "标题初稿", 1, Some(("u1", "做一支视频", work))),
+        msg("b1", Some("mica"), "合格的脚本", 1, Some(("u1", "做一支视频", work))),
+        msg("s1", Some("lead"), "@nova: 标题太长", 1, Some(("u1", "做一支视频", sum))),
+        msg("a2", Some("nova"), "标题新版", 2, Some(("u1", "做一支视频", work))),
+      ],
+      shared_context: String::new(),
+      shared_skills: Vec::new(),
+      member_roles: Vec::new(),
+      workflow_mode: GroupWorkflowMode::Commander,
+      max_relay_hops: 2,
+      lead_rounds: 5,
+      commander: Some(key("lead")),
+      thread_bindings: Vec::new(),
+      cross_member_context: true,
+      allow_relay_return: true,
+      max_revisits_per_member: 3,
+      task_cards: Vec::new(),
+      relay_templates: Vec::new(),
+      automation: Default::default(),
+      relay_run: None,
+    };
+    // 第 2 轮只有 nova 重做，带队的照样看得到 mica 合格的那份，而且排在旧稿前面
+    let earlier: Vec<String> = SessionManager::commander_earlier_results(&group, "u1", 2).into_iter().map(|r| r.2).collect();
+    assert_eq!(earlier, ["合格的脚本", "标题初稿"]);
+    assert_eq!(SessionManager::commander_previous_work(&group, "u1", &key("nova")).as_deref(), Some("标题新版"));
+
+    // 做完了再说别的，是新的一件事
+    group.messages.push(msg("s2", Some("lead"), "成品在这", 2, Some(("u1", "做一支视频", sum))));
+    group.messages.push(msg("u2", None, "竖版", 0, None));
+    assert!(SessionManager::commander_follow_up(&group, "u2", "竖版").is_none());
+
+    // 带队的在问，用户的回答就接着原来那件事
+    group.messages[6].content = "要你定：横版还是竖版？".to_string();
+    let (from, goal) = SessionManager::commander_follow_up(&group, "u2", "竖版").unwrap();
+    assert_eq!(from, "u1");
+    assert!(goal.contains("做一支视频") && goal.contains("横版还是竖版") && goal.contains("竖版"));
+    assert!(!SessionManager::commander_taken_over(&group, "u1"));
+    let mut next = msg("p2", Some("lead"), "", 0, Some(("u2", &goal, plan)));
+    next.task.as_mut().unwrap().follows = Some(from);
+    group.messages.push(next);
+    assert!(SessionManager::commander_taken_over(&group, "u1"));
+    assert_eq!(SessionManager::commander_goal_chain(&group, "u2"), ["u2", "u1"]);
+    // 接着做的时候，前面交过的都还在
+    let earlier: Vec<String> = SessionManager::commander_earlier_results(&group, "u2", 0).into_iter().map(|r| r.2).collect();
+    assert_eq!(earlier, ["标题新版", "合格的脚本", "标题初稿"]);
+
+    // 活还没干完就补一句，也接着原来那件事
+    group.messages.truncate(8);
+    group.messages[6].content = "成品在这".to_string();
+    group.messages[5].status = GroupReplyStatus::Streaming;
+    let (_, goal) = SessionManager::commander_follow_up(&group, "u2", "竖版").unwrap();
+    assert!(goal.contains("中途补充") && !goal.contains("带队的问用户"), "{goal}");
+
+    // 群设置存盘再读，轮数还在；没有这一项的老群是 0
+    let mut saved = serde_json::to_value(&group).unwrap();
+    assert_eq!(serde_json::from_value::<GroupChatRecord>(saved.clone()).unwrap().lead_rounds, 5);
+    saved.as_object_mut().unwrap().remove("leadRounds");
+    assert_eq!(serde_json::from_value::<GroupChatRecord>(saved).unwrap().lead_rounds, 0);
+
+    // 另一台还是旧版，发来的群设置里没有轮数，自己这台选的不能丢
+    let mine = super::chat_wire::WireGroup::of(&group);
+    let mut theirs = serde_json::to_value(&mine).unwrap();
+    theirs.as_object_mut().unwrap().remove("lead_n");
+    theirs["name"] = "改了名".into();
+    let theirs: super::chat_wire::WireGroup = serde_json::from_value(theirs).unwrap();
+    super::chat_wire::WireGroup::merge(&mine, &mine, theirs).write_to(&mut group);
+    assert_eq!((group.name.as_str(), group.lead_rounds), ("改了名", 5));
   }
 
   #[cfg(desktop)]
@@ -2736,6 +2847,7 @@
       member_roles: Vec::new(),
       workflow_mode: GroupWorkflowMode::A2aRelay,
       max_relay_hops: 2,
+      lead_rounds: 0,
       commander: None,
       thread_bindings: Vec::new(),
       cross_member_context: true,

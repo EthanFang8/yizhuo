@@ -529,6 +529,7 @@ impl SessionManager {
         // 新建的群默认一起答；以前建的群照旧，免得更新完突然每个号都耗额度
         workflow_mode: GroupWorkflowMode::Parallel,
         max_relay_hops: 2,
+        lead_rounds: 0,
         commander: None,
         thread_bindings: Vec::new(),
         cross_member_context: true,
@@ -1340,6 +1341,7 @@ impl SessionManager {
     cross_member_context: Option<bool>,
     allow_relay_return: Option<bool>,
     max_revisits_per_member: Option<u8>,
+    lead_rounds: Option<u8>,
   ) -> Result<ManagerSnapshot, String> {
     let clamped_hops = max_relay_hops.clamp(1, MAX_GROUP_RELAY_HOPS);
     let mut locked = self.inner.lock().await;
@@ -1351,6 +1353,7 @@ impl SessionManager {
       .ok_or_else(|| "未找到对应的群聊".to_string())?;
     let prev_mode = locked.store.group_chats[idx].workflow_mode;
     let prev_hops = locked.store.group_chats[idx].max_relay_hops;
+    let prev_lead_rounds = locked.store.group_chats[idx].lead_rounds;
     let prev_commander = locked.store.group_chats[idx].commander.clone();
     let prev_cross = locked.store.group_chats[idx].cross_member_context;
     let prev_allow_return = locked.store.group_chats[idx].allow_relay_return;
@@ -1372,6 +1375,9 @@ impl SessionManager {
 
     locked.store.group_chats[idx].workflow_mode = workflow_mode;
     locked.store.group_chats[idx].max_relay_hops = clamped_hops;
+    if let Some(rounds) = lead_rounds {
+      locked.store.group_chats[idx].lead_rounds = rounds.clamp(1, crate::group_orchestrator::COMMANDER_MAX_ROUNDS);
+    }
     locked.store.group_chats[idx].commander = next_commander;
     if let Some(cross) = cross_member_context {
       locked.store.group_chats[idx].cross_member_context = cross;
@@ -1386,6 +1392,7 @@ impl SessionManager {
     if let Err(err) = locked.persist_metadata() {
       locked.store.group_chats[idx].workflow_mode = prev_mode;
       locked.store.group_chats[idx].max_relay_hops = prev_hops;
+      locked.store.group_chats[idx].lead_rounds = prev_lead_rounds;
       locked.store.group_chats[idx].commander = prev_commander;
       locked.store.group_chats[idx].cross_member_context = prev_cross;
       locked.store.group_chats[idx].allow_relay_return = prev_allow_return;
@@ -2601,6 +2608,115 @@ impl SessionManager {
     Ok(results)
   }
 
+  /// 这趟活是接着哪几条用户消息做的，自己在最前
+  pub(super) fn commander_goal_chain(group: &GroupChatRecord, user_msg_id: &str) -> Vec<String> {
+    let mut chain = vec![user_msg_id.to_string()];
+    while let Some(previous) = group.messages.iter().filter_map(|message| message.task.as_deref())
+      .find(|task| task.kind == GroupTaskKind::CommanderPlan && Some(&task.user_msg_id) == chain.last())
+      .and_then(|task| task.follows.clone())
+      .filter(|previous| !chain.contains(previous))
+    {
+      chain.push(previous);
+    }
+    chain
+  }
+
+  /// 这一轮以前交回来、没出错的内容，新的在前。这一轮没交新版的人排前面，免得合格的被挤掉
+  pub(super) fn commander_earlier_results(
+    group: &GroupChatRecord,
+    user_msg_id: &str,
+    round: u8,
+  ) -> Vec<(String, String, String)> {
+    let chain = Self::commander_goal_chain(group, user_msg_id);
+    let workers = group.messages.iter().filter_map(|message| {
+      let task = message.task.as_deref().filter(|task| {
+        task.kind == GroupTaskKind::CommanderWorker && message.status == GroupReplyStatus::Done
+          && chain.contains(&task.user_msg_id)
+      })?;
+      Some((message, task))
+    });
+    let mut covered: HashSet<&AccountKey> = workers.clone()
+      .filter(|(message, task)| task.user_msg_id == user_msg_id && message.hop_depth == round)
+      .filter_map(|(message, _)| message.sender.as_ref())
+      .collect();
+    let (mut latest, mut older) = (Vec::new(), Vec::new());
+    let before: Vec<_> = workers
+      .filter(|(message, task)| task.user_msg_id != user_msg_id || message.hop_depth < round)
+      .collect();
+    for (message, task) in before.into_iter().rev() {
+      let Some(text) = Self::completed_group_reply_text(group, message).filter(|text| !text.trim().is_empty()) else {
+        continue;
+      };
+      let (slot, label) = task.worker_label.clone().unwrap_or_else(|| (String::new(), message.sender_name.clone()));
+      if message.sender.as_ref().is_some_and(|sender| covered.insert(sender)) {
+        latest.push((slot, label, text));
+      } else {
+        older.push((slot, label, text));
+      }
+    }
+    latest.append(&mut older);
+    latest
+  }
+
+  /// 这个人在这趟活里上一次交的内容，退回重做时要在它上面改
+  pub(super) fn commander_previous_work(
+    group: &GroupChatRecord,
+    user_msg_id: &str,
+    member: &AccountKey,
+  ) -> Option<String> {
+    let chain = Self::commander_goal_chain(group, user_msg_id);
+    group.messages.iter().rev()
+      .filter(|message| {
+        message.sender.as_ref() == Some(member) && message.status == GroupReplyStatus::Done
+          && message.task.as_deref().is_some_and(|task| {
+            task.kind == GroupTaskKind::CommanderWorker && chain.contains(&task.user_msg_id)
+          })
+      })
+      .find_map(|message| Self::completed_group_reply_text(group, message).filter(|text| !text.trim().is_empty()))
+  }
+
+  /// 用户这条消息是在回答带队的，或者是活干到一半补的一句：(接着哪条用户消息, 合起来的要求)
+  pub(super) fn commander_follow_up(
+    group: &GroupChatRecord,
+    user_msg_id: &str,
+    said: &str,
+  ) -> Option<(String, String)> {
+    let at = group.messages.iter().position(|message| message.id == user_msg_id)?;
+    let (message, task) = group.messages[..at].iter().rev().find_map(|message| {
+      let task = message.task.as_deref()
+        .filter(|task| matches!(task.kind, GroupTaskKind::CommanderPlan | GroupTaskKind::CommanderSummary))?;
+      Some((message, task))
+    })?;
+    let question = Some(message).filter(|message| message.status == GroupReplyStatus::Done)
+      .and_then(|message| crate::group_orchestrator::leader_question(&message.content));
+    let still_running = || group.messages[..at].iter().any(|other| {
+      matches!(
+        other.status,
+        GroupReplyStatus::Queued | GroupReplyStatus::Sending | GroupReplyStatus::Streaming
+          | GroupReplyStatus::WaitingApproval
+      ) && other.task.as_deref().is_some_and(|other_task| {
+        other_task.user_msg_id == task.user_msg_id && matches!(
+          other_task.kind,
+          GroupTaskKind::CommanderPlan | GroupTaskKind::CommanderWorker | GroupTaskKind::CommanderSummary
+        )
+      })
+    });
+    if question.is_none() && !still_running() {
+      return None;
+    }
+    Some((
+      task.user_msg_id.clone(),
+      crate::group_orchestrator::follow_up_goal(&task.prompt, question, said),
+    ))
+  }
+
+  /// 用户中途补了一句，新的一趟已经接手，旧的这趟不再往下派
+  pub(super) fn commander_taken_over(group: &GroupChatRecord, user_msg_id: &str) -> bool {
+    group.messages.iter().filter_map(|message| message.task.as_deref()).any(|task| {
+      task.kind == GroupTaskKind::CommanderPlan && task.follows.as_deref() == Some(user_msg_id)
+    })
+  }
+
   pub(super) async fn continue_group_commander(
     self: &Arc<Self>,
     app: &AppHandle,
@@ -2995,8 +3111,9 @@ impl SessionManager {
             return Err("该轮已在重新汇总".to_string());
           }
           let results = Self::commander_worker_results(group, &task.user_msg_id, hop_depth)?;
+          let earlier = Self::commander_earlier_results(group, &task.user_msg_id, hop_depth);
           task.instruction = Some(crate::group_orchestrator::build_commander_synthesis_instruction(
-            hop_depth, hop_depth, &task.prompt, &results, member_key.provider_id.is_hark(),
+            hop_depth, hop_depth, &task.prompt, &results, &earlier, member_key.provider_id.is_hark(),
           ));
           task.await_dispatch = false;
           task.commander_round_limit = Some(hop_depth);
@@ -3503,7 +3620,7 @@ impl SessionManager {
       let message = &group.messages[message_index];
       let has_dispatch = status == GroupReplyStatus::Done && message.task.as_ref().is_some_and(|task| {
         matches!(task.kind, GroupTaskKind::CommanderPlan | GroupTaskKind::CommanderSummary)
-          && message.hop_depth < task.commander_round_limit.unwrap_or(group.max_relay_hops.clamp(1, MAX_GROUP_RELAY_HOPS))
+          && message.hop_depth < task.commander_round_limit.unwrap_or_else(|| crate::group_orchestrator::commander_round_limit(group.lead_rounds, group.max_relay_hops))
           && message.sender.as_ref().is_some_and(|commander| {
             let workers = Self::commander_workers(&locked, group_index, commander);
             matches!(crate::group_orchestrator::parse_commander_plan(

@@ -3651,27 +3651,46 @@ impl SessionManager {
     };
     let Ok(_run_guard) = run_lock.try_lock() else { return };
     let stop_ver = self.group_stop_version(&group_id);
-    let (max_rounds, commander_alias, workers, saved_instruction) = {
+    let (max_rounds, commander_alias, workers, saved_instruction, raw_user_content, earlier) = {
       let mut locked = self.inner.lock().await;
       let Some(group_index) = locked.store.group_chats.iter().position(|group| group.id == group_id)
       else {
         return;
       };
-      let max_rounds = locked.store.group_chats[group_index].max_relay_hops.clamp(1, 3);
+      let max_rounds = crate::group_orchestrator::commander_round_limit(
+        locked.store.group_chats[group_index].lead_rounds,
+        locked.store.group_chats[group_index].max_relay_hops,
+      );
       let commander_alias = Self::resolve_member_alias_locked(&locked, &commander_key)
         .unwrap_or_else(|| "指挥官".to_string());
       let workers = Self::commander_workers(&locked, group_index, &commander_key);
+      let fresh = locked.store.group_chats[group_index].messages.iter()
+        .find(|message| message.id == initial_cmd_msg_id)
+        .and_then(|message| message.task.as_deref())
+        .is_some_and(|task| {
+          task.kind == GroupTaskKind::CommanderPlan && task.instruction.is_none() && task.follows.is_none()
+        });
+      let follow_up = fresh
+        .then(|| Self::commander_follow_up(&locked.store.group_chats[group_index], &user_msg_id, &raw_user_content))
+        .flatten();
       let Some(task) = locked.store.group_chats[group_index].messages.iter_mut()
         .find(|message| message.id == initial_cmd_msg_id)
         .and_then(|message| message.task.as_mut())
       else {
         return;
       };
+      if let Some((follows, goal)) = follow_up {
+        task.follows = Some(follows);
+        task.prompt = goal;
+      }
+      let raw_user_content = if task.follows.is_some() { task.prompt.clone() } else { raw_user_content };
       let max_rounds = *task.commander_round_limit.get_or_insert(max_rounds);
       if task.kind == GroupTaskKind::CommanderPlan && task.instruction.is_none() {
         task.await_dispatch = commander_key.provider_id.is_dot() && !workers.is_empty();
       }
-      (max_rounds, commander_alias, workers, task.instruction.clone())
+      let instruction = task.instruction.clone();
+      let earlier = Self::commander_earlier_results(&locked.store.group_chats[group_index], &user_msg_id, 0);
+      (max_rounds, commander_alias, workers, instruction, raw_user_content, earlier)
     };
 
     let init_stage = saved_instruction.unwrap_or_else(|| crate::group_orchestrator::build_commander_system_instruction(
@@ -3679,6 +3698,7 @@ impl SessionManager {
       max_rounds,
       &raw_user_content,
       &workers,
+      &earlier,
       commander_key.provider_id.is_hark(),
     ));
     let (actual_cmd_key, first_reply, start_round) = if let Some((reply, completed_round)) = recovered_reply {
@@ -3736,7 +3756,9 @@ impl SessionManager {
           return;
         };
         let messages = &locked.store.group_chats[g_idx].messages;
-        if !messages.iter().any(|message| message.id == initial_cmd_msg_id) {
+        if !messages.iter().any(|message| message.id == initial_cmd_msg_id)
+          || Self::commander_taken_over(&locked.store.group_chats[g_idx], &user_msg_id)
+        {
           return;
         }
         let same_round = |message: &GroupChatMessage, kind| {
@@ -3766,10 +3788,14 @@ impl SessionManager {
         let mut created = Vec::with_capacity(tasks.len());
         for (offset, task) in tasks.into_iter().enumerate() {
           let w_msg_id = Uuid::new_v4().hyphenated().to_string();
+          let previous = Self::commander_previous_work(
+            &locked.store.group_chats[g_idx], &user_msg_id, &task.target_member,
+          );
           let inst = crate::group_orchestrator::build_worker_task_instruction(
             &commander_alias,
             &raw_user_content,
             &task.instruction,
+            previous.as_deref(),
             task.target_member.provider_id.is_hark(),
           );
           let mut reply_task = GroupReplyTask::new(&user_msg_id, &raw_user_content, GroupTaskKind::CommanderWorker);
@@ -3832,7 +3858,7 @@ impl SessionManager {
         futures_util::future::join_all(worker_futs).await;
       }
 
-      let (synth_msg_id, synth_inst) = {
+      let (synth_msg_id, synth_inst, last_round) = {
         let mut locked = self.inner.lock().await;
         if self.group_stop_version(&group_id) != stop_ver {
           return;
@@ -3850,8 +3876,17 @@ impl SessionManager {
         else {
           return;
         };
+        if Self::commander_taken_over(group, &user_msg_id) {
+          return;
+        }
+        // 连着两轮谁都没答成（额度都用完、都掉登录），再派也是白派，让带队的收尾
+        let nobody = |outcomes: &[(String, String, Result<String, String>)]| outcomes.iter().all(|(_, _, r)| r.is_err());
+        let stuck = round > 1 && nobody(&worker_outcomes)
+          && Self::commander_worker_results(group, &user_msg_id, round - 1).is_ok_and(|before| nobody(&before));
+        let max_rounds = if stuck { round } else { max_rounds };
+        let earlier = Self::commander_earlier_results(group, &user_msg_id, round);
         let synth_inst = crate::group_orchestrator::build_commander_synthesis_instruction(
-          round, max_rounds, &raw_user_content, &worker_outcomes, actual_cmd_key.provider_id.is_hark(),
+          round, max_rounds, &raw_user_content, &worker_outcomes, &earlier, actual_cmd_key.provider_id.is_hark(),
         );
         let sid = Uuid::new_v4().hyphenated().to_string();
         let stage_label = format!("指挥汇总 · R{round}");
@@ -3884,7 +3919,7 @@ impl SessionManager {
           return;
         }
         self.emit_snapshot(&app, &Self::snapshot_from_locked(&locked));
-        (sid, synth_inst)
+        (sid, synth_inst, round >= max_rounds)
       };
 
       let Some((_, synth_reply)) = self
@@ -3924,7 +3959,7 @@ impl SessionManager {
         }
       }
 
-      if round >= max_rounds {
+      if last_round {
         break;
       }
       pending_plan =

@@ -667,7 +667,7 @@ impl SessionManager {
       (grp.name.clone(), grp.max_relay_hops)
     };
     let snap = self
-      .update_group_workflow(group_id.to_string(), mode, hops, None, None, None, None)
+      .update_group_workflow(group_id.to_string(), mode, hops, None, None, None, None, None)
       .await?;
     self.emit_snapshot(app, &snap);
     let label = match mode {
@@ -733,6 +733,7 @@ impl SessionManager {
         GroupWorkflowMode::Commander,
         hops,
         Some(picked.1),
+        None,
         None,
         None,
         None,

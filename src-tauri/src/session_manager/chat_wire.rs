@@ -67,6 +67,10 @@ pub(crate) struct WireAccount {
   pub same: Vec<String>,
 }
 
+fn is_zero(n: &u8) -> bool {
+  *n == 0
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct WireGroup {
   pub g: String,
@@ -78,6 +82,9 @@ pub(crate) struct WireGroup {
   pub roles: Vec<WireRole>,
   pub mode: GroupWorkflowMode,
   pub hops: u8,
+  /// 「一人带队」最多几轮。旧版不带这一项，收到 0 就留着自己的
+  #[serde(default, skip_serializing_if = "is_zero")]
+  pub lead_n: u8,
   pub lead: Option<AccountKey>,
   pub cross: bool,
   pub back: bool,
@@ -448,6 +455,7 @@ impl WireGroup {
         .collect(),
       mode: group.workflow_mode,
       hops: group.max_relay_hops,
+      lead_n: group.lead_rounds,
       lead: group.commander.clone(),
       cross: group.cross_member_context,
       back: group.allow_relay_return,
@@ -478,6 +486,9 @@ impl WireGroup {
       .collect();
     group.workflow_mode = self.mode;
     group.max_relay_hops = self.hops.clamp(1, MAX_GROUP_RELAY_HOPS);
+    if self.lead_n > 0 {
+      group.lead_rounds = self.lead_n.min(crate::group_orchestrator::COMMANDER_MAX_ROUNDS);
+    }
     group.commander = self.lead;
     group.cross_member_context = self.cross;
     group.allow_relay_return = self.back;
@@ -509,6 +520,7 @@ impl WireGroup {
       member_roles: Vec::new(),
       workflow_mode: GroupWorkflowMode::Parallel,
       max_relay_hops: 2,
+      lead_rounds: 0,
       commander: None,
       thread_bindings: Vec::new(),
       cross_member_context: true,
@@ -546,6 +558,7 @@ impl WireGroup {
       roles: pick(&base.roles, &mine.roles, theirs.roles),
       mode: pick(&base.mode, &mine.mode, theirs.mode),
       hops: pick(&base.hops, &mine.hops, theirs.hops),
+      lead_n: if theirs.lead_n == 0 { mine.lead_n } else { pick(&base.lead_n, &mine.lead_n, theirs.lead_n) },
       lead: pick(&base.lead, &mine.lead, theirs.lead),
       cross: pick(&base.cross, &mine.cross, theirs.cross),
       back: pick(&base.back, &mine.back, theirs.back),

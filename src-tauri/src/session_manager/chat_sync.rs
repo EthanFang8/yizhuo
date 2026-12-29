@@ -2112,6 +2112,7 @@ mod tests {
       roles: Vec::new(),
       mode: GroupWorkflowMode::Parallel,
       hops: 2,
+      lead_n: 0,
       lead: None,
       cross: true,
       back: true,
