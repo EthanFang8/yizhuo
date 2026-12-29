@@ -112,6 +112,9 @@ try {
   await sleep(RETRY * 1300);
   check(knocks.length === stopped, `停了就不再问（${knocks.length - stopped}）`);
   await ui.shot("queue-2-stopped");
+  // 后面几项要干净的样子
+  await ui.invoke("delete_group_chat", { groupId });
+  for (const m of members) await ui.invoke("remove_account", m);
 } catch (err) {
   failed = err;
   console.log(`::error title=queue test::${err.message}`);
