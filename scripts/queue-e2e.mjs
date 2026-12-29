@@ -9,6 +9,7 @@ import { createServer as createTls } from "node:https";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import { check, closePolicy, has, open, stopApp, type, until } from "./app-e2e.mjs";
 
@@ -38,6 +39,8 @@ const muse = createTls({ pfx: readFileSync(pfx), passphrase: "test" }, (req, res
   const who = req.headers.cookie?.match(/yizhuo_e2e=(\w+)/)?.[1];
   if (req.url === "/api/hatch/lease-vm") knocks.push({ who, at: Date.now() });
   else others[req.url] = (others[req.url] ?? 0) + 1;
+  if (req.url === "/api/auth/check") return res.writeHead(200, { "content-type": "application/json" }).end('{"ok":true}');
+  if (req.method === "GET") return res.writeHead(200, { "content-type": "text/html" }).end("<!doctype html><title>muse</title>");
   res.writeHead(429, { "retry-after": String(RETRY), "content-type": "application/json" });
   res.end("{}");
 }).listen(MUSE, "127.0.0.1");
@@ -59,6 +62,16 @@ try {
   for (const [i, alias] of NAMES.entries()) {
     await ui.invoke("add_account", { providerId: "muse", alias, proxyUrl: `http://127.0.0.1:${PROXY}`, rawCookies: `yizhuo_e2e=m${i}` });
   }
+  // 假登录没有真网页可认，直接把这几个号记成登录好的
+  ui.close();
+  await stopApp();
+  const db = new DatabaseSync(join(process.env.APPDATA, "com.ethanfang.yizhuo", "accounts.db"));
+  for (const { rowkey, payload } of db.prepare("SELECT id AS rowkey, payload FROM accounts").all()) {
+    const acc = JSON.parse(payload);
+    if (NAMES.includes(acc.alias)) db.prepare("UPDATE accounts SET payload = ? WHERE id = ?").run(JSON.stringify({ ...acc, authState: "authenticated", authUpdatedAtMs: Date.now(), cookieExpiresAtMs: null }), rowkey);
+  }
+  db.close();
+  ui = await open(appExe);
   const members = (await state()).accounts.filter((a) => NAMES.includes(a.alias)).map((a) => ({ providerId: a.providerId, uuid: a.uuid }));
   check(members.length === 4, "加了四个假的 Muse");
   const groupId = (await ui.invoke("create_group_chat", { name: "排队群", members })).groupChats.find((g) => g.name === "排队群").id;
