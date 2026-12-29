@@ -188,6 +188,13 @@ jobs:
         env:
           SHOT_DIR: shots
         run: node scripts/relay-e2e.mjs "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
+      # 群里几个 Muse 被说太频繁：排队一个个来，不报红，随时能停。Muse 由本机冒充
+      - name: Muse accounts line up
+        shell: pwsh
+        timeout-minutes: 8
+        env:
+          SHOT_DIR: shots
+        run: node scripts/queue-e2e.mjs "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
       # 连上本机起的中转，和一台「手机」互相同步；不碰谁的 Cloudflare
       - name: Sync with a phone
         shell: pwsh

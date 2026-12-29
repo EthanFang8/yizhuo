@@ -5939,6 +5939,13 @@ function liteWaitingLinkText(msg: GroupChatMessage): string {
   if (msg.task?.failKind === "throttled") {
     const from = msg.sender?.providerId ?? "";
     const who = !from || from === "api" || from === "cli" ? msg.senderName : memberProviderTag(from);
+    if (msg.task.retryAtMs) {
+      const at = new Date(Math.max(msg.task.retryAtMs, Date.now()));
+      const clock = `${at.getHours()}:${String(at.getMinutes()).padStart(2, "0")}`;
+      return msg.task.submissionUnconfirmed
+        ? t("{0} 说太频繁了，在排队，大约 {1} 去把答案取回来", who, clock)
+        : t("{0} 说太频繁了，在排队，大约 {1} 再试", who, clock);
+    }
     return msg.task.submissionUnconfirmed
       ? t("{0} 说太频繁了，过一会儿自动把答案取回来", who)
       : t("{0} 说太频繁了，过一会儿自动再问", who);
@@ -21754,7 +21761,7 @@ function renderGroupRoundStatusBarHtml(state: ManagerSnapshot, group: GroupChatR
   // 说完的人上面已经有回答了，这里只留还没好的；都说完就整行收起
   const all = Array.from(latestByMember.values());
   // 断线的上面有一整条提示，接力的下面有进度条，这里都不再重复
-  const entries = all.filter((m) => m.status !== "done" && !m.task?.waitingLinkMs && m.task?.relayStep === undefined);
+  const entries = all.filter((m) => m.status !== "done" && (!m.task?.waitingLinkMs || m.task.failKind === "throttled") && m.task?.relayStep === undefined);
   const quickStop = renderGroupStopButtonHtml(group, true);
   const isMobile = isMobilePlatform(state.platform);
   if (entries.length === 0) {
@@ -22024,7 +22031,7 @@ function renderGroupMessagesHtml(
                 ? `<span class="group-status-pill streaming">${tHtml("正在做")}</span>`
                 : msg.status === "queued"
                 ? msg.task?.waitingLinkMs
-                  ? `<span class="group-status-pill warn">${msg.task.failKind === "throttled" ? tHtml("等一会儿") : tHtml("连不上")}</span>`
+                  ? `<span class="group-status-pill warn">${msg.task.failKind === "throttled" ? (msg.task.retryAtMs ? tHtml("在排队") : tHtml("等一会儿")) : tHtml("连不上")}</span>`
                   : `<span class="group-status-pill queued">${tHtml("排队中")}</span>`
                 : msg.status === "sending"
                   ? `<span class="group-status-pill sending">${tHtml("思考中…")}</span>`

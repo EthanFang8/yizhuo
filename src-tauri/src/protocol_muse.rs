@@ -3070,7 +3070,10 @@ async fn connect_muse_noise_once(
     )
     .await
     {
-      Ok(Ok((ws, _))) => ws,
+      Ok(Ok((ws, _))) => {
+        crate::muse_pace::fine(proxy_url);
+        ws
+      }
       Ok(Err(tokio_tungstenite::tungstenite::Error::Http(resp))) if resp.status().as_u16() == 429 => {
         return told_too_often(proxy_url, resp.headers());
       }

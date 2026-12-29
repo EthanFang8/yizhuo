@@ -764,6 +764,8 @@ export interface GroupChatMessage {
     summaryOf?: string;
     /** 断线了在等网络恢复，或者对方说太频繁在等过一会儿 */
     waitingLinkMs?: number;
+    /** 在排队等 Muse，大约什么时候再试 */
+    retryAtMs?: number;
     /** 这句是替谁答的 */
     standInFor?: string;
     /** 没答成的原因 */

@@ -746,6 +746,7 @@ fn put_message(
       if next.status == GroupReplyStatus::Done {
         task.submission_unconfirmed = false;
         task.waiting_link_ms = None;
+        task.retry_at_ms = None;
         task.fail_kind = None;
       }
       if let Some(shown) = next.task.take() {

@@ -461,6 +461,7 @@ fn recover_interrupted(store: &mut AccountsStoreFile) -> bool {
       if let Some(task) = &mut message.task {
         task.submission_unconfirmed |= message.status == GroupReplyStatus::Streaming;
         task.waiting_link_ms = None;
+        task.retry_at_ms = None;
       }
       if message.task.is_some() || message.content.trim().is_empty() {
         message.status = GroupReplyStatus::Error;

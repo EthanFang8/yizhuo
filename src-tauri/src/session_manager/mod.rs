@@ -121,6 +121,7 @@ pub mod pc_task;
 mod quota_stand_in;
 #[cfg(desktop)]
 pub mod studio;
+#[cfg_attr(not(desktop), allow(dead_code))]
 mod studio_line;
 mod round_summary;
 mod webview_lifecycle;
@@ -1216,6 +1217,8 @@ pub struct SessionManager {
   look_back_seen: std::sync::Mutex<HashMap<String, String>>,
   relay_runners: std::sync::Mutex<HashSet<String>>,
   chat_sync: chat_sync::ChatSync,
+  /// 一桌：Muse 排的队。创作工作台和群里共用
+  muse_doors: studio_line::Doors,
   #[cfg(desktop)]
   studio: studio::Studio,
   pub(crate) inner: Mutex<InnerState>,
@@ -1353,6 +1356,7 @@ impl SessionManager {
     let studio = studio::Studio::new(&app_data_dir);
 
     Self {
+      muse_doors: studio_line::Doors::default(),
       #[cfg(desktop)]
       studio,
       current_seq: Arc::new(AtomicU64::new(1)),
