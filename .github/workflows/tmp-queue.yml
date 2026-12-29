@@ -26,6 +26,7 @@ jobs:
           New-Item -ItemType Directory shots -Force | Out-Null
           gh run download 52535490366 -n yizhuo-windows -D out
           Start-Process (Get-ChildItem out/*-setup.exe | Select-Object -First 1).FullName -ArgumentList "/S" -Wait
+          npm install -g @openai/codex @anthropic-ai/claude-code
           foreach ($t in "relay","queue","sync","mcp","pc","proxy","studio","topics") {
             Write-Output "=== $t"
             node "scripts/$t-e2e.mjs" "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
