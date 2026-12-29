@@ -1,0 +1,36 @@
+name: tmp queue
+on:
+  push:
+    branches: [claude/project-thread-yse61q]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  try:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [chain]
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: 22 }
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHOT_DIR: shots
+        run: |
+          New-Item -ItemType Directory shots -Force | Out-Null
+          gh run download 52535490366 -n yizhuo-windows -D out
+          Start-Process (Get-ChildItem out/*-setup.exe | Select-Object -First 1).FullName -ArgumentList "/S" -Wait
+          foreach ($t in "relay","queue","sync","mcp","pc","proxy","studio","topics") {
+            Write-Output "=== $t"
+            node "scripts/$t-e2e.mjs" "$env:LOCALAPPDATA/Yizhuo/yizhuo.exe"
+            if ($LASTEXITCODE) { exit 1 }
+          }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: "shots-${{ matrix.test }}", path: shots/*, retention-days: 3, if-no-files-found: ignore }
