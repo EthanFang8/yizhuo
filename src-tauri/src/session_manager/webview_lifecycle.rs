@@ -5491,6 +5491,20 @@ impl SessionManager {
     }
   }
 
+  /// 同一家的两个位置登了同一个账号：提醒一句，不动任何一个
+  pub(super) fn same_login_notice_locked(locked: &InnerState, key: &AccountKey) -> Option<String> {
+    let accounts = &locked.store.accounts;
+    let mine = accounts.iter().find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)?;
+    let email = mine.account_email.as_deref()?;
+    let other = accounts.iter().find(|a| {
+      a.provider_id == mine.provider_id
+        && a.uuid != mine.uuid
+        && a.auth_state == AuthState::Authenticated
+        && a.account_email.as_deref().is_some_and(|e| e.eq_ignore_ascii_case(email))
+    })?;
+    Some(format!("「{}」和「{}」登的是同一个账号，额度是同一份。想分开用，就给其中一个换别的账号登录", mine.alias, other.alias))
+  }
+
   #[allow(clippy::too_many_arguments)]
   pub(super) fn apply_detected_metadata_locked(
     locked: &mut InnerState,
@@ -5544,9 +5558,20 @@ impl SessionManager {
           .as_deref()
           .and_then(crate::storage::normalize_account_email)
       });
+    let saw_email = detected_email.is_some();
+    let mut email_changed = false;
     if let Some(email) = detected_email {
       if target.account_email.as_deref() != Some(email.as_str()) {
-        target.account_email = Some(email);
+        email_changed = true;
+        let old = target.account_email.replace(email.clone());
+        // 这个位置换了一个账号登：上一个账号的头像不留，名字就是旧邮箱的也跟着换
+        if let Some(old) = old.filter(|old| !old.eq_ignore_ascii_case(&email)) {
+          target.avatar_url = None;
+          if target.alias.eq_ignore_ascii_case(&old) {
+            target.alias = email.clone();
+            alias_updated = Some(email);
+          }
+        }
         changed = true;
       }
     }
@@ -5639,6 +5664,12 @@ impl SessionManager {
     let needs_cookie_check = !key.provider_id.is_custom()
       && (became_authenticated
         || (target.cookie_expires_at_ms.is_none() && !target.cookie_session_only));
+
+    if saw_email && (email_changed || became_authenticated) {
+      if let Some(notice) = Self::same_login_notice_locked(locked, key) {
+        locked.notice = Some(notice);
+      }
+    }
 
     let snap_opt = if changed {
       if locked.persist_metadata().is_ok() {

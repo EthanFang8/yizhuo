@@ -681,6 +681,23 @@ struct PendingCueLoginState {
   nonces: HashMap<String, PendingCueLogin>,
 }
 
+#[cfg(any(desktop, target_os = "android"))]
+impl PendingCueLoginState {
+  /// 浏览器登录回来了，找是哪个号要登的。带了记号就只认记号，对不上不猜，免得记到别的号上
+  fn take(&mut self, nonce: Option<&str>) -> Option<PendingCueLogin> {
+    let now = std::time::Instant::now();
+    self.nonces.retain(|_, p| p.expires_at > now);
+    if let Some(nonce) = nonce {
+      return self.nonces.remove(nonce);
+    }
+    if self.nonces.len() != 1 {
+      return None;
+    }
+    let only = self.nonces.keys().next().cloned()?;
+    self.nonces.remove(&only)
+  }
+}
+
 struct PendingHarkLogin {
   uuid: String,
   verifier: String,

@@ -2904,3 +2904,65 @@
     assert!(SessionManager::resolve_account_effective_proxy(&store, &acc).is_err());
     assert_eq!(SessionManager::account_proxy_or_closed(&store, &acc).unwrap().port(), Some(9));
   }
+
+  #[test]
+  fn a_login_only_lands_on_the_account_that_asked_for_it() {
+    let waiting = |uuids: &[&str]| {
+      let mut state = PendingCueLoginState::default();
+      for uuid in uuids {
+        state.nonces.insert(format!("n-{uuid}"), PendingCueLogin {
+          uuid: uuid.to_string(),
+          expires_at: std::time::Instant::now() + std::time::Duration::from_secs(60),
+          waiter: tokio::sync::oneshot::channel().0,
+        });
+      }
+      state
+    };
+    let got = |mut state: PendingCueLoginState, nonce| state.take(nonce).map(|p| p.uuid);
+    assert_eq!(got(waiting(&["a", "b"]), Some("n-b")).as_deref(), Some("b"), "对得上的照常登录");
+    assert_eq!(got(waiting(&["a"]), None).as_deref(), Some("a"), "没带记号、只有一个在等，就是它");
+    assert_eq!(got(waiting(&["a", "b"]), None), None);
+    assert_eq!(got(waiting(&["a"]), Some("n-old")), None, "上一次的登录回来晚了，不能记到现在这个号上");
+  }
+
+  #[tokio::test]
+  async fn the_same_login_in_two_places_is_pointed_out_and_old_faces_go() {
+    let dir = std::env::temp_dir().join(format!("yizhuo-same-login-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mgr = SessionManager::new(dir.clone());
+    let mut locked = mgr.inner.lock().await;
+    let face = |c: &str| format!("data:image/png;base64,{}", c.repeat(2000));
+    let make = |provider: ProviderId, uuid: &str, alias: &str, mail: Option<&str>| {
+      let mut acc = make_test_account(provider, uuid, alias);
+      acc.account_email = mail.map(str::to_string);
+      acc.auth_state = if mail.is_some() { AuthState::Authenticated } else { AuthState::LoggedOut };
+      acc
+    };
+    let ids: Vec<String> = (1..=4).map(|n| format!("00000000-0000-4000-8000-{n:012}")).collect();
+    locked.store.accounts = vec![
+      make(ProviderId::muse(), &ids[0], "一号", Some("Mia@example.com")),
+      make(ProviderId::muse(), &ids[1], "二号", None),
+      make(ProviderId::dot(), &ids[2], "三号", None),
+      make(ProviderId::muse(), &ids[3], "old@example.com", Some("old@example.com")),
+    ];
+    locked.store.accounts[3].avatar_url = Some(face("A"));
+    let mut seen = |n: usize, mail: &str, avatar: Option<String>| {
+      let key = AccountKey { provider_id: locked.store.accounts[n].provider_id.clone(), uuid: ids[n].clone() };
+      locked.notice = None;
+      SessionManager::apply_detected_metadata_locked(&mut locked, &key, 0, Some(mail.to_string()), None, avatar, None, None, None);
+      (locked.notice.clone(), locked.store.accounts[n].clone())
+    };
+    let (notice, acc) = seen(1, "mia@example.com", None);
+    assert!(notice.expect("要提醒一句").contains("一号"));
+    assert_eq!((acc.auth_state, acc.alias.as_str()), (AuthState::Authenticated, "二号"), "只提醒，不动它");
+    assert_eq!(seen(1, "mia@example.com", None).0, None, "说过一次就不再说");
+    assert_eq!(seen(2, "mia@example.com", None).0, None, "不是同一家的不算");
+    let (notice, acc) = seen(3, "new@example.com", None);
+    assert_eq!(notice, None);
+    assert_eq!(acc.alias, "new@example.com", "名字就是旧邮箱的，跟着换");
+    assert_eq!(acc.avatar_url, None, "换了号，旧头像不留");
+    assert_eq!(seen(3, "new@example.com", Some(face("B"))).1.avatar_url, Some(face("B")));
+    assert_eq!(seen(3, "new@example.com", None).1.avatar_url, Some(face("B")), "没换号，头像不动");
+    drop(locked);
+    let _ = std::fs::remove_dir_all(dir);
+  }
