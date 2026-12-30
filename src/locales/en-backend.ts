@@ -377,4 +377,5 @@ export const backendEnglish: Readonly<Record<string, string>> = {
   "这种文件用不了，换 PNG 或 JPG": "Can't use this kind of file. Use PNG or JPG",
   "这个新版没有附校验值，没有下载": "This version has no checksum, so it was not downloaded",
   "一桌没有这个功能": "Yizhuo doesn't have this feature",
+  "「{0}」和「{1}」登的是同一个账号，额度是同一份。想分开用，就给其中一个换别的账号登录": "\"{0}\" and \"{1}\" are signed in to the same account and share one quota. To keep them separate, sign one of them in to a different account",
 };

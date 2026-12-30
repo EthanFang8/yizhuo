@@ -10126,6 +10126,20 @@ body,
   white-space: nowrap;
 }
 
+.wx-top-toast.is-long {
+  height: auto !important;
+  width: max-content;
+  padding-top: 8px !important;
+  padding-bottom: 8px !important;
+  border-radius: 16px !important;
+}
+
+.wx-top-toast.is-long .wx-top-toast-text {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+
 .wx-top-toast-close {
   width: 18px;
   height: 18px;

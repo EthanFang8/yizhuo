@@ -1095,7 +1095,8 @@ impl SessionManager {
           self.refresh_account_cookie_expiry(app, key.clone(), emit_notice).await;
           let mut locked = self.inner.lock().await;
           if emit_notice {
-            locked.notice = Some("已同步 Muse 轻量协议状态与额度".to_string());
+            let same = Self::same_login_notice_locked(&locked, &key);
+            locked.notice = Some(same.unwrap_or_else(|| "已同步 Muse 轻量协议状态与额度".to_string()));
           }
           let snap = Self::snapshot_from_locked(&locked);
           drop(locked);
@@ -1268,7 +1269,8 @@ impl SessionManager {
           self.refresh_account_cookie_expiry(app, key.clone(), emit_notice).await;
           let mut locked = self.inner.lock().await;
           if emit_notice {
-            locked.notice = Some("已同步 ChatGPT Dot 协议状态与额度信息".to_string());
+            let same = Self::same_login_notice_locked(&locked, &key);
+            locked.notice = Some(same.unwrap_or_else(|| "已同步 ChatGPT Dot 协议状态与额度信息".to_string()));
           }
           let snap = Self::snapshot_from_locked(&locked);
           drop(locked);

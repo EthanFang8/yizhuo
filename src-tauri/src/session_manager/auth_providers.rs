@@ -380,47 +380,11 @@ impl SessionManager {
       .query_pairs()
       .find(|(key, _)| key == "nonce")
       .map(|(_, v)| v.into_owned());
-    let (pending, expected_nonce) = {
-      let mut state = self.cue_login_state.lock().unwrap();
-      let now = std::time::Instant::now();
-      state.nonces.retain(|_, p| p.expires_at > now);
-      if let Some(ref n) = nonce {
-        if let Some(p) = state.nonces.remove(n.as_str()) {
-          (Some(p), Some(n.clone()))
-        } else if state.nonces.len() == 1 {
-          let only_key = state.nonces.keys().next().cloned();
-          let p = only_key.and_then(|k| state.nonces.remove(&k));
-          (p, None)
-        } else {
-          (None, None)
-        }
-      } else if state.nonces.len() == 1 {
-        let only_key = state.nonces.keys().next().cloned();
-        let p = only_key.and_then(|k| state.nonces.remove(&k));
-        (p, None)
-      } else {
-        (None, None)
-      }
-    };
+    let pending = self.cue_login_state.lock().unwrap().take(nonce.as_deref());
 
-    let fallback_uuid = if pending.is_none() {
-      let locked = self.inner.lock().await;
-      if let Some(w) = locked.cue_browser_waiting_uuid.clone() {
-        Some(w)
-      } else {
-        let pending_cues: Vec<String> = locked
-          .store
-          .accounts
-          .iter()
-          .filter(|a| a.provider_id.is_cue() && a.auth_state != AuthState::Authenticated)
-          .map(|a| a.uuid.clone())
-          .collect();
-        if pending_cues.len() == 1 {
-          pending_cues.into_iter().next()
-        } else {
-          None
-        }
-      }
+    // 带了记号却对不上的不猜；没带的，只给正在等登录的那个号
+    let fallback_uuid = if pending.is_none() && nonce.is_none() {
+      self.inner.lock().await.cue_browser_waiting_uuid.clone()
     } else {
       None
     };
@@ -447,7 +411,7 @@ impl SessionManager {
       Err("等待浏览器授权超过 10 分钟，请重新登录".to_string())
     } else {
       match self
-        .resolve_cue_callback_token(&target_uuid, callback_url, expected_nonce.as_deref())
+        .resolve_cue_callback_token(&target_uuid, callback_url, nonce.as_deref())
         .await
       {
         Ok(token) => self.apply_cue_token_and_verify(app, &target_uuid, &token).await,
@@ -2720,7 +2684,7 @@ impl SessionManager {
     let _ = self
       .apply_detected_metadata(
         app,
-        key,
+        key.clone(),
         0,
         resolved_id,
         None,
@@ -2733,7 +2697,8 @@ impl SessionManager {
 
     let snap = {
       let mut locked = self.inner.lock().await;
-      locked.notice = Some(notice_msg.to_string());
+      let same = Self::same_login_notice_locked(&locked, &key);
+      locked.notice = Some(same.unwrap_or_else(|| notice_msg.to_string()));
       Self::snapshot_from_locked(&locked)
     };
     self.emit_snapshot(app, &snap);
