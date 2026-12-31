@@ -549,6 +549,9 @@ pub(crate) struct InnerState {
   /// 一桌：平台说额度用完了，但用量接口还没更新的号，记到什么时候
   quota_out_until_ms: HashMap<AccountKey, u64>,
   cookie_identity_hints: HashMap<AccountKey, String>,
+  /// 登录接口亲口说的邮箱。网页里扫到的不算：聊天里提到的、连接器上的邮箱都可能混进来
+  sure_emails: HashMap<AccountKey, String>,
+  same_login_told: HashSet<AccountKey>,
   recent_synced_cookie_keys: HashMap<AccountKey, u64>,
   cue_browser_waiting_uuid: Option<String>,
   hark_browser_waiting_uuid: Option<String>,
@@ -1468,6 +1471,8 @@ impl SessionManager {
         link_issues: HashMap::new(),
         quota_out_until_ms: HashMap::new(),
         cookie_identity_hints: HashMap::new(),
+        sure_emails: HashMap::new(),
+        same_login_told: HashSet::new(),
         recent_synced_cookie_keys: HashMap::new(),
         cue_browser_waiting_uuid: None,
         hark_browser_waiting_uuid: None,
@@ -4716,4 +4721,5 @@ struct DesktopProbeResult {
   quota_pct: Option<u8>,
   quota_detail: Option<QuotaDetail>,
   pending_hotkey: Option<u8>,
+  email_sure: bool,
 }

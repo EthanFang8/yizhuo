@@ -2946,12 +2946,26 @@
       make(ProviderId::muse(), &ids[3], "old@example.com", Some("old@example.com")),
     ];
     locked.store.accounts[3].avatar_url = Some(face("A"));
-    let mut seen = |n: usize, mail: &str, avatar: Option<String>| {
+    let mut see = |n: usize, mail: &str, avatar: Option<String>, sure: bool| {
       let key = AccountKey { provider_id: locked.store.accounts[n].provider_id.clone(), uuid: ids[n].clone() };
       locked.notice = None;
+      if sure {
+        locked.sure_emails.insert(key.clone(), mail.to_string());
+      }
       SessionManager::apply_detected_metadata_locked(&mut locked, &key, 0, Some(mail.to_string()), None, avatar, None, None, None);
       (locked.notice.clone(), locked.store.accounts[n].clone())
     };
+    // 网页里扫到的邮箱可能是聊天里提到的：不报「同一个账号」，也不动头像和名字
+    let (notice, acc) = see(1, "mia@example.com", None, false);
+    assert_eq!((notice, acc.auth_state), (None, AuthState::Authenticated));
+    let (notice, acc) = see(3, "someone@example.com", None, false);
+    assert_eq!((notice, acc.alias.as_str(), acc.avatar_url), (None, "old@example.com", Some(face("A"))));
+    see(3, "old@example.com", None, false);
+    assert_eq!(see(1, "mia@example.com", None, true).0, None, "另一个还拿不准，先不说");
+    see(0, "mia@example.com", None, true);
+    let mut seen = |n, mail, avatar| see(n, mail, avatar, true);
+    let (_, acc) = seen(1, "bob@example.com", None);
+    assert_eq!(acc.avatar_url, None);
     let (notice, acc) = seen(1, "mia@example.com", None);
     assert!(notice.expect("要提醒一句").contains("一号"));
     assert_eq!((acc.auth_state, acc.alias.as_str()), (AuthState::Authenticated, "二号"), "只提醒，不动它");

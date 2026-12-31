@@ -732,6 +732,9 @@ impl SessionManager {
             tokio::time::sleep(std::time::Duration::from_millis(850)).await;
             if let Some(probe) = Self::eval_identity_probe(&wv).await {
               if probe.is_auth {
+                if probe.email_sure {
+                  mgr.inner.lock().await.sure_emails.insert(key.clone(), probe.email.clone());
+                }
                 let resolved_identity = if !probe.email.is_empty() {
                   Some(probe.email)
                 } else if !probe.typed.is_empty() {
@@ -4891,6 +4894,9 @@ impl SessionManager {
         let (resolved_identity, soft_identity) = {
           let mut locked = mgr.inner.lock().await;
           let cookie_hint = locked.cookie_identity_hints.get(&key).cloned();
+          if probe.is_auth && probe.email_sure {
+            locked.sure_emails.insert(key.clone(), probe.email.clone());
+          }
           if let Some(entry) = locked.warm_pool.get_mut(&key) {
             if entry.view_instance_id == view_instance_id {
               if !probe.typed.is_empty() {
@@ -5127,6 +5133,7 @@ impl SessionManager {
       .unwrap_or("")
       .trim()
       .to_string();
+    let email_sure = val.get("emailSure").and_then(|v| v.as_bool()).unwrap_or(false);
     let display_name = val
       .get("displayName")
       .and_then(|v| v.as_str())
@@ -5173,6 +5180,7 @@ impl SessionManager {
       quota_pct,
       quota_detail,
       pending_hotkey,
+      email_sure,
     })
   }
 
@@ -5491,16 +5499,22 @@ impl SessionManager {
     }
   }
 
-  /// 同一家的两个位置登了同一个账号：提醒一句，不动任何一个
+  fn is_sure_email(locked: &InnerState, key: &AccountKey, email: &str) -> bool {
+    locked.sure_emails.get(key).is_some_and(|sure| sure.eq_ignore_ascii_case(email))
+  }
+
+  /// 同一家的两个位置登了同一个账号：提醒一句，不动任何一个。邮箱拿不准就不说
   pub(super) fn same_login_notice_locked(locked: &InnerState, key: &AccountKey) -> Option<String> {
     let accounts = &locked.store.accounts;
     let mine = accounts.iter().find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)?;
-    let email = mine.account_email.as_deref()?;
+    let email = mine.account_email.as_deref().filter(|email| Self::is_sure_email(locked, key, email))?;
     let other = accounts.iter().find(|a| {
       a.provider_id == mine.provider_id
         && a.uuid != mine.uuid
         && a.auth_state == AuthState::Authenticated
         && a.account_email.as_deref().is_some_and(|e| e.eq_ignore_ascii_case(email))
+        // Muse 的邮箱是从网页上认的，另一个也得是登录接口说的；别家本来就由接口说
+        && (!a.provider_id.is_muse() || Self::is_sure_email(locked, &AccountKey { provider_id: a.provider_id.clone(), uuid: a.uuid.clone() }, email))
     })?;
     Some(format!("「{}」和「{}」登的是同一个账号，额度是同一份。想分开用，就给其中一个换别的账号登录", mine.alias, other.alias))
   }
@@ -5526,6 +5540,14 @@ impl SessionManager {
       .recent_synced_cookie_keys
       .remove(key)
       .is_some_and(|ts| now_ms().saturating_sub(ts) <= 60_000);
+
+    // 编号 0 的不是网页，是拿登录信息直接问接口来的
+    if view_instance_id == 0 && !key.provider_id.is_muse() {
+      if let Some(email) = identity_opt.as_deref().and_then(crate::storage::normalize_account_email) {
+        locked.sure_emails.insert(key.clone(), email);
+      }
+    }
+    let sure_email = locked.sure_emails.get(key).cloned();
 
     let Some(target) = locked
       .store
@@ -5559,13 +5581,14 @@ impl SessionManager {
           .and_then(crate::storage::normalize_account_email)
       });
     let saw_email = detected_email.is_some();
+    let sure = detected_email.is_some() && detected_email == sure_email.as_deref().and_then(crate::storage::normalize_account_email);
     let mut email_changed = false;
     if let Some(email) = detected_email {
       if target.account_email.as_deref() != Some(email.as_str()) {
         email_changed = true;
         let old = target.account_email.replace(email.clone());
         // 这个位置换了一个账号登：上一个账号的头像不留，名字就是旧邮箱的也跟着换
-        if let Some(old) = old.filter(|old| !old.eq_ignore_ascii_case(&email)) {
+        if let Some(old) = old.filter(|old| sure && !old.eq_ignore_ascii_case(&email)) {
           target.avatar_url = None;
           if target.alias.eq_ignore_ascii_case(&old) {
             target.alias = email.clone();
@@ -5665,9 +5688,20 @@ impl SessionManager {
       && (became_authenticated
         || (target.cookie_expires_at_ms.is_none() && !target.cookie_session_only));
 
-    if saw_email && (email_changed || became_authenticated) {
-      if let Some(notice) = Self::same_login_notice_locked(locked, key) {
-        locked.notice = Some(notice);
+    let mut noticed = false;
+    if saw_email {
+      match Self::same_login_notice_locked(locked, key) {
+        Some(notice) => {
+          let first = locked.same_login_told.insert(key.clone());
+          // Muse 要等两边的网页都开过才认得准，那时早就登好了，这一次运行里说一遍
+          if email_changed || became_authenticated || (first && key.provider_id.is_muse()) {
+            locked.notice = Some(notice);
+            noticed = true;
+          }
+        }
+        None => {
+          locked.same_login_told.remove(key);
+        }
       }
     }
 
@@ -5677,7 +5711,7 @@ impl SessionManager {
       } else {
         None
       }
-    } else if cleared_err {
+    } else if cleared_err || noticed {
       Some(Self::snapshot_from_locked(locked))
     } else {
       None

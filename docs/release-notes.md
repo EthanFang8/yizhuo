@@ -1,24 +1,20 @@
 **这一版改了什么**
 
-- 「一人带队」能一直干到做完了。带队的派完活会看每个人交回来的结果，不合格的退回去，写清哪里不行、怎么改，让它在自己上一版上接着改；合格的不再打扰，最后一起汇总。
-- 要你拿主意的时候（选方向、要花钱、要你给资料），它会停下来，那条消息标着「等你拿主意」。你在群里回一句，它就接着原来的事往下做，在手机上回也行。
-- 中途想改方向，在派活的那台设备上直接在群里说。带队的会按你新说的重新安排，旧的安排不再往下派，不会两边一起耗额度。
-- 最多几轮可以选 3、5、10，刚换成「一人带队」时给 5 轮，轮数越多越耗额度。到了上限一定停，没做完的地方会在最后说清楚。随时能点「停止」。
-- 群里几个 Muse 一起答，不再动不动就全报「太频繁」。走同一个网络的会排成一队，一个一个问出去；被说太频繁就写清大约几点再试，到时候自己接着来，最多等 40 分钟。带队派的活和创作工作台也排同一条队。随时能点「停止」。
-- 以前就设成「一人带队」的群，轮数跟原来一样，想多几轮自己选。
+- 同一个账号登在了两个位置，会提醒你一句，告诉你是哪两个。两个都不会被删，也不会退出，你自己决定要不要给其中一个换个账号。小豆没有邮箱可以比，暂时提醒不到；Muse 要两个位置的网页都打开过才认得出来。
+- 一个位置换了别的账号登，上一个账号的头像不再留着，名字原来就是旧邮箱的也会跟着换。
+- 登录更稳：浏览器登录回来对不上是哪个号时，不再猜，免得记到别的号上。
+- 顶上的长提示会折行，多留几秒，看得完。
 
 **English**
 
-- Lead mode now keeps going until the job is done. The leader checks what each member sends back and returns anything that falls short with a note on what to fix, so they revise their own last version. Good work is left alone and included in the final result.
-- When a call is yours (a direction, spending money, files only you have), it stops and marks that message "Waiting for you". Reply in the group, on your phone too, and it picks up the same job.
-- To change direction midway, just say so in the group, on the device that started the job. The leader replans around what you said, and the old plan hands out no more work, so you don't pay for both.
-- Choose at most 3, 5 or 10 rounds (5 when you first switch to Lead mode); more rounds use more of your plan. It always stops at the limit and says what is still unfinished. You can tap Stop at any time.
-- Several Muse accounts answering in one group no longer all fail with "too many requests". Accounts on the same network line up and are asked one at a time. If Muse says to slow down, you see roughly when the next try is, and it carries on by itself for up to 40 minutes. Lead mode and the studio share the same line. You can tap Stop at any time.
-- Groups already set to Lead mode keep the number of rounds they had.
+- If the same account is signed in in two places, you now get a short notice naming both. Nothing is deleted or signed out; you decide whether to switch one of them. Xiaodou accounts have no email to compare, so they aren't covered yet. For Muse, both pages need to have been opened first.
+- When you sign a slot in to a different account, the previous account's picture no longer stays behind. If the slot was named after the old email, the name follows too.
+- Safer sign-in: when a browser sign-in comes back and doesn't match the account that asked for it, it is no longer guessed.
+- Long notices at the top now wrap and stay a few seconds longer.
 
 **怎么装**
 
-1. 下载下面的 `yizhuo_0.1.20_x64-setup.exe`，双击安装。已经装了 0.1.4 或更新的，点右上角或左边窄栏下面的「有新版」就能更新，账号和聊天都会保留。
+1. 下载下面的 `yizhuo_0.1.21_x64-setup.exe`，双击安装。已经装了 0.1.4 或更新的，点右上角或左边窄栏下面的「有新版」就能更新，账号和聊天都会保留。
 2. 安装包没有代码签名，Windows 可能会弹出提醒。文件的校验值在 `SHA256.txt` 里。
 3. 打开后点搜索框旁边的 `+` 加账号，再建一个群。
 

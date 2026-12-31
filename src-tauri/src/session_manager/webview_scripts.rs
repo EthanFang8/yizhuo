@@ -1084,6 +1084,7 @@ pub(super) const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
               const u = j.user || {};
               if (typeof u.email === 'string' && u.email.includes('@')) {
                 window.__maamApiEmail = u.email.trim().toLowerCase();
+                window.__maamSureEmail = window.__maamApiEmail;
               }
               const nm = String(u.name || '').trim();
               if (nm) window.__maamApiName = nm;
@@ -1257,7 +1258,9 @@ pub(super) const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
               });
               if (chk && chk.ok) {
                 const txt = await chk.text();
+                const had = window.__maamApiEmail;
                 inspectText(txt);
+                if (!had && window.__maamApiEmail) window.__maamSureEmail = window.__maamApiEmail;
               }
             } catch (_) {}
           }
@@ -2999,6 +3002,7 @@ pub(super) const IDENTITY_PROBE_JS: &str = r#"(() => {
       pageError: '',
       typed: typed || phone,
       email: foundEmail,
+      emailSure: Boolean(foundEmail) && foundEmail === window.__maamSureEmail,
       displayName,
       avatar,
       quotaText: quota.text || '',
