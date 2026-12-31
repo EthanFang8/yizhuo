@@ -1,13 +1,13 @@
 **这一版改了什么**
 
-- 同一个账号登在了两个位置，会提醒你一句，告诉你是哪两个。两个都不会被删，也不会退出，你自己决定要不要给其中一个换个账号。小豆没有邮箱可以比，暂时提醒不到；Muse 要两个位置的网页都打开过才认得出来。
+- 同一个账号登在了两个位置，会提醒你一句，告诉你是哪两个。两个都不会被删，也不会退出，你自己决定要不要给其中一个换个账号。小豆没有邮箱可以比，暂时提醒不到；Muse 只在电脑上提醒，两个位置的网页都要打开过才认得出来。
 - 一个位置换了别的账号登，上一个账号的头像不再留着，名字原来就是旧邮箱的也会跟着换。
 - 登录更稳：浏览器登录回来对不上是哪个号时，不再猜，免得记到别的号上。
 - 顶上的长提示会折行，多留几秒，看得完。
 
 **English**
 
-- If the same account is signed in in two places, you now get a short notice naming both. Nothing is deleted or signed out; you decide whether to switch one of them. Xiaodou accounts have no email to compare, so they aren't covered yet. For Muse, both pages need to have been opened first.
+- If the same account is signed in in two places, you now get a short notice naming both. Nothing is deleted or signed out; you decide whether to switch one of them. Xiaodou accounts have no email to compare, so they aren't covered yet. For Muse, this works on computers only, once both pages have been opened.
 - When you sign a slot in to a different account, the previous account's picture no longer stays behind. If the slot was named after the old email, the name follows too.
 - Safer sign-in: when a browser sign-in comes back and doesn't match the account that asked for it, it is no longer guessed.
 - Long notices at the top now wrap and stay a few seconds longer.
